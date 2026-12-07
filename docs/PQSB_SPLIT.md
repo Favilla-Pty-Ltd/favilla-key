@@ -95,8 +95,8 @@ sorted table with a coarse prefix filter first (`near_keys` in `predicate.py`).
 On the signer chip, next to the Bitcoin seed it already holds (the same chip
 answers G0_CMD_BTCSIGN today), behind the BITCOIN door's PIN. Each lock's
 scalars, list secrets and co-signature key are derived from the seed and a lock
-number (HMAC-SHA512 with a fixed label, mapped into the cells, drawn again on the
-cases their generator redraws), so every lock comes back from the recovery words.
+number (HMAC-SHA512 with a fixed label, mapped into the cells), so every lock comes
+back from the recovery words.
 
 Exactly (`pqv_derive`, `draw` in `g0/src/pqv.c`): seed = the BIP-39 seed (PBKDF2-HMAC-SHA512
 of the words and the passphrase, 64 bytes); root = HMAC-SHA512(key "Favilla PQSB lock v1",
@@ -105,10 +105,24 @@ item u32 BE | counter u32 BE). The lock number and level are in every input, so 
 each level) has its own values; the cell order, the scalars and the co-signature key come from
 different tags.
 
+How a value becomes a scalar (the sampler, as the code does it): the cells follow their
+formulas (lo = L + 1, hi = (n - 1)/2 - L, width = (hi - lo + 1)/79, spread = width - 2L - 1,
+with L of the 59-byte position). The cell order is a Fisher-Yates shuffle from draws under the
+tag "perm". For each scalar, a draw under "scal" is read big-endian, masked to the bit length
+of `spread`, and kept if it is below `spread`; counters 0 to 64, and the derivation stops with
+an error if none passes (the last try is not kept). The scalar is lo + width x cell + that
+value. If two of the 79 commitments are equal the derivation stops with an error; it does not
+derive again. The co-signature key is the first "ckey" draw that is a valid secp256k1 key.
+
 What this rests on (raised on PQSB issue #7, 7 Dec 2026): PQSB's Proposition 1 assumes each
 secret is hard to guess given the others; derived secrets are determined by the seed, so the
-argument first replaces them by independent uniform values, at the cost of HMAC-SHA512 being a
-pseudorandom function (the same assumption as BIP-32). And the seed caps a vault at rest: a
+argument first replaces them by independent uniform values. An earlier draft said this costs
+only "HMAC-SHA512 as a pseudorandom function, the same assumption as BIP-32". That was too
+short (corrected by the reviewer on issue #7): the PRF property covers only the last level
+(HMAC keyed by the secret root). The root step has a public key and a secret message, and
+PBKDF2 has a low-entropy key; neither is covered. The honest statement is in the random-oracle
+model: PBKDF2, both HMAC-SHA512 levels, SHA-256 and RIPEMD-160 treated as random oracles (4.8).
+And the seed caps a vault at rest: a
 guessed seed can be checked against the commitments (and the coarse values, if the phone's
 copy is stolen). 12 words: 128 bits classically, about 2^64 Grover steps (each a whole
 PBKDF2 and derivation). 24 words: 256 and 2^128. Both caps apply to every coin the seed holds,
@@ -250,6 +264,54 @@ moves but public numbers, and nothing that comes back is trusted:
   computer reads it off the QR pictures and searches on WebGPU, the phone reads the answer and makes
   the request; the ESP32's deposit check, the KEY's code and Bitcoin Core take the result).
 
+### 4.8 Outside review of the at-rest case (PQSB issues #7 and #21, 7 Dec 2026)
+
+A reviewer on the PQSB repository wrote the KEY's case into the Lean development there
+(`PQSB.favilla_at_rest`, `PQSB.favilla_at_rest_distinct`; machine-checked). What follows is
+that reviewer's result with its conditions, not a claim of ours.
+
+Conditions: one vault; classical attackers; the random-oracle model (PBKDF2, both HMAC-SHA512
+levels, SHA-256 and RIPEMD-160 as random oracles); the hash layer alone (the co-signature is
+not modelled); a SegWit lock of at most 110 commitments with cells whose free parts hold at
+least 2^200 scalars; and conditional on the sampler, which the reviewer had not seen.
+
+The statement: an attacker who knows the commitments and `s >> 204` of every scalar, and makes
+Q classical hash queries, forges at rest with probability at most
+`Q (2^-k + 2^-255) + (Q+1) 2^-152 + 2^-147`, where the words and passphrase together take any
+one value with probability at most 2^-k. The last term is the chance that two commitments of
+one key coincide; it drops out for keys whose commitments are all different (ours: the
+derivation refuses otherwise).
+
+What it says for a vault, under those conditions:
+
+| Words | k | Bits against a forger with Q >= 2^20 queries |
+| --- | --- | --- |
+| 12 | 128 | about 128 (the words are the cap) |
+| 24 | 256 | about 152 (the hash route is the cap) |
+
+- The phone's 51 bits cost nothing measurable: at most ((Q+1) 110 + 5995) 2^-190 of the bound.
+- The figures do not depend on the level.
+- A passphrase counts by its own entropy, jointly with the words; past about 160 bits it does
+  not lift the 152.
+
+Not covered by it:
+
+- **The sampler, as written.** The reviewer assumed each try is read whole and kept if it lies
+  in the free part of the cell. Ours masks the try to the bit length of the free part, keeps it
+  if it is below the free part's size, and adds the cell's offset (3, "How a value becomes a
+  scalar"). The reviewer's own words: if the code masks or offsets, the theorem does not apply
+  as written. Whether it carries over is an open question put back to the reviewer.
+- A spend in flight (the theorem is about the time before the openings are public).
+- Quantum queries (Grover on 12 words is about 2^64 iterations; nothing is proved).
+- The KEY's answers during a spend (4.3): the model has no KEY to query.
+- Other vaults from the same words, and the co-signer public key, which the phone does hold
+  (it is in the public lock). The reviewer expects no change, unproved.
+- The Legacy lock with this derivation.
+
+On levels, the reviewer's in-flight figures from the paper: about 4 blocks of the whole
+network's hashing at level 80 and about 1,060 blocks at the paper's 88-bit lock. Level 80 is a
+test level.
+
 ## 5. Theirs or ours
 
 | Part | Whose |
@@ -283,6 +345,8 @@ spends relay normally.
 3. Does the cells layout (each scalar in its own cell, in a secret order) leak
    more than intended once the coarse values are known?
 4. Anything in the Legacy list selections that the coarse values interact with?
+5. Does the at-rest theorem (4.8) carry over to the sampler as coded: masked to the free part's
+   bit length, rejected above it, then offset into the cell?
 
 ## 8. Not decided
 

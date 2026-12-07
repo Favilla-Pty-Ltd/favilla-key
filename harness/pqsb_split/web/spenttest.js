@@ -1,0 +1,19 @@
+// A vault spent from another device: the page asks mempool.space whether the deposit's output is spent and
+// shows SPENT (on the vault's page and on its card), with no payment form.
+const { chromium } = require('playwright'); const V = require('../vectors.json'); const t = require('./tlib.js'); const ok = t.ok;
+(async () => {
+  const b = await chromium.launch(); const p = await t.page(b, { viewport: { width: 400, height: 860 } });
+  let spent = false, asked = 0; const by = 'ab'.repeat(32);
+  await p.route('https://mempool.space/api/tx/*/outspend/*', r => { asked++; r.fulfill({ contentType: 'application/json', body: JSON.stringify(spent ? { spent: true, txid: by, vin: 0, status: { confirmed: true } } : { spent: false }) }); });
+  await t.addVault(p, V.fvpl_hex); await t.depositByHand(p, '', V.funding.tx_hex);
+  await p.waitForTimeout(800);
+  ok(asked >= 1 && (await p.textContent('#vChip')) === 'LOADED' && await p.isVisible('#payAddr'), 'not spent: LOADED, with the payment form');
+  spent = true; await p.evaluate(() => __vault.askAgain());
+  await p.click('#back'); await p.waitForFunction(() => /SPENT/.test(document.querySelector('[data-vault]').textContent), null, { timeout: 5000 });
+  ok((await p.textContent('[data-vault]')).includes('Spent'), 'spent from another device: the card on the home page turns SPENT, with no balance');
+  await p.click('[data-vault]');
+  ok((await p.textContent('#vChip')) === 'SPENT' && !(await p.$('#payAddr')) && (await p.textContent('#sentId')) === by && (await p.textContent('main')).includes('another device'), 'its page says Spent, from another device, with the spending transaction and no payment form');
+  await p.reload(); await p.waitForSelector('#vChip');
+  ok((await p.textContent('#vChip')) === 'SPENT', 'and it stays SPENT when the page is opened again');
+  await b.close(); console.log(t.fails() ? t.fails() + ' FAILED' : 'SPENT PASSED'); process.exit(t.fails() ? 1 : 0);
+})();

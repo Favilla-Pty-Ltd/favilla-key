@@ -6,10 +6,14 @@
 # qrcode-generator@1.4.4 and nostr-tools@2.26.0 in libs/; ws@8.18.0 for nettest.js).
 set -e
 cd "$(dirname "$0")"
+(cd ../sim && sh build.sh >/dev/null)
 cat bw.js core.js > core_node.js
 python3 -c "
+import re,base64
+words=' '.join(re.findall(r'\\x22([a-z]+)\\x22', open('../../../src/bip39_wordlist.h').read())); assert len(words.split())==2048
+simjs=open('sim.js').read().replace('/*WORDS*/',words).replace('/*WASM*/',base64.b64encode(open('../sim/sim.wasm','rb').read()).decode())
 c=open('bw.js').read()+'\n'+open('core.js').read()+'\n'+open('gpu.js').read()
-open('vault-test-bench.html','w').write(open('page.html').read().replace('/*CORE*/',c))"
+open('vault-test-bench.html','w').write(open('page.html').read().replace('/*CORE*/',c).replace('/*SIM*/',simjs))"
 # The website version: a whole document, the two QR libraries inside it (no outside scripts),
 # for an https site where the camera works. Needs libs/ as above.
 python3 - <<'PY'

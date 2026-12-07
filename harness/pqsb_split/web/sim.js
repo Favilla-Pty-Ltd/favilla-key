@@ -1,0 +1,117 @@
+/* ---- The simulated KEY (7 Dec 2026): a second phone standing in for the Favilla KEY, to try the quantum vault
+   with throwaway money. The vault code is the KEY's own (g0/src/pqv.c, unchanged, built for the browser:
+   ../sim), so the same words make the same vaults as a KEY. A browser is NOT a signer: the words sit in this
+   browser's storage. The page's parts used here: el, card, btn, link, animate, openScanner, readTx, parseLock. */
+const SIMKEY = 'favilla-vault-sim-v1', SIM_WORDS = '/*WORDS*/'.split(' '), SIM_WASM = '/*WASM*/', SIM_LEVELS = [80, 88];
+let sim = { words: '', recs: {} }, simX = null, simView = { at: 'menu' };
+try { const s = JSON.parse(localStorage.getItem(SIMKEY) || 'null'); if (s && typeof s === 'object') sim = { ...sim, ...s }; } catch (e) {}
+const simSave = () => { try { localStorage.setItem(SIMKEY, JSON.stringify(sim)); } catch (e) {} };
+const simIo = () => new Uint8Array(simX.memory.buffer, simX.sim_io(), 8192);
+async function simLoad() {
+  if (!simX) { const b = Uint8Array.from(atob(SIM_WASM), c => c.charCodeAt(0)); simX = (await WebAssembly.instantiate(b, {})).instance.exports; }
+  if (sim.words && !simX._seeded) { const w = new TextEncoder().encode(sim.words); simIo().set(w); simX.sim_seed(w.length); simX._seeded = true; }
+  return simX;
+}
+/* BIP-39: words from entropy, and a typed phrase checked (every word on the list, 12 or 24, the checksum) */
+function simWordsFrom(ent) {
+  const h = sha256(ent); let bits = ''; for (const b of ent) bits += b.toString(2).padStart(8, '0'); bits += h[0].toString(2).padStart(8, '0').slice(0, ent.length / 4);
+  const out = []; for (let i = 0; i < bits.length; i += 11) out.push(SIM_WORDS[parseInt(bits.slice(i, i + 11), 2)]); return out.join(' ');
+}
+function simCheckWords(text) {
+  const w = text.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (w.length !== 12 && w.length !== 24) throw new Error('Give 12 or 24 words (' + w.length + ' given)');
+  let bits = ''; for (const x of w) { const i = SIM_WORDS.indexOf(x); if (i < 0) throw new Error('"' + x.slice(0, 12) + '" is not one of the 2,048 words'); bits += i.toString(2).padStart(11, '0'); }
+  const n = w.length * 11 * 32 / 33, ent = new Uint8Array(n / 8); for (let i = 0; i < ent.length; i++) ent[i] = parseInt(bits.slice(8 * i, 8 * i + 8), 2);
+  if (simWordsFrom(ent) !== w.join(' ')) throw new Error('These words do not pass their checksum: one is wrong or out of order');
+  return w.join(' ');
+}
+const SIM_ERR = { '-1': 'the request is malformed', '-2': 'it is for another vault (other words, number or level)', '-3': 'its outputs or fee are not acceptable', '-4': 'a position does not pass on the public values alone',
+  '-5': 'entries repeat or the pins are not met', '-6': 'this vault was opened for another payment', '-7': 'an internal check failed', '-8': 'the payment would be time-locked' };
+/* The request as the KEY's ESP32 checks it (src/pqv_req.h): FVPS v2, the deposit transaction proving the amount. Returns the v1 part. */
+function simRequest(b) {
+  if (b.length < 96 || new TextDecoder().decode(b.subarray(0, 4)) !== 'FVPS') throw new Error('This is not a vault spend request');
+  if (b[4] === 1) throw new Error('This request has no deposit transaction, so the amount is unproven'); if (b[4] !== 2) throw new Error('Unknown request version');
+  let k = 94; const nOut = b[k++]; if (nOut < 1 || nOut > 2) throw new Error('The request is malformed');
+  for (let o = 0; o < nOut; o++) { k += 8; const sl = b[k++]; if (sl > 34) throw new Error('The request is malformed'); k += sl; }
+  k += 18; if (b.length < k + 2) throw new Error('The request is malformed');
+  const tl = b[k] | b[k + 1] << 8; if (!tl || b.length - k - 2 !== tl) throw new Error('The request is malformed');
+  const dv = new DataView(b.buffer, b.byteOffset), vout = dv.getUint32(74, true), amount = dv.getBigUint64(78, true);
+  let t; try { t = readTx(b.subarray(k + 2)); } catch (e) { throw new Error('The deposit transaction cannot be read'); }
+  if (!eq(t.txid, b.subarray(42, 74)) || vout >= t.outs.length) throw new Error('The deposit transaction is not the one the request names');
+  const [v, spk] = t.outs[vout];
+  if (spk.length !== 34 || spk[0] !== 0 || spk[1] !== 0x20 || !eq(spk.subarray(2), b.subarray(10, 42))) throw new Error('That deposit does not pay this vault');
+  if (BigInt(v) !== amount) throw new Error('The deposit is not the amount the request gives');
+  const v1 = b.slice(0, k); v1[4] = 1; return { v1, level: b[5], index: dv.getUint32(6, true), program: hex(b.subarray(10, 42)) };
+}
+function pageSim(m) {
+  const head = card(); head.style.textAlign = 'center'; head.append(symbol('big'), el('p', 'strong', 'Signer simulator'), chip('TEST', 'go'));
+  m.append(head);
+  const out = msg('simMsg');
+  if (!sim.words) {
+    m.append(card(caps('Throwaway money only'), small('This phone stands in for a Favilla KEY so you can try a quantum vault. It runs the KEY\'s own vault code, but a browser is not a signer: the words are kept in this browser. Never type the words of a real wallet here.')));
+    const ta = el('textarea'); ta.id = 'simWords'; ta.placeholder = '12 or 24 words'; ta.spellcheck = false; ta.autocapitalize = 'none';
+    const make = n => { sim.words = simWordsFrom(crypto.getRandomValues(new Uint8Array(n))); sim.recs = {}; simSave(); simView = { at: 'words' }; render(); };
+    m.append(btn('Make 12 new words', () => make(16), 'simNew12'), link('Make 24 new words', () => make(32), 'simNew24'),
+      card(caps('Or restore'), ta, link('Use these words', () => { try { sim.words = simCheckWords(ta.value); sim.recs = {}; simSave(); simView = { at: 'menu' }; render(); } catch (e) { setMsg(out, 'bad', e.message); } }, 'simRestore')), out);
+    return;
+  }
+  const v = simView, back = () => { simView = { at: 'menu' }; render(); };
+  if (v.at === 'words') {
+    const g = el('div', 'card'); g.id = 'simShown'; g.style.cssText = 'display:grid;grid-template-columns:1fr 1fr;gap:6px 14px';
+    sim.words.split(' ').forEach((w, i) => { const p = el('p', 'mono', (i + 1) + '. ' + w); p.style.margin = '0'; g.append(p); });
+    m.append(card(caps('Your test words'), small('Write them down if you want this test wallet back. They make the same vaults on a real KEY.')), g, btn('Done', back, 'simWordsDone')); return;
+  }
+  if (v.at === 'show') {
+    const qr = el('div', 'qr'); qr.id = 'simLockQr'; m.append(qr, out);
+    simLoad().then(x => { const n = x.sim_export(v.index, v.level); if (n < 0) return setMsg(out, 'bad', 'The vault could not be made (' + n + ').');
+      const b = simIo().slice(0, n), L = parseLock(b); animate(qr, b, 'Vault ' + v.index + ', level ' + v.level);
+      const a = el('p', 'mono', L.address); a.id = 'simAddr'; out.before(card(caps(`Vault ${v.index} · level ${v.level}`), small('On the other phone: Add a vault from the KEY, and scan this moving code. Then check its address is this one:'), a));
+    }).catch(e => setMsg(out, 'bad', 'The simulator could not start in this browser (' + e.message + ').'));
+    m.append(btn('Done', back, 'simShowDone')); return;
+  }
+  if (v.at === 'approve') {
+    const s = v.sum, c = card(caps('Sign a vault spend'), strong(`FROM VAULT ${v.req.index}, LEVEL ${v.req.level}`), small('HOLDS ' + sats(s.amount) + ' (proven by the deposit)'));
+    for (const o of s.outs) c.append(small(sats(o.value) + ' to'), el('p', 'mono', spkToAddr(o.spk)));
+    c.append(small('Fee ' + sats(s.fee)));
+    m.append(c, card(caps('Check before you approve'), small('The address, amounts and fee must be the ones on the other phone. A vault opens once: after this, it can never sign another payment.')),
+      btn('ENTER: open the vault', () => simOpen(v.req, out), 'simEnter'), link('Cancel', back, 'simCancel'), out); return;
+  }
+  if (v.at === 'answer') {
+    const qr = el('div', 'qr'); qr.id = 'simAnsQr'; m.append(qr, card(caps('The answer'), small('On the other phone: Scan the KEY\'s answer, and hold its camera on this moving code. It sends the payment by itself once the answer passes its checks.')), btn('Done', back, 'simAnsDone'));
+    animate(qr, v.ans, 'The KEY\'s answer'); return;
+  }
+  // the menu, as on the KEY: Quantum vault > Show a vault, Sign a vault spend
+  let index = 0, level = 80;
+  const row = (label, opts, get, set) => { const r = el('div', 'seg'); r.style.marginTop = '8px'; r.style.gridTemplateColumns = 'repeat(' + opts.length + ',1fr)'; for (const o of opts) { const b = el('button', get() === o ? 'on' : '', label + ' ' + o); b.dataset.pick = label + o; b.onclick = () => { set(o); [...r.children].forEach(x => x.className = x === b ? 'on' : ''); }; r.append(b); } return r; };
+  const num = el('select'); num.id = 'simIndex'; for (let i = 0; i < 10; i++) { const o = el('option', '', 'Vault ' + i); o.value = i; num.append(o); } num.onchange = () => { index = Number(num.value); };
+  m.append(card(caps('Show a vault'), small('Pick a vault number you have not used, and its level. Level 88 is 256 times the search of level 80.'), num, row('Level', SIM_LEVELS, () => level, x => { level = x; }),
+      btn('Show the vault', () => { simView = { at: 'show', index, level }; render(); }, 'simShow')),
+    btn('Sign a vault spend', () => openScanner({ title: 'The spend request', hint: 'Hold this phone\'s camera on the other phone\'s moving code (For the KEY).', done: b => simTake(b) }), 'simSign'), out,
+    link('Show the words', () => { simView = { at: 'words' }; render(); }, 'simShowWords'),
+    sure('Forget this test wallet', 'Tap again: the words and the never-twice records are deleted', () => { sim = { words: '', recs: {} }; simSave(); if (simX) { simX.sim_forget(); simX._seeded = false; } simView = { at: 'menu' }; render(); }, 'simForget'));
+}
+/* a scanned request: the deposit check, the never-twice record, then the KEY's own check (no openings yet) */
+async function simTake(b) {
+  try {
+    const req = simRequest(b); if (!SIM_LEVELS.includes(req.level)) throw new Error('Level ' + req.level + ' is not made by a KEY');
+    const h = hex(sha256(req.v1)), rec = sim.recs[req.program];
+    if (rec && rec !== h) throw new Error('This vault was already opened for another payment. A vault opens once (never twice)');
+    const x = await simLoad(); simIo().set(req.v1); const n = x.sim_spend(req.index, req.level, req.v1.length, 0);
+    if (n < 0) throw new Error('Refused: ' + (SIM_ERR[n] || 'code ' + n));
+    const s = simIo().slice(0, n), dv = new DataView(s.buffer), outs = [];
+    for (let o = 0; o < s[16]; o++) { const at = 17 + 43 * o; outs.push({ value: Number(dv.getBigUint64(at, true)), spk: s.slice(at + 9, at + 9 + s[at + 8]) }); }
+    closeScanner(); simView = { at: 'approve', req, sum: { amount: Number(dv.getBigUint64(0, true)), fee: Number(dv.getBigUint64(8, true)), outs } }; screen = 'sim'; render();
+  } catch (e) { scannerMsg('bad', e.message); }
+}
+/* ENTER: the record is written first, then the openings are made and shown */
+async function simOpen(req, out) {
+  try {
+    const h = hex(sha256(req.v1)), rec = sim.recs[req.program];
+    if (rec && rec !== h) throw new Error('This vault was already opened for another payment');
+    sim.recs[req.program] = h; simSave();
+    if (JSON.parse(localStorage.getItem(SIMKEY)).recs[req.program] !== h) throw new Error('The record could not be kept, so nothing is shown');
+    const x = await simLoad(); simIo().set(req.v1); const n = x.sim_spend(req.index, req.level, req.v1.length, 1);
+    if (n < 0) throw new Error('Refused: ' + (SIM_ERR[n] || 'code ' + n));
+    simView = { at: 'answer', ans: simIo().slice(0, n) }; simIo().fill(0); render();
+  } catch (e) { setMsg(out, 'bad', e.message); }
+}

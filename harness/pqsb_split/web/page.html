@@ -42,7 +42,7 @@ h1{font-weight:800;font-size:32px;line-height:1.08;letter-spacing:-.02em;margin:
 .sym{width:46px;height:46px;color:var(--brass);flex:none}
 .sym.big{width:96px;height:96px;margin:6px auto 10px;display:block}
 .vcard .t{flex:1}
-input,textarea{width:100%;font:15px "JetBrains Mono",ui-monospace,monospace;background:#0f0d0b;color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:12px}
+input,textarea,select{width:100%;font:15px "JetBrains Mono",ui-monospace,monospace;background:#0f0d0b;color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:12px}
 textarea{min-height:76px;resize:vertical}
 input:focus,textarea:focus{outline:2px solid var(--brass);outline-offset:1px}
 .field{position:relative}
@@ -58,7 +58,7 @@ input:focus,textarea:focus{outline:2px solid var(--brass);outline-offset:1px}
 .switch input::after{content:"";position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#fff;transition:left .2s}
 .switch input:checked{background:var(--fill)}.switch input:checked::after{left:23px}
 .qr{background:#fff;border-radius:14px;padding:14px;display:grid;place-items:center;margin-bottom:12px;cursor:zoom-in}
-.qr img{width:100%;max-width:400px;image-rendering:pixelated;display:block}
+.qr img{width:100%;max-width:400px;height:auto;aspect-ratio:1/1;image-rendering:pixelated;display:block}
 .qr .cap{color:#555;font-size:12px;margin-top:6px}
 .qr.mini{max-width:150px;padding:8px;cursor:default}
 .meter{height:6px;background:#0f0d0b;border-radius:4px;overflow:hidden;margin-top:10px}
@@ -69,6 +69,9 @@ input:focus,textarea:focus{outline:2px solid var(--brass);outline-offset:1px}
 .choice .t{font:800 15px Archivo,sans-serif;letter-spacing:.12em;text-transform:uppercase}
 .choice .s{font-size:12.5px;opacity:.8}
 .choice+.choice .t{color:var(--brass)}
+.choices.alt{grid-template-columns:1fr;margin-top:10px}
+.choices.alt .choice{background:var(--card);color:var(--ink);border:1.5px solid var(--brass);padding:14px 10px}
+.choices.alt .choice .t{color:var(--brass)}
 .status{text-align:center;padding:22px 16px}
 .status .head{display:flex;align-items:center;justify-content:center;gap:12px}
 .spin{width:22px;height:22px;border-radius:50%;border:3px solid var(--line);border-top-color:var(--brass);animation:spin 1s linear infinite;flex:none}
@@ -96,7 +99,7 @@ input:focus,textarea:focus{outline:2px solid var(--brass);outline-offset:1px}
 .media .cap{position:absolute;left:0;right:0;bottom:0;padding:8px 12px;background:linear-gradient(transparent,rgba(0,0,0,.85));font-size:13px}
 #scanner{z-index:25}
 .full{position:fixed;inset:0;background:#fff;z-index:30;display:grid;place-items:center;cursor:zoom-out}
-.full img{width:min(94vw,88vh);image-rendering:pixelated}
+.full img{width:min(94vw,88vh);height:auto;aspect-ratio:1/1;image-rendering:pixelated}
 .full .cap{position:fixed;bottom:16px;left:0;right:0;text-align:center;color:#555;font-size:13px}
 footer{color:#6f685e;font-size:12px;margin-top:24px;text-align:center}
 @media(prefers-reduced-motion:reduce){.meter i,.switch input,.switch input::after{transition:none}}
@@ -182,7 +185,7 @@ function field(id, placeholder, onTake, scanTitle) {
 /* ---- where each vault stands, as the app says it */
 function vaultState(k) {
   const sp = store.spends[k], d = store.deps[k];
-  if (sp && sp.sent) return ['SPENT', ''];
+  if ((sp && sp.sent) || (d && d.spentBy)) return ['SPENT', ''];
   if (sp && sp.answered) return ['NOT SENT', 'bad'];
   if (sp) return ['OPEN', 'go'];
   if (d && d.confirmed) return ['LOADED', 'ok'];
@@ -201,6 +204,7 @@ function render() {
   $('back').hidden = screen === 'home'; $('word').hidden = screen !== 'home';
   if (screen === 'home') return pageHome(m);
   if (screen === 'pc') return pagePc(m);
+  if (screen === 'sim') return pageSim(m);
   return pageVault(m);
 }
 function pageHome(m) {
@@ -210,11 +214,12 @@ function pageHome(m) {
     const L = parseLock(unhex(store.vaults[k])), [st, kind] = vaultState(k), d = store.deps[k];
     const c = card(); c.classList.add('vcard'); c.dataset.vault = k; c.onclick = () => openVault(k);
     const t = el('div', 't'); t.append(el('p', 'strong', `Vault ${L.index} · level ${L.level}`), small(d && st !== 'SPENT' ? btc(d.amount) : st === 'SPENT' ? 'Spent' : 'Takes one deposit'));
-    c.append(symbol(), t, chip(st, kind)); m.append(c);
+    c.append(symbol(), t, chip(st, kind)); m.append(c); if (d && st !== 'SPENT') checkSpent(k);
   }
   if (!ks.length) m.append(card(symbol('big'), strong('No vault yet'), small('On the KEY: Bitcoin > Wallets > Single-sig > Quantum vault > Show a vault. Pick a vault number you have never used and its level, then add it here.')));
-  m.append(btn('Add a vault from the KEY', () => openScanner({ title: 'Add a vault', hint: 'On the KEY: Quantum vault > Show a vault. Scan its moving code, or film it for about 10 seconds and pick the video.', done: addVault }), 'addVault'));
-  m.append(link('This is my computer: search for a phone', () => { screen = 'pc'; render(); }, 'pcOpen'));
+  m.append(btn('Add a vault', () => openScanner({ title: 'Add a vault', hint: 'On the KEY: Quantum vault > Show a vault. Scan its moving code, or film it for about 10 seconds and pick the video.', done: addVault }), 'addVault'));
+  const more = choices([['Remote searcher', 'This computer searches for a phone', () => { screen = 'pc'; render(); }, 'pcOpen'],
+    ['Signer simulator', 'No KEY? Test with a second phone', () => { screen = 'sim'; simView = { at: 'menu' }; render(); }, 'simOpen']]); more.classList.add('alt'); m.append(more);
 }
 function addVault(b) {
   let L; try { L = parseLock(b); } catch (e) { return scannerMsg('bad', e.message); }
@@ -227,6 +232,8 @@ function pageVault(m) {
   if (d && st !== 'SPENT') head.append(big(btc(d.amount)));
   m.append(head);
   if (sp && sp.sent) return pageSent(m, sp);
+  if (d && d.spentBy) return pageSpentElsewhere(m, d);
+  if (d) checkSpent(k);
   if (sp && sp.answered) return pageReady(m, sp);
   if (sp) return pageRequest(m, sp);
   if (current && current.vault === k) return pageSearching(m);
@@ -523,6 +530,24 @@ function pageSent(m, sp) {
   spend = spendOf(sp.spend);
   const id = el('p', 'mono', sp.sent); id.id = 'sentId';
   m.append(card(el('p', 'big', 'Sent'), id, link('See it on mempool.space', () => window.open('https://mempool.space/tx/' + sp.sent, '_blank')), link('Copy the transaction id', () => copy(sp.sent, 'Copied')), small('This vault has now been opened. Do not pay into it again.')), summary(spend));
+}
+
+/* A vault's coin spent from somewhere else (the app, another browser): this page only knows the deposit it was
+   shown, so it asks mempool.space whether that output has been spent (at most once a minute a vault). */
+const spentAsked = {};
+async function checkSpent(k) {
+  const d = store.deps[k]; if (!d || d.spentBy || (store.spends[k] && store.spends[k].sent)) return;
+  if (Date.now() - (spentAsked[k] || 0) < 60000) return; spentAsked[k] = Date.now();
+  try { const o = JSON.parse(await mp('/tx/' + d.tx + '/outspend/' + d.vout));
+    if (!o || o.spent !== true || !/^[0-9a-f]{64}$/.test(o.txid || '') || !store.deps[k]) return;
+    store.deps[k].spentBy = o.txid; store.deps[k].spentConfirmed = !!(o.status && o.status.confirmed); save();
+    if (screen === 'home' || (screen === 'vault' && key() === k && !(current && current.vault === k))) render();
+  } catch (e) {}
+}
+function pageSpentElsewhere(m, d) {
+  const id = el('p', 'mono', d.spentBy); id.id = 'sentId';
+  m.append(card(el('p', 'big', 'Spent'), small('This vault\'s coin was spent' + (store.spends[key()] ? '' : ' from another device (the app, or another browser)') + (d.spentConfirmed ? '.' : ', and the payment is waiting for a block.')), id,
+    link('See it on mempool.space', () => window.open('https://mempool.space/tx/' + d.spentBy, '_blank')), link('Copy the transaction id', () => copy(d.spentBy, 'Copied')), small('This vault has now been opened. Do not pay into it again.')));
 }
 
 /* ---- this computer, searching for a phone */
@@ -839,6 +864,7 @@ if (NT && (link_.pending || link_.phones.length)) listen();
    listening, any relay not connected means the listening starts again (what was seen is not taken twice). */
 setInterval(() => { if (!sub || !pool) return; const up = [...pool.listConnectionStatus().values()].filter(Boolean).length;
   if (up < link_.relays.length) { unlisten(); listen(); } }, 20000);
-window.__vault = { store: () => store, link: () => link_, pc: () => ({ run: !!pcRun, id: pcFrom && pcFrom.id, queue: pcQueue.length }) };   // for the tests
+/*SIM*/
+window.__vault = { store: () => store, link: () => link_, pc: () => ({ run: !!pcRun, id: pcFrom && pcFrom.id, queue: pcQueue.length }), sim: () => ({ levels: SIM_LEVELS, state: sim }), askAgain: () => { for (const k in spentAsked) delete spentAsked[k]; } };   // for the tests
 }
 </script>
