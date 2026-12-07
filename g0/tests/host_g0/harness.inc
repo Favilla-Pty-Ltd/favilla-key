@@ -27,6 +27,16 @@ HAL_StatusTypeDef HAL_FLASHEx_Erase(FLASH_EraseInitTypeDef *e, uint32_t *err) {
     if (base + n * FLASH_PAGE_SIZE > 0x20000) return HAL_ERROR;
     memset(h_flash + base, 0xFF, n * FLASH_PAGE_SIZE); *err = 0xFFFFFFFFu; return HAL_OK;
 }
+uint32_t fake_ob_optr = 0xFFFFFEAAu; int fake_ob_fail = 0, fake_ob_writes = 0;
+HAL_StatusTypeDef HAL_FLASH_OB_Unlock(void) { return HAL_OK; }
+HAL_StatusTypeDef HAL_FLASH_OB_Lock(void) { return HAL_OK; }
+HAL_StatusTypeDef HAL_FLASHEx_OBProgram(FLASH_OBProgramInitTypeDef *ob) {   /* as the HAL with OPTIONBYTE_RDP only: the RDP byte changes, the user bits stay */
+    if (fake_ob_fail) { fake_ob_fail = 0; return HAL_ERROR; }
+    if (ob->OptionType != OPTIONBYTE_RDP) return HAL_ERROR;
+    fake_flash_regs.OPTR = (fake_flash_regs.OPTR & ~0xFFu) | (ob->RDPLevel & 0xFFu);   /* the register shows it at once */
+    fake_ob_optr = (fake_flash_regs.OPTR);                                              /* and the option area holds it */
+    fake_ob_writes++; return HAL_OK;
+}
 static void h_flash_init(void) {
     h_flash = mmap((void *)FLASH_BASE, 0x20000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
     if (h_flash != (uint8_t *)FLASH_BASE) { perror("mmap flash"); exit(2); }
@@ -110,6 +120,7 @@ static void g0_power_on(int power) {
      * each boot; g_vlt_refills it never sets, so without this line the refill
      * count carried across a power cycle (24 Nov 2026). */
     g_mode_reset_arm = 0; g_mode_btc_arm = 0; g_mode_pk_arm = 0; g_pass_budget = 0; g_vlt_refills = 0;
+    if (power) fake_flash_regs.OPTR = fake_ob_optr;   /* v25: a power-on loads the option bytes (a pin reset here does not: the firmware never launches OBL) */
     fake_rcc.CSR = power ? RCC_CSR_PWRRSTF : RCC_CSR_PINRSTF;
     if (power) { fake_tamp.BKP0R = 0; fake_tamp.BKP1R = 0; }   /* VDD gone: backup domain gone too (no VBAT) */
     int st = g0_boot();

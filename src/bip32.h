@@ -6,6 +6,7 @@
 // Generalised BIP32 layer used by both NIP-06 (Nostr) and BIP-84 (Bitcoin).
 // Supports both hardened (index >= 0x80000000) and non-hardened steps.
 
+#include "fav_wipe.h"
 #include "mbed_secret.h"   // 2 Nov 2026: secret mbedTLS work stays on-chip
 #include <stdint.h>
 #include <string.h>
@@ -141,13 +142,18 @@ static bool bip32_derive_path(const bip32_xprv* master,
                                bip32_xprv* out) {
   MbedSecretScope _mbedSecret;   // 2 Nov 2026: keep this on-chip (mbed_secret.h)
   bip32_xprv cur = *master;
-  for (int i = 0; i < path_len; i++) {
-    bip32_xprv next;
-    if (!bip32_derive_child(&cur, path[i], &next)) return false;
-    cur = next;
+  bip32_xprv next;
+  bool ok = true;
+  for (int i = 0; i < path_len && ok; i++) {
+    ok = bip32_derive_child(&cur, path[i], &next);
+    if (ok) cur = next;
   }
-  *out = cur;
-  return true;
+  if (ok) *out = cur;
+  // 11fm (26 Nov 2026, mem scan): cur and next held the derived key and chain
+  // code and stayed in the dead stack. Wiped through fav_wipe.
+  fav_wipe(&cur, sizeof(cur));
+  fav_wipe(&next, sizeof(next));
+  return ok;
 }
 
 // ════════════════════════════════════════════════════════════════════════

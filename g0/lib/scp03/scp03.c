@@ -16,6 +16,15 @@
 #include "aes128.h"
 #include <string.h>
 
+/* v26 (26 Nov 2026, audit #79): MACs and cryptograms are compared in
+ * constant time, so how long a compare takes says nothing about how many
+ * leading bytes matched. (A failure ends the session either way.) */
+static int ct_neq(const uint8_t *a, const uint8_t *b, size_t n) {
+    uint8_t d = 0;
+    for (size_t i = 0; i < n; i++) d |= (uint8_t)(a[i] ^ b[i]);
+    return d != 0;
+}
+
 /* ---- SE05x / GP constants (se05x_enums.h, nxScp03_Const.h) -------------- */
 #define SE_CLA               0x80
 #define INS_MGMT             0x04
@@ -213,7 +222,7 @@ int scp03_open(scp03_session_t *s, scp03_xfer_fn xf, void *xctx,
     set_dd(dd, DD_SMAC,  DD_L_128, host_chal, cc); aes128_cmac(kse, dd, 32, s->smac);
     set_dd(dd, DD_SRMAC, DD_L_128, host_chal, cc); aes128_cmac(kse, dd, 32, s->srmac);
     set_dd(dd, DD_CARD_CRYPTOGRAM, DD_L_64, host_chal, cc); aes128_cmac(s->smac, dd, 32, mac);
-    if (memcmp(mac, card_cryptogram, 8) != 0) {
+    if (ct_neq(mac, card_cryptogram, 8)) {
         wipe(dd, 32); wipe(mac, 16); uint8_t st = s->stage; scp03_wipe(s); s->stage = st;
         return SCP03_E_CRYPTOGRAM;
     }
@@ -308,7 +317,7 @@ int scp03_cmd(scp03_session_t *s, uint8_t ins, uint8_t p1, uint8_t p2,
         s_tmp[t++] = s_rx[rlen - 2]; s_tmp[t++] = s_rx[rlen - 1];
         aes128_cmac(s->srmac, s_tmp, t, mac);
         wipe(s_tmp, t);
-        int bad = memcmp(mac, s_rx + blen, MAC_LEN) != 0;
+        int bad = ct_neq(mac, s_rx + blen, MAC_LEN);
         wipe(mac, 16);
         if (bad) return SCP03_E_RMAC;
     }

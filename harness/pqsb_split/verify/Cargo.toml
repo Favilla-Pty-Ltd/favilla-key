@@ -1,0 +1,9 @@
+[package]
+name = "pqv_verify"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Bitcoin Core 26.0's consensus library: every test spend is checked by Bitcoin's own script rules.
+[dependencies]
+bitcoinconsensus = "=0.106.0"

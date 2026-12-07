@@ -76,6 +76,8 @@ uint8_t se_generation();
 // Onboarding: pick the lowest generation >= 1 with NONE of its objects present,
 // and switch to it. false if all are used (SE full of dead generations).
 bool    se_begin_new_generation();
+// 11fz: true after se_begin_new_generation failed because all SE_GEN_MAX are used.
+bool    se_generations_full();
 #ifdef FAVILLA_BENCH_PROBES
 bool    se_bench_anon_delete(uint32_t id);   // v5.1 bench probe, bench env only
 // RCE sim probes (19 Oct 2026, bench env only): see se_signer.cpp / rce_sim.h
@@ -163,6 +165,17 @@ extern uint32_t SE_OBJ_VPUB;         // 0x2000003C + gen: IV || AES(K_PKN, AES(K
 // 3 Nov 2026 (Vault spec P4-10): the NOSTR life's wrap key for the site index key. Passkey PIN ENC|WRITE|DELETE
 // at V_3; daily PIN DEC|DELETE; RECOVER DELETE. Made when the gate opens, deleted when it closes. ESP32 only (not in the G0's list).
 extern uint32_t SE_OBJ_K_IXN;        // 0x2000003D + gen
+// 11fu (26 Nov 2026, issue #78): the DM key. AES-256, value one-way from the
+// Nostr private key at onboarding/restore (so restorable from the words or the
+// nsec). Daily PIN ENC|WRITE|DELETE only (never DEC), RECOVER DELETE. The SE
+// encrypts the phone's challenge with it; that is the DM cache answer. The G0
+// is not involved (its CACHEKEY output could not be checked by this chip).
+extern uint32_t SE_OBJ_DM_KEY;       // 0x2000003E + gen
+bool se_provision_dm_key(const uint8_t nostr_priv[32]);   // daily session open (onboarding)
+bool se_dm_key_exists();
+// The answer to a 32-byte challenge: SHA-256("FAVILLA-DM-ANSWER-v1\0" ||
+// AES-CBC(K_DM, IV 0, challenge)). Needs the daily session (the KEY unlocked).
+bool se_dm_answer(const uint8_t challenge[32], uint8_t answer[32]);
 #ifdef FAVILLA_PK_RESTORABLE
 bool se_pkr_ready();                              // NOSTR copy present (the gate is open)
 bool se_pkr_ready_passkey();                      // PASSKEY copy present

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 130" width="200" height="130">
+  <title>RCM mark</title>
+  <g fill="none" stroke="#000" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M110.05 20.45 L181.95 109.55 Q192 122 176.00 122.00 L24.00 122.00 Q8 122 18.05 109.55 L89.95 20.45 Q100 8 110.05 20.45 Z" stroke-width="11"/>
+    <path d="M127.89 73.39 A30 30 0 1 1 107.27 47.47" stroke-width="9"/>
+    <path d="M85 75 L94 87 L114 61" stroke-width="9"/>
+  </g>
+</svg>

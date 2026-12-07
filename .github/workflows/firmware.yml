@@ -1,4 +1,5 @@
-# Builds the KEY firmware on every push: the G0 signer (g0/, env g0), and the
+# Builds the KEY firmware on every push: the G0 signer (g0/, env g0), the
+# U375 signer for the next board (g0/u3/), and the
 # ESP32-S3 serial build (favilla_key_fido,
 # USB logs), the channel build (favilla_key_fido_vchan, browser extension) and
 # the light-sleep serial build (favilla_key_fido_pm, rebuilt core, 9n).
@@ -11,6 +12,13 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      signer_version:
+        description: "U375 signer image version (job u3, BOOTED build)"
+        default: "1"
+      signer_floor:
+        description: "Floor this signer image raises to (0 = none; set it to the version for a security fix)"
+        default: "0"
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -64,7 +72,7 @@ jobs:
       - name: Install PlatformIO
         run: pip install "platformio==6.1.18"
       - name: Build the G0 signer
-        run: pio run -d g0 -e g0
+        run: pio run -d g0 -e g0 && pio run -d g0 -e g0_pqv   # g0_pqv: the vault TEST image (Emberwill out)
       - name: Size report (biggest symbols and sections)
         run: |
           T=$(ls -d ~/.platformio/packages/toolchain-gccarmnoneeabi*/bin | head -1)
@@ -97,10 +105,24 @@ jobs:
         run: g++ -std=c++17 -Wall -Wextra -Wno-deprecated-declarations -fsanitize=address,undefined -Ihost/inc -Isrc tests/gen_pw_test.cpp -lcrypto -o /tmp/gp && /tmp/gp
       - name: KEY import keeps entries already on the KEY, without an OPEN (pk_records.cpp, 11bh)
         run: g++ -std=c++17 -fsanitize=address,undefined -DARDUINO_USB_CDC_ON_BOOT=1 -DFAVILLA_PK_RESTORABLE=1 -Ihost/inc -Isrc -Ihost -Ilib/ArduinoJson/src tests/import_dup_test.cpp host/rk_host.cpp -lcrypto -o /tmp/id && /tmp/id
+      - name: KEY site index keeps usernames, no LABEL after an unlock (pk_records.cpp, 11ey)
+        run: g++ -std=c++17 -fsanitize=address,undefined -DARDUINO_USB_CDC_ON_BOOT=1 -DFAVILLA_PK_RESTORABLE=1 -Ihost/inc -Isrc -Ihost -Ilib/ArduinoJson/src tests/site_index_user_test.cpp host/rk_host.cpp -lcrypto -o /tmp/siu && /tmp/siu
       - name: KEY breach check, a bucket in parts (pk_records.cpp, 11bc)
         run: g++ -std=c++17 -fsanitize=address,undefined -DARDUINO_USB_CDC_ON_BOOT=1 -DFAVILLA_PK_RESTORABLE=1 -Ihost/inc -Isrc -Ihost -Ilib/ArduinoJson/src tests/health_parts_test.cpp host/rk_host.cpp -lcrypto -o /tmp/hp && /tmp/hp
+      - name: KEY one login per site and username, the plan and findLogin (dup_tidy.h, 11hq, issue 107)
+        run: g++ -std=c++17 -Wall -Wextra -fsanitize=address,undefined -I src tests/dup_tidy_test.cpp -o /tmp/dt && /tmp/dt
+      - name: KEY one login per site and username, and its websites, in the real record store (pk_records.cpp, 11hq, 11hs)
+        run: g++ -std=c++17 -fsanitize=address,undefined -DARDUINO_USB_CDC_ON_BOOT=1 -DFAVILLA_PK_RESTORABLE=1 -Ihost/inc -Isrc -Ihost -Ilib/ArduinoJson/src tests/dup_scan_test.cpp host/rk_host.cpp -lcrypto -o /tmp/ds && /tmp/ds
+      - name: KEY secrets wiped with fav_wipe, never memset (11ev, audit #77)
+        run: sh tools/check_wipes.sh
+      - name: G0 RAM and flash dump scanner finds every needle (tools/g0_ramscan.py, 11fn, #77)
+        run: python3 tools/g0_ramscan.py --selftest
+      - name: Nostr key paths match NIP-06's test vector, old path unchanged (tools/nostr_old_key.py, 11fo)
+        run: python3 tools/nostr_old_key.py --selftest
       - name: KEY saved-login site matching (login_qr.h)
         run: g++ -std=c++17 -Wall -Wextra -fsanitize=address,undefined -I src tests/login_qr_test.cpp -o /tmp/lq && /tmp/lq
+      - name: KEY one login, several websites (site_also.h, 11hs)
+        run: g++ -std=c++17 -Wall -Wextra -fsanitize=address,undefined -I src tests/site_also_test.cpp -o /tmp/sa && /tmp/sa
       - name: KEY one-time code QR reader (otpauth.h)
         run: g++ -std=c++17 -Wall -Wextra -fsanitize=address,undefined -I src tests/otpauth_test.cpp -o /tmp/otp && /tmp/otp
       - name: KEY Nostr event id against Node's JSON.stringify (nostr_canon.h, 11an)
@@ -112,6 +134,10 @@ jobs:
           sudo apt-get install -y -qq libmbedtls-dev > /dev/null
           python3 tests/event_verify_vectors.py 300 > /tmp/evv.jsonl
           g++ -std=c++17 -Wno-deprecated-declarations -fsanitize=address,undefined -Ifuzz/inc -Isrc -Ilib/ArduinoJson/src tests/event_verify_test.cpp -lmbedcrypto -o /tmp/evv && /tmp/evv < /tmp/evv.jsonl
+      - name: Bunker keys, BIP-340 signing and the NIP-44/NIP-04 cores (bunker_sign.h, 11hf, issue 91)
+        run: |
+          sudo apt-get install -y -qq libmbedtls-dev > /dev/null
+          g++ -std=c++17 -Wno-deprecated-declarations -fsanitize=address,undefined -Ifuzz/inc -Isrc -Ilib/ArduinoJson/src tests/bunker_sign_test.cpp -lmbedcrypto -o /tmp/bks && /tmp/bks
       - name: CIPHER daily block check, proof of work and floor (cipher_block.h, 11bs, issue 39)
         run: g++ -std=c++17 -Wall -Wextra -Wno-deprecated-declarations -fsanitize=address,undefined -Ihost/inc -Isrc tests/cipher_block_test.cpp -lcrypto -o /tmp/cb && /tmp/cb
       - name: Emberwill ceremony check on the ESP32 against the G0's own builder, every bit flipped (ember_check.h, G0 v20, 11cd)
@@ -133,6 +159,86 @@ jobs:
             g0/.pio/build/g0/firmware.bin
             g0/.pio/build/g0/SHA256SUMS
           retention-days: 30
+
+  u3:
+    # The signer for the next board (STM32U375KGU6, issue #112): the same g0/src
+    # built with -DFAV_U3 (g0/u3/). Nothing to flash until the boards arrive.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain (Ubuntu's arm-none-eabi-gcc)
+        run: sudo apt-get update -q && sudo apt-get install -y -q gcc-arm-none-eabi && arm-none-eabi-gcc --version | head -1
+      - name: ST's HAL and CMSIS at pinned commits
+        run: sh g0/u3/vendor.sh
+      - name: Build the U375 signer (plain, runs from 0x08000000, bench only)
+        run: make -C g0/u3 -j4
+      - name: Build the U375 signer behind the bootloader (slot and the hash to sign)
+        run: make -C g0/u3 BOOTED=1 -j4 APP_VERSION=${{ inputs.signer_version || '1' }} FLOOR=${{ inputs.signer_floor || '0' }}
+      - name: LMS/HSS verifier against RFC 8554 and two independent signers
+        run: sh g0/boot/tests/run_lms.sh
+      - name: Anti-rollback floor store, power cut at every point (boot_floor)
+        run: sh g0/boot/tests/run_floor.sh
+      - name: Update install, power cut at every step (boot_install)
+        run: pip install --quiet hsslms==0.1.3 && sh g0/boot/tests/run_install.sh
+      - name: Fresh ENTER press rule (u3_update.inc)
+        run: python3 -P g0/boot/tests/test_enter.py
+      - name: Signed-image checks (boot_check)
+        run: pip install --quiet hsslms==0.1.3 && sh g0/boot/tests/run_boot.sh
+      - name: Bench test set (a THROWAWAY test key, made here and deleted)
+        run: |
+          git clone -q https://github.com/cisco/hash-sigs.git /tmp/hash-sigs
+          git -C /tmp/hash-sigs checkout -q 77688282cbfc0070f5355efeae8d2ea2f57b9168
+          make -s -C /tmp/hash-sigs demo
+          cd g0/u3
+          /tmp/hash-sigs/demo genkey /tmp/testkey 10/8 > /dev/null
+          /tmp/hash-sigs/demo sign /tmp/testkey build-booted/favilla_u375.digest > /dev/null
+          rm -f /tmp/testkey.prv /tmp/testkey.aux
+          python3 ../boot/tools/fv_image.py attach build-booted/favilla_u375.slot build-booted/favilla_u375.digest.sig build-booted/favilla_u375_TESTKEY_signed.bin
+          make boot BOOT_PUB=/tmp/testkey.pub BOOT_KEY_KIND=0
+          cp build-boot/favilla_u375_boot.bin build-boot/favilla_u375_boot_TESTKEY.bin
+          /tmp/boot_cli build-booted/favilla_u375_TESTKEY_signed.bin /tmp/testkey.pub 1 | tee /tmp/bc.txt
+          test "$(cut -d' ' -f1 /tmp/bc.txt)" = 0
+      - name: Size and checksums
+        run: |
+          arm-none-eabi-size -A g0/u3/build/favilla_u375.elf
+          arm-none-eabi-size g0/u3/build-booted/favilla_u375.elf g0/u3/build-boot/favilla_u375_boot.elf
+          cat g0/u3/build/SHA256SUMS g0/u3/build-booted/SHA256SUMS g0/u3/build-boot/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: u3-signer
+          path: |
+            g0/u3/build/favilla_u375.elf
+            g0/u3/build/favilla_u375.bin
+            g0/u3/build/favilla_u375.hex
+            g0/u3/build/favilla_u375.map
+            g0/u3/build/SHA256SUMS
+            g0/u3/build-booted/favilla_u375.elf
+            g0/u3/build-booted/favilla_u375.slot
+            g0/u3/build-booted/favilla_u375.digest
+            g0/u3/build-booted/favilla_u375_TESTKEY_signed.bin
+            g0/u3/build-booted/SHA256SUMS
+            g0/u3/build-boot/favilla_u375_boot_TESTKEY.bin
+            g0/u3/build-boot/favilla_u375_boot.elf
+            g0/u3/build-boot/SHA256SUMS
+          retention-days: 30
+
+  btc-harness:
+    # The Bitcoin parsing and checking code on a host: the address-only wallet
+    # (FVAB batch, the FAVILLA address hint), multisig and previous-transaction
+    # checks, against vectors from embit (an independent implementation).
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Libraries
+        run: sudo apt-get update -q && sudo apt-get install -y -q libmbedtls-dev && pip install --quiet embit==0.8.0 cbor2
+      - name: Address-only wallet
+        run: sh harness/address_only/run.sh
+      - name: Multisig
+        run: make -C harness/multisig
+      - name: Previous-transaction amounts
+        run: sh harness/psbt_prevtx/run.sh
+      - name: Quantum-safe vault spends (PQSB split, docs/PQSB_SPLIT.md), checked by Bitcoin Core's consensus library
+        run: sh harness/pqsb_split/run.sh
 
   extension:
     runs-on: ubuntu-24.04

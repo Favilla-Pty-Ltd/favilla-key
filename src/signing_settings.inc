@@ -69,6 +69,15 @@ bool signingModeAutoApprove(int evKind) {
   }
 }
 
+// 11ev (26 Nov 2026, audit #76): a request that sends only the 32-byte hash
+// (/api/sig, /api/sign-hash, NIP-46 sign_event_hash) names its kind itself,
+// and the KEY cannot check it: the hash could be a profile, a contact list, a
+// deletion, a NIP-26 token or relay AUTH. So only Auto mode signs one without
+// a screen. Selective behaves as Manual there (the PWA shows "not checked",
+// NIP-46 refuses). Selective still auto-signs its low-risk kinds on the
+// full-event paths, where the KEY hashes the event itself (11an).
+bool signingModeAutoApproveHash(int evKind) { (void)evKind; return signingMode == SIGN_AUTO; }
+
 bool signingIsManual() { return signingMode == SIGN_MANUAL; }   // 11au: the read gate asks this
 
 const char* signingModeName(int m) {

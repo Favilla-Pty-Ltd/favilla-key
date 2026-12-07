@@ -96,6 +96,21 @@ makes some different internal choices. Every symbol sits at the same address
 and every section has the same size; the code does the same thing. Use Docker
 or Linux to compare a G0 build with a release.
 
+### Checking the G0 on a KEY
+
+From G0 v25 (drop 11eu), VAULT > Settings > Readout lock on the KEY shows the
+SHA-256 the G0 computes over its own firmware, the same bytes as
+`firmware.bin`, so it should match the table above for the release you
+flashed. This is a quick check, not a proof: a G0 running other firmware could
+report any hash, and the main chip draws the screen. The proof on a dev unit
+is to read the G0 back with an ST-LINK (STM32CubeProgrammer, from 0x08000000,
+the length of `firmware.bin`) and hash that, before you lock it.
+
+Locking is one way. Level 1 stops reads over SWD; going back to level 0 with
+an ST-LINK erases the whole G0 first, keys included. Level 2 turns SWD off
+for good: the G0 can never be read, debugged or updated again. Production
+units are locked at level 2 before they ship.
+
 ## Check a signed release against your build
 
 A signed release is your build, padded to a whole 4096-byte sector, plus one

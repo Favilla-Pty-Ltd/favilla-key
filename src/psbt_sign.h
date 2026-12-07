@@ -27,6 +27,7 @@
 // ============================================================
 
 #include "psbt.h"
+#include "fav_wipe.h"
 #include "bip143.h"
 #include "secp256k1_ecdsa.h"
 #include "bip84.h"
@@ -189,6 +190,50 @@ static bool psbt_verify_change_output(const psbt_output_t *o,
   return true;   // provably our change
 }
 
+// ── Address-only wallet hints (5 Dec 2026, docs/ADDRESS_ONLY_WALLET.md) ──
+//
+// A wallet that holds only addresses (no xpub) cannot fill BIP32_DERIVATION:
+// that record is keyed by the pubkey it does not have. It names the address
+// instead (chain, index; psbt.h fv_hint). Here each hint that carries OUR
+// fingerprint becomes an ordinary BIP-84 derivation record, with the pubkey
+// derived from our own account key. Nothing is taken on trust: the checks
+// that follow (input ownership, change verification) still require
+// HASH160(that pubkey) to be the script actually spent or paid, so a hint
+// naming the wrong address simply leaves that input unsigned and that output
+// a recipient. A record the PSBT already carries is never replaced. Call
+// after psbt_parse, before anything classifies or summarises.
+static void psbt_fv_fill(psbt_bip32_t *b, psbt_bip32_t *list, uint8_t *n, const uint8_t pub[33],
+                         const uint8_t fp[4], uint32_t chain, uint32_t index) {
+  memset(b, 0, sizeof(*b));
+  memcpy(b->pubkey, pub, 33); memcpy(b->fingerprint, fp, 4);
+  b->path[0] = 0x80000000U | 84U; b->path[1] = 0x80000000U; b->path[2] = 0x80000000U;
+  b->path[3] = chain; b->path[4] = index; b->path_len = 5; b->present = true;
+  list[0] = *b; *n = 1;
+}
+static int psbt_resolve_fv_hints(psbt_t *p, const uint8_t our_fp[4], psbt_derive_pubkey_fn derive_pub) {
+  int filled = 0;
+  if (!derive_pub) return 0;
+  for (uint8_t i = 0; i < p->tx.n_inputs; i++) {
+    psbt_input_t *in = &p->inputs[i];
+    if (!in->fv_hint || in->bip32.present || in->n_bip32) continue;
+    if (memcmp(in->fv_fp, our_fp, 4) != 0 || in->fv_chain > 1 || (in->fv_index & 0x80000000U)) continue;
+    uint8_t pub[33];
+    if (!derive_pub(in->fv_chain, in->fv_index, pub)) continue;
+    psbt_fv_fill(&in->bip32, in->bip32s, &in->n_bip32, pub, our_fp, in->fv_chain, in->fv_index);
+    filled++;
+  }
+  for (uint8_t i = 0; i < p->tx.n_outputs; i++) {
+    psbt_output_t *o = &p->outputs[i];
+    if (!o->fv_hint || o->bip32.present || o->n_bip32) continue;
+    if (memcmp(o->fv_fp, our_fp, 4) != 0 || o->fv_chain > 1 || (o->fv_index & 0x80000000U)) continue;
+    uint8_t pub[33];
+    if (!derive_pub(o->fv_chain, o->fv_index, pub)) continue;
+    psbt_fv_fill(&o->bip32, o->bip32s, &o->n_bip32, pub, our_fp, o->fv_chain, o->fv_index);
+    filled++;
+  }
+  return filled;
+}
+
 // ── Build summary ────────────────────────────────────────────────────
 //
 // Classifies each tx output as recipient or change based on whether
@@ -306,7 +351,7 @@ static bool psbt_verify_input_ownership(const psbt_input_t *in,
   // Compressed pubkey from priv. We don't have a "pub from priv" helper
   // in secp256k1.h directly, but pt_mul_base does k*G — same operation.
   sc d;  sc_from_b32(&d, priv);  sc_reduce_once(&d);
-  memset(priv, 0, 32);
+  fav_wipe(priv, 32);
   JPt P_j;  pt_mul_base(&P_j, &d);
   Pt P;     jpt_to_affine(&P, &P_j);
   fe_norm(&P.x);  fe_norm(&P.y);

@@ -1,0 +1,132 @@
+/* =============================================================================
+ * pqv.h: quantum-safe vault locks, the KEY's side (design: docs/PQSB_SPLIT.md)
+ * =============================================================================
+ * 6 Dec 2026. A TEST BUILD: unreviewed, not wired to any command, holds no coins.
+ *
+ * The lock is SegWit PQSB's P2WSH lock with pins (github.com/EspressoSystems/PQSB,
+ * docs/pins.md; the script layout, the predicate and the levels are theirs and
+ * are byte-compatible with it). This file is our own code, written from their
+ * paper and notes: their repository states no licence and nothing is copied.
+ *
+ * What is ours: the secrets come from the seed and a lock number, so every lock
+ * comes back from the recovery words; the phone runs the search from the top 51
+ * bits of each secret only ("coarse" values); the KEY rebuilds the transaction,
+ * computes every digest, accepts only what the coarse values already decide
+ * (so its answer tells the phone nothing new), keeps a never-twice record and
+ * only then returns the openings.
+ *
+ * Plain C, no malloc, the G0's own SHA-256, RIPEMD-160, HMAC-SHA512 and
+ * libsecp256k1, so it can move onto the signer as it is.
+ * ========================================================================== */
+#pragma once
+#include <stdint.h>
+#include <stddef.h>
+#include "secp256k1.h"
+
+#define PQV_N      79          /* commitments (secrets) in a lock */
+#define PQV_H      9           /* positions a spend opens */
+#define PQV_K      4           /* of them pinned: the first four */
+#define PQV_P      204         /* the phone learns s >> 204: 51 of 255 bits */
+#define PQV_CUTOFF 120         /* most arrangements a spend may leave a forger: (H - K)! */
+#define PQV_OPEN_MAX 73        /* an opening: DER (r, s) and the type byte */
+#define PQV_SCRIPT_MAX 2200
+#define PQV_LEVEL_TEST 0       /* every position 59 bytes: a spend in a few hundred tries, no security */
+
+typedef struct {
+    uint8_t  level;            /* 0 (test), 64, 72, 80 or 88 */
+    uint8_t  D[PQV_H];         /* T's exact length at each position */
+    uint32_t index;            /* the lock number */
+    uint8_t  s[PQV_N][32];     /* the secrets, big-endian */
+    uint8_t  key[32];          /* the co-signature key */
+    uint8_t  pub[33];
+    uint8_t  open[PQV_N][PQV_OPEN_MAX];
+    uint8_t  open_len[PQV_N];
+    uint8_t  com[PQV_N][20];   /* HASH160 of each opening */
+    uint8_t  script[PQV_SCRIPT_MAX];
+    uint16_t script_len;
+    uint16_t codes[PQV_H + 1]; /* where digest i's script code starts */
+    uint8_t  program[32];      /* SHA256(script): the P2WSH witness program */
+} pqv_lock_t;
+
+/* The never-twice record of one lock, kept by the caller in its own flash: SHA-256 of the one request
+ * (FVPS v1, every byte, the amount included) the lock was opened for. */
+typedef struct { uint8_t used; uint8_t req[32]; } pqv_record_t;
+
+/* What the KEY shows before ENTER. */
+typedef struct {
+    uint64_t amount, fee;
+    uint8_t  n_out;
+    uint64_t value[2];
+    uint8_t  spk[2][34];
+    uint8_t  spk_len[2];
+    uint8_t  txid[32];         /* internal byte order */
+} pqv_summary_t;
+
+enum {
+    PQV_OK = 0,
+    PQV_E_ARG = -1,            /* malformed request */
+    PQV_E_LOCK = -2,           /* not this lock (level, number or program) */
+    PQV_E_OUTPUTS = -3,        /* outputs or fee not acceptable */
+    PQV_E_UNDECIDED = -4,      /* a position does not pass on the coarse values alone */
+    PQV_E_PINS = -5,           /* entries repeated, pins not met, or too many arrangements left */
+    PQV_E_TWICE = -6,          /* this lock was opened for another transaction */
+    PQV_E_INTERNAL = -7,
+    PQV_E_TIMELOCK = -8,       /* the spend would be time-locked (audit V1): sequence bit 31 clear, or a locktime
+                                * outside PQV_LT_START .. + PQV_LT_COUNT */
+};
+/* The only sequence and locktime a spend may carry (audit V1, 6 Dec 2026): no relative lock (bit 31 of the
+ * sequence set) and a locktime from 1985 to 2002, long past, so the transaction can be mined at once. A hacked
+ * phone with a far lock would hold the openings for months while the record refuses any other spend. */
+#define PQV_SEQ_NO_RELATIVE 0x80000000u
+#define PQV_LT_START 500000000u
+#define PQV_LT_COUNT (1u << 29)
+
+/* How far the current command has got (bench diagnosis, 6 Dec 2026): set at each step, read by the glue while
+ * the command runs. 0 idle; 3 seed in; 4 lock derived; 5 digests; 6 every position decided; 7 picks and pins;
+ * 10 + i opening i made; 20 co-signature made; then the glue's own (21 record written, 22 answer ready).
+ * Not secret: it says only which step is running. */
+extern volatile uint8_t pqv_stage;
+
+/* The lengths of a level; 0 if unknown. */
+int pqv_layout(uint8_t level, uint8_t D[PQV_H]);
+
+/* Derive lock `index` from a 64-byte BIP-39 seed. Returns PQV_OK. */
+int pqv_derive(const secp256k1_context *ctx, const uint8_t seed[64], uint32_t index, uint8_t level, pqv_lock_t *L);
+
+/* The public lock for the phone ("FVPL" v1, below). Returns its length, 0 if cap is short. */
+size_t pqv_export(const pqv_lock_t *L, uint8_t *out, size_t cap);
+#define PQV_EXPORT_LEN (4 + 1 + 1 + 4 + 32 + 33 + 1 + PQV_N * 20 + PQV_N * 7)
+
+/* The predicate on coarse values: 1 every value in the coarse interval passes, 0 none does, -1 undecided.
+ * d = 2 (z0 - z1) mod n, e = +1 or -1, D the position's length (55 to 59). */
+int pqv_coarse_test(const uint8_t d[32], int e, const uint8_t coarse[7], uint8_t D);
+
+/* The coarse value of a secret: s >> 204, 7 bytes big-endian. */
+void pqv_coarse(const uint8_t s[32], uint8_t out[7]);
+
+/* Check a spend request ("FVPS" v1, below). reveal = 0: check only and fill the summary (before ENTER).
+ * reveal = 1: check again, then the record: refused if it holds another request; else *rec is set to
+ * this one (SHA-256 of the request), and the openings are written to out ("FVPW" v1). The caller writes *rec to flash BEFORE it
+ * lets the openings leave. */
+int pqv_spend(const secp256k1_context *ctx, const pqv_lock_t *L, const uint8_t *req, size_t req_len,
+              int reveal, pqv_record_t *rec, pqv_summary_t *sum, uint8_t *out, size_t cap, size_t *out_len);
+
+/* Formats, all integers little-endian unless marked:
+ *
+ * FVPL v1 (KEY to phone, once per lock):
+ *   "FVPL" | ver 1 | level | index u32 | program 32 | pub 33 | n (79) | n x commitment 20 | n x coarse 7 (BE)
+ *
+ * FVPS v1 (phone to KEY, a spend):
+ *   "FVPS" | ver 1 | level | index u32 | program 32 | prev txid 32 (internal order) | prev vout u32 |
+ *   amount u64 | sequence u32 | locktime u32 | n_out (1 or 2) | n_out x (value u64 | spk_len | spk) |
+ *   H x (entry | sign: 0 for +1, 1 for -1)
+ *   The transaction is version 2, one input (the lock), these outputs. sequence must have bit 31 set and
+ *   locktime must be in PQV_LT_START .. PQV_LT_START + PQV_LT_COUNT - 1, else PQV_E_TIMELOCK.
+ *   The G0 cannot see the chain: the amount is checked on the ESP32 against the deposit transaction,
+ *   which the phone sends in FVPS v2 (src/pqv_req.h): FVPS v1 with version 2, then
+ *   prev_tx_len u16 LE | the deposit transaction (network serialisation). The ESP32 hands the G0 v1.
+ *
+ * FVPW v1 (KEY to phone, the openings):
+ *   "FVPW" | ver 1 | count | count x (len | bytes): the witness, bottom first, without the script
+ *   (the phone appends the script it built from FVPL).
+ */

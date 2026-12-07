@@ -278,7 +278,7 @@ static void msDrawReceive(const ms_wallet_t* w, uint32_t change, uint32_t index,
     int px = dim * sc, ox = (240 - px) / 2, oy = 28 + (180 - px) / 2;
     spr.fillRoundRect(ox - 6, oy - 6, px + 12, px + 12, 6, C_QR_WHITE);
     for (int y = 0; y < dim; y++) for (int x = 0; x < dim; x++)
-      if (qrcode_getModule(&qr, x, y)) spr.fillRect(ox + x * sc, oy + y * sc, sc, sc, C_BG);
+      if (qrcode_getModule(&qr, x, y)) spr.fillRect(ox + x * sc, oy + y * sc, sc, sc, C_QR_DARK);
   } else {
     fSet(F_BODY); spr.setTextColor(C_RED); fDrawCentre("QR error", 120, 110); fEnd();
   }
@@ -642,19 +642,318 @@ void btcReceiveMenu() {
   }
 }
 
+// ── SEND ADDRESSES: the address-only wallet (5 Dec 2026) ─────────────────────
+// Instead of the account xpub, the phone gets a numbered batch of addresses
+// (src/fvab.h, docs/ADDRESS_ONLY_WALLET.md): nothing in it gives away other
+// addresses or any pubkey. Batch k = receive 100k..100k+99 and change
+// 20k..20k+19; the phone asks for the next batch when it runs low. One
+// animated QR, UR "bytes". The title card uses msPageCard's layout and type.
+#include "fvab.h"
+static void btcAddrCard(uint32_t first) {
+  spr.fillSprite(C_BG);
+  char rng[32]; snprintf(rng, sizeof(rng), "ADDRESSES %lu TO %lu", (unsigned long)first, (unsigned long)(first + 99));
+  uiTrackLabel(rng, 120, 84, C_EB_GREY);
+  fEndHard(); spr.loadFont(FONT_Archivo_Bold_28_full); spr.setTextColor(C_EB_INK);
+  { const char* t = "Address-only"; spr.drawString(t, 120 - spr.textWidth(t) / 2, 104); }
+  fEndHard();
+  spr.loadFont(FONT_Archivo_Regular_13); spr.setTextColor(C_EB_GREY);
+  { const char* a = "Addresses only. No key.";
+    const char* b = "Scan it in the Favilla app.";
+    spr.drawString(a, 120 - spr.textWidth(a) / 2, 174); spr.drawString(b, 120 - spr.textWidth(b) / 2, 192); }
+  fEndHard();
+  dispPush();
+  delay(900);
+}
+static void btcSendAddresses() {
+  if (!btc_load_account_xpub()) { dispError("Wallet not derived"); errorPause(); return; }
+  static const char* items[10]; static const char* descs[10]; static char it[10][24], ds[10][24];
+  for (int k = 0; k < 10; k++) {
+    snprintf(it[k], sizeof it[k], "%d to %d", k * 100, k * 100 + 99);
+    snprintf(ds[k], sizeof ds[k], k ? "Next batch, change %d+" : "First batch", k * 20);
+    items[k] = it[k]; descs[k] = ds[k];
+  }
+  const int k = msPickFrom("Send addresses", items, 10, descs);
+  if (k < 0) return;
+  spr.fillSprite(C_BG); uiHeader("ADDRESSES", C_BTC_ACCENT);
+  fSet(F_BODY); spr.setTextColor(C_EB_GREY); fDrawCentre("Working out 120 addresses", 120, 108); fEnd();
+  dispPush();
+  static PS_ARRAY(uint8_t, msg, 2560);
+  const size_t hdr = ur_cbor_w_bstr_hdr(msg, fvab_size(100, 20));          // UR "bytes" is a CBOR byte string
+  const size_t n = fvab_build(msg + hdr, sizeof(msg) - hdr, g_btc_master_fp, btc_derive_pubkey_pub,
+                              (uint32_t)k * 100u, 100, (uint32_t)k * 20u, 20);
+  esp_task_wdt_reset();
+  if (!n) { dispError("Address batch failed"); errorPause(); return; }
+  LOG_BOOT("[btc] address-only batch %d: receive %d-%d, change %d-%d, %u bytes\n", k, k * 100, k * 100 + 99, k * 20, k * 20 + 19, (unsigned)n);
+  static char (*frags)[640] = nullptr;
+  if (!frags) { frags = (char(*)[640])ps_malloc(48 * 640); if (!frags) frags = (char(*)[640])malloc(48 * 640); }
+  if (!frags) { dispError("No memory"); errorPause(); return; }
+  const int nf = ur_encode_message("bytes", msg, hdr + n, frags, 640, 48);
+  if (nf < 1) { dispError("UR encode failed"); errorPause(); return; }
+  btcAddrCard((uint32_t)k * 100u);
+  int fi = 0; unsigned long lastFrame = 0, shownAt = millis();
+  clearButtonPending(); btn1.resetHold(); btn2.resetHold(); btn3.resetHold(); btn4.resetHold();
+  while (millis() - shownAt < 300000UL) {
+    esp_task_wdt_reset(); delay(15);
+    if (btn2.isPressedFresh(shownAt) || btn4.isPressedFresh(shownAt)) break;
+    btn1.isPressedFresh(shownAt); btn3.isPressedFresh(shownAt);
+    if (millis() - lastFrame > 300) { lastFrame = millis(); qrDisp.showUrFrame(frags[fi], fi, nf); fi = (fi + 1) % nf; g_ceremonyStart = millis(); }
+  }
+  clearButtonPending();
+}
+
+// ── QUANTUM-SAFE VAULT, TEST (6 Dec 2026, docs/PQSB_SPLIT.md) ─────────────
+// Needs the vault TEST G0 image (g0 env g0_pqv). A vault is SegWit PQSB's lock at level 80 or 88
+// (picked on this screen, never by the phone), number 0..9, its secrets from the seed, the number
+// and the level: vault 1 at 80 and vault 1 at 88 are two different vaults. Show: spend PIN, the G0 makes the public lock
+// (commitments, key, the top 51 bits of each secret: FVPL), shown as an animated UR "bytes" QR.
+// Sign: scan the phone's request (FVPS), show what it pays, ENTER, spend PIN, the G0 checks it all
+// and keeps its never-twice record, then the openings (FVPW) as a QR. Nothing here trusts the
+// request: the G0 rebuilds the transaction from its own secrets and refuses anything else.
+// The levels this KEY makes and signs: PQSB's 9-position layouts at 80 (a phone, minutes) and 88
+// (256 times the forgery work; a computer's graphics card). 64 and 72 are too weak to offer.
+static bool pqvLevelOk(uint8_t level) { return level == 80 || level == 88; }
+
+#include "pqv_icon.h"   // the app's vault symbol (scripts/make_pqv_icon.py)
+static void pqvCard(const char* label, const char* title, const char* a, const char* b) {
+  spr.fillSprite(C_BG);
+  blitA4(PQV_ICON_A4, PQV_ICON_W, PQV_ICON_H, PQV_ICON_RB, 120, 44, C_BTC_ACCENT, C_BG);
+  uiTrackLabel(label, 120, 84, C_EB_GREY);
+  fEndHard(); spr.loadFont(FONT_Archivo_Bold_28_full); spr.setTextColor(C_EB_INK);
+  spr.drawString(title, 120 - spr.textWidth(title) / 2, 104);
+  fEndHard();
+  spr.loadFont(FONT_Archivo_Regular_13); spr.setTextColor(C_EB_GREY);
+  spr.drawString(a, 120 - spr.textWidth(a) / 2, 174); spr.drawString(b, 120 - spr.textWidth(b) / 2, 192);
+  fEndHard();
+  dispPush();
+  delay(900);
+}
+
+// The vault's address: P2WSH of the program at FVPL/FVPS bytes 10..41.
+static bool pqvAddr(const uint8_t program[32], char out[100]) { return segwit_addr_encode("bc", 0, program, 32, out); }
+
+// Spend PIN until right or cancelled: 1 with the inner packet, 0 cancelled, -1 failed.
+static int pqvSpendPin(uint8_t pkt[G0_SEED_IN_LEN], uint8_t* kind, const char* working, const char* done) {
+  while (true) {
+    if (!btcCollectSpendPin()) { mbedtls_platform_zeroize(pkt, G0_SEED_IN_LEN); return 0; }
+    pinAnimSetup("BTC PIN", PIN_NEW_LEN, working, done, false);
+    pinAnimWorking();
+    int w;
+    { BgSpin _s(C_EB_BRASS); w = btcWitnessedSpendOpen(true, false, pkt, kind); }
+    if (w == 0) { mbedtls_platform_zeroize(pkt, G0_SEED_IN_LEN); pinAnimFail("WRONG BTC PIN"); continue; }
+    if (w < 0)  { mbedtls_platform_zeroize(pkt, G0_SEED_IN_LEN); return -1; }
+    return 1;
+  }
+}
+
+// An animated UR "bytes" QR of payload, until ENTER or BACK (5 min).
+static void pqvShowUr(const uint8_t* payload, size_t n) {
+  static PS_ARRAY(uint8_t, msg, 2560);
+  if (n + 3 > sizeof(msg)) { dispError("Too big for a QR"); errorPause(); return; }
+  const size_t hdr = ur_cbor_w_bstr_hdr(msg, n);
+  memcpy(msg + hdr, payload, n);
+  static char (*frags)[640] = nullptr;
+  if (!frags) { frags = (char(*)[640])ps_malloc(48 * 640); if (!frags) frags = (char(*)[640])malloc(48 * 640); }
+  if (!frags) { dispError("No memory"); errorPause(); return; }
+  const int nf = ur_encode_message("bytes", msg, hdr + n, frags, 640, 48);
+  mbedtls_platform_zeroize(msg, hdr + n);
+  if (nf < 1) { dispError("UR encode failed"); errorPause(); return; }
+  int fi = 0; unsigned long lastFrame = 0, shownAt = millis();
+  clearButtonPending(); btn1.resetHold(); btn2.resetHold(); btn3.resetHold(); btn4.resetHold();
+  while (millis() - shownAt < 300000UL) {
+    esp_task_wdt_reset(); delay(15);
+    if (btn2.isPressedFresh(shownAt) || btn4.isPressedFresh(shownAt)) break;
+    btn1.isPressedFresh(shownAt); btn3.isPressedFresh(shownAt);
+    if (millis() - lastFrame > 300) { lastFrame = millis(); qrDisp.showUrFrame(frags[fi], fi, nf); fi = (fi + 1) % nf; g_ceremonyStart = millis(); }
+  }
+  for (int i = 0; i < nf; i++) mbedtls_platform_zeroize(frags[i], 640);
+  clearButtonPending();
+}
+
+static const char* pqvRcText(uint8_t rc) {
+  switch (rc) {
+    case 0xFE: return "Flash the vault test G0";
+    case 0x82: return "Not this KEY's vault";
+    case 0x83: return "Outputs not accepted";
+    case 0x84: case 0x85: return "Spend does not match vault";
+    case 0x86: return "Vault already opened";
+    case 0x88: return "Spend is time-locked";
+    case 0xC2: return "Vault records full";
+    case 0xC3: return "Record write failed";
+    default:   return "Vault not opened";
+  }
+}
+
+// True when the BITCOIN door is open and this G0 is the vault test image (asked before any PIN).
+static bool pqvReady() {
+  if (!g_btc_xpub_valid) { dispError("Open the Bitcoin door first"); errorPause(); return false; }
+  uint8_t o[8]; size_t n = 0; uint8_t rc = 0xFF;
+  bool ok;
+  { BgSpin _s(C_EB_BRASS); ok = g0_pqv(0, 0, 0, nullptr, 0, nullptr, 0, o, sizeof o, &n, &rc); }
+  if (!ok || n != 4 || memcmp(o, "PQV1", 4)) { dispError(rc == 0xFE ? "Flash the vault test G0" : "Signer did not answer"); errorPause(); return false; }
+  return true;
+}
+
+static void btcVaultShow() {
+  static const char* items[10]; static const char* descs[10]; static char it[10][16];
+  for (int k = 0; k < 10; k++) { snprintf(it[k], sizeof it[k], "Vault %d", k); items[k] = it[k]; descs[k] = "One deposit only"; }
+  const int k = msPickFrom("Show vault", items, 10, descs);
+  if (k < 0) return;
+  static const char* lvItems[] = { "Level 80", "Level 88" };
+  static const char* lvDescs[] = { "Phone search: minutes", "256x harder: a computer" };
+  const int lp = msPickFrom("Vault level", lvItems, 2, lvDescs);
+  if (lp < 0 || !pqvReady()) return;
+  const uint8_t level = lp == 1 ? 88 : 80;
+  uint8_t pkt[G0_SEED_IN_LEN] = {0}; uint8_t kind = 0;
+  if (pqvSpendPin(pkt, &kind, "MAKING VAULT", "VAULT READY") != 1) return;
+  static PS_ARRAY(uint8_t, lock, 2304);
+  size_t n = 0; uint8_t rc = 0xFF; bool ok;
+  emberWorkingArm(32);
+  { BgSpin _s(C_EB_BRASS); ok = g0_pqv(1, level, (uint32_t)k, nullptr, 0, pkt, kind, lock, sizeof lock, &n, &rc); }
+  mbedtls_platform_zeroize(pkt, sizeof pkt);
+  if (!ok || n < 42 || memcmp(lock, "FVPL", 4) || lock[5] != level || lock[6] != (uint8_t)k) {
+    dispError(pqvRcText(rc)); errorPause(); return;
+  }
+  pinAnimSuccess();
+  char addr[100]; pqvAddr(lock + 10, addr);
+  LOG_BOOT("[pqv] vault %d (level %u): %s, public lock %u bytes\n", k, level, addr, (unsigned)n);
+  char lbl[24]; snprintf(lbl, sizeof lbl, "VAULT %d  LEVEL %u", k, level);
+  char tail[24]; snprintf(tail, sizeof tail, "%.8s...%.6s", addr, addr + strlen(addr) - 6);
+  pqvCard(lbl, "Quantum-safe", tail, "Send it one payment only.");   // audit V3: a second coin here is stuck
+  pqvShowUr(lock, n);
+}
+
+// FVPS v1, read only to show it: the G0 checks every byte again against its own lock.
+// The phone sends v2 (the deposit transaction attached); src/pqv_req.h proves the amount and cuts it to v1.
+#include "pqv_req.h"
+struct pqv_req_view { bool timelocked; uint8_t level; uint32_t index; uint8_t program[32]; uint64_t amount; uint8_t n_out; uint64_t value[2]; uint8_t spk[2][34]; uint8_t spk_len[2]; };
+static bool pqvParseReq(const uint8_t* p, size_t n, pqv_req_view* v) {
+  if (n < 42 + 53 || memcmp(p, "FVPS", 4) || p[4] != 1) return false;
+  v->level = p[5]; v->index = p[6] | (uint32_t)p[7] << 8 | (uint32_t)p[8] << 16 | (uint32_t)p[9] << 24;
+  memcpy(v->program, p + 10, 32);
+  size_t k = 42 + 32 + 4;
+  v->amount = 0; for (int i = 7; i >= 0; i--) v->amount = v->amount << 8 | p[k + i];
+  { // audit V1: the G0 refuses a time-locked spend; refused here too, before any PIN
+    const uint32_t seq = p[k + 8] | (uint32_t)p[k + 9] << 8 | (uint32_t)p[k + 10] << 16 | (uint32_t)p[k + 11] << 24;
+    const uint32_t lt = p[k + 12] | (uint32_t)p[k + 13] << 8 | (uint32_t)p[k + 14] << 16 | (uint32_t)p[k + 15] << 24;
+    v->timelocked = !(seq & 0x80000000u) || lt < 500000000u || lt - 500000000u >= (1u << 29);
+  }
+  k += 8 + 4 + 4;
+  v->n_out = p[k++];
+  if (v->n_out < 1 || v->n_out > 2) return false;
+  uint64_t sum = 0;
+  for (int o = 0; o < v->n_out; o++) {
+    if (k + 9 > n) return false;
+    v->value[o] = 0; for (int i = 7; i >= 0; i--) v->value[o] = v->value[o] << 8 | p[k + i];
+    k += 8; v->spk_len[o] = p[k++];
+    if (v->spk_len[o] > 34 || k + v->spk_len[o] > n) return false;
+    memcpy(v->spk[o], p + k, v->spk_len[o]); k += v->spk_len[o];
+    if (v->value[o] > v->amount - sum) return false;
+    sum += v->value[o];
+  }
+  return k + 18 == n;
+}
+
+static void btcVaultSign() {
+  if (!g_ceremonyBoot) { dispError("Sign in a Bitcoin life"); errorPause(); return; }
+  if (!pqvReady()) return;
+  if (!msEnsureMem()) { dispError("No memory"); errorPause(); return; }
+  static PS_ARRAY(uint8_t, req, UR_MAX_MESSAGE);
+  char type[24];
+  int m = msScanUrOrText("VAULT SPEND", "Scan the app's spend QR", g_ms_scratch, UR_MAX_MESSAGE - 1, type, 120000UL);
+  if (m < 0) { dispError("Bad QR sequence"); errorPause(); return; }
+  if (m == 0) return;
+  int rl = (strcmp(type, "bytes") == 0) ? ur_extract_bytes(g_ms_scratch, (size_t)m, req, sizeof req) : -1;
+  // F1 (6 Dec 2026): the amount comes from the deposit transaction, proven by its txid, never on trust.
+  size_t v1 = 0; uint64_t proven = 0;
+  const int pr = (rl > 0) ? pqv_req_from_v2(req, (size_t)rl, &v1, &proven) : PQVR_FORMAT;
+  if (pr != PQVR_OK) {
+    dispError(pr == PQVR_OLD ? "Update the app: no deposit" : pr == PQVR_PREV ? "Deposit does not match" :
+              pr == PQVR_NOT_VAULT ? "Deposit not to this vault" : pr == PQVR_AMOUNT ? "Amount does not match" :
+              "Not a vault spend");
+    errorPause(); return;
+  }
+  rl = (int)v1;
+  pqv_req_view v;
+  if (!pqvParseReq(req, (size_t)rl, &v) || v.amount != proven) { dispError("Not a vault spend"); errorPause(); return; }
+  if (v.timelocked) { dispError("Spend is time-locked"); errorPause(); return; }
+  if (!pqvLevelOk(v.level) || v.index > 9) { dispError("Not a vault of this KEY"); errorPause(); return; }
+
+  // What it pays, before anything is opened.
+  char vaddr[100], a[100], amt[32];
+  pqvAddr(v.program, vaddr);
+  snprintf(approvalLine1, sizeof approvalLine1, "Vault %lu spend", (unsigned long)v.index);
+  approvalExtrasClear();
+  approvalBody[0] = 0;
+  formatSats(v.amount, amt);
+  { char t[220]; snprintf(t, sizeof t, "FROM VAULT %lu, LEVEL %u\n%s\nHOLDS %s sats (proven)\n", (unsigned long)v.index, v.level, vaddr, amt); strncat(approvalBody, t, APPROVAL_BODY_SZ - 1 - strlen(approvalBody)); }
+  uint64_t sum = 0;
+  for (int o = 0; o < v.n_out; o++) {
+    if (!psbtSpkToAddr(v.spk[o], v.spk_len[o], a)) strcpy(a, "(unknown script)");
+    formatSats(v.value[o], amt); sum += v.value[o];
+    char t[200]; snprintf(t, sizeof t, "\nSEND %s sats\n%s\n", amt, a);
+    strncat(approvalBody, t, APPROVAL_BODY_SZ - 1 - strlen(approvalBody));
+  }
+  formatSats(v.amount - sum, amt);
+  { char t[160]; snprintf(t, sizeof t, "\nFEE %s sats\n\nThis vault opens once, for this transaction only.", amt); strncat(approvalBody, t, APPROVAL_BODY_SZ - 1 - strlen(approvalBody)); }
+  g_approval_scroll = 0;
+  dispApprovalScroll(g_approval_scroll);
+  const unsigned long shownAt = millis();
+  drainButtonsAfterTransition();
+  bool go = false;
+  while (true) {
+    esp_task_wdt_reset(); delay(20);
+    int maxScroll = g_approval_content_h - APV_VIEW_H; if (maxScroll < 0) maxScroll = 0;
+    const int STEP = APV_VIEW_H * 3 / 4;
+    if (btn3.isPressed()) { if (g_approval_scroll > 0) { g_approval_scroll -= STEP; if (g_approval_scroll < 0) g_approval_scroll = 0; dispApprovalScroll(g_approval_scroll); } continue; }
+    if (btn1.isPressed()) { if (maxScroll > 0) { g_approval_scroll += STEP; if (g_approval_scroll > maxScroll) g_approval_scroll = maxScroll; dispApprovalScroll(g_approval_scroll); } continue; }
+    if (btn2.isPressedFresh(shownAt)) { go = true; break; }
+    if (btn4.isPressed()) break;
+    g_ceremonyStart = millis();
+  }
+  approvalBody[0] = 0;
+  if (!go) { dispError("Cancelled"); delay(800); return; }
+
+  uint8_t pkt[G0_SEED_IN_LEN] = {0}; uint8_t kind = 0;
+  if (pqvSpendPin(pkt, &kind, "OPENING VAULT", "VAULT OPENED") != 1) return;
+  static PS_ARRAY(uint8_t, ans, 2304);
+  size_t n = 0; uint8_t rc = 0xFF; bool ok;
+  emberWorkingArm(32);
+  { BgSpin _s(C_EB_BRASS); ok = g0_pqv(2, v.level, v.index, req, (size_t)rl, pkt, kind, ans, sizeof ans, &n, &rc); }
+  mbedtls_platform_zeroize(pkt, sizeof pkt);
+  if (!ok || n < 7 || memcmp(ans, "FVPW", 4) || ans[4] != 1) { dispError(pqvRcText(rc)); errorPause(); return; }
+  pinAnimSuccess();
+  LOG_BOOT("[pqv] vault %lu opened: %u bytes of openings\n", (unsigned long)v.index, (unsigned)n);
+  char lbl[24]; snprintf(lbl, sizeof lbl, "VAULT %lu  LEVEL %u", (unsigned long)v.index, v.level);
+  pqvCard(lbl, "Opened", "For this spend only.", "Scan it, then send it at once.");
+  pqvShowUr(ans, n);
+  mbedtls_platform_zeroize(ans, n);
+}
+
+static const char* btcVaultItems[] = { "Show a vault", "Sign a vault spend" };
+static const char* btcVaultDescs[] = { "Its address for the app", "Scan the app's spend" };
+static void btcVaultMenu() {
+  while (true) {
+    int pick = msPickFrom("Quantum vault", btcVaultItems, 2, btcVaultDescs);
+    if (pick < 0) return;
+    if (pick == 0) btcVaultShow(); else btcVaultSign();
+  }
+}
+
 // ── WALLETS (door card 3) ──────────────────────────────────────────────────
 // Single-sig (info / address book / export), each multisig wallet (cosigners /
 // delete), Import multisig, Export cosigner key.
-static const char* btcSingleSigItems[] = { "Wallet info", "Address book", "Export watch-only" };
-static const char* btcSingleSigDescs[] = { "Account key and path", "Saved destinations", "Watch only, can't spend" };
+static const char* btcSingleSigItems[] = { "Wallet info", "Address book", "Send addresses", "Export watch-only", "Quantum vault" };
+static const char* btcSingleSigDescs[] = { "Account key and path", "Saved destinations", "Address-only wallet", "Full key: Sparrow, sees all", "Test: needs the vault G0" };   // 5 Dec 2026: + Send addresses; 6 Dec: + Quantum vault (test)
 static void btcSingleSigMenu() {
   while (true) {
-    int pick = msPickFrom("Single-sig", btcSingleSigItems, 3, btcSingleSigDescs);
+    int pick = msPickFrom("Single-sig", btcSingleSigItems, 5, btcSingleSigDescs);
     if (pick < 0) return;
     switch (pick) {
       case 0: btc_show_wallet_info(); break;
       case 1: btc_show_addrbook(); break;
-      case 2: btcExportSingleSig(); break;
+      case 2: btcSendAddresses(); break;
+      case 3: btcExportSingleSig(); break;
+      case 4: btcVaultMenu(); break;
     }
   }
 }

@@ -114,3 +114,8 @@ __pycache__/
 
 # the core rebuild (custom_sdkconfig) works in here
 .dummy/
+
+# Host test outputs
+harness/multisig/*.log
+harness/multisig/t_ms_*
+harness/psbt_prevtx/vectors.h

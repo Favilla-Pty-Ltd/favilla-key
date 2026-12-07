@@ -67,7 +67,8 @@ top-right, BACK bottom-left, ENTER bottom-right.
 ## Status
 
 Moved to these rules: Sign in (11er), Next box (11er), MORE on a login (11es),
-Accepted? (11es), CHANGE PASSWORD (11et).
+Accepted? (11es), CHANGE PASSWORD (11et), Readout lock (11eu: the list, the
+signer image page, the hold to LOCK, red for level 2).
 
 Still to move (mocked, waiting for approval): NEW ACCOUNT, its Saved screen,
 the password kinds list, NEW LOGIN and NEW PASSWORD from the phone, DELETE,

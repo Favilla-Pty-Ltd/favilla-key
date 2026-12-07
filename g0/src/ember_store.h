@@ -20,10 +20,18 @@
 #include "ember_hdr.h"
 #include "ember_plan.h"
 
+#ifndef FAV_U3
 #define ES_PAGE_SIZE     2048u
 #define ES_PLAN_ADDR     0x0801E800u
 #define ES_STATE_A_ADDR  0x0801E000u
 #define ES_STATE_B_ADDR  0x0801D800u
+#else
+/* u3/ (STM32U375): 4 KB pages, top of bank 2 (src/key_store.h) */
+#define ES_PAGE_SIZE     4096u
+#define ES_PLAN_ADDR     0x080FD000u
+#define ES_STATE_A_ADDR  0x080FC000u
+#define ES_STATE_B_ADDR  0x080FB000u
+#endif
 #define ES_IMAGE_CAP     (ES_STATE_B_ADDR - 0x08000000u)
 
 typedef struct {

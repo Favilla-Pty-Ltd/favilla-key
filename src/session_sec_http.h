@@ -289,10 +289,10 @@ void handleApiSession() {
   // pending caller, the sealed-confirm round below is what the PWA verifies to
   // prove WE hold sk. Either way, possession is enforced cryptographically.
   if (!ikDeriveSk(phonePub, phoneEph, devEphPriv, pairId, sk)) {
-    memset(devEphPriv,0,32);
+    fav_wipe(devEphPriv, 32);
     httpIo.send(500,"application/json","{\"error\":\"handshake\"}"); return;
   }
-  memset(devEphPriv, 0, 32); // burn ephemeral → forward secrecy
+  fav_wipe(devEphPriv, 32); // burn ephemeral → forward secrecy
 
   // ── Option B: pending → UNCONFIRMED session + SAS, not immediate trust ─────
   // We reach here only after ikDeriveSk succeeded against phonePub, i.e.
@@ -334,7 +334,7 @@ void handleApiSession() {
       ? "[PAIR] trusted reconnect — approval armed, awaiting on-device long-press"
       : "[PAIR] handshake OK for PENDING pubkey — SAS armed, awaiting on-device confirm");
   }
-  memset(sk, 0, 32);
+  fav_wipe(sk, 32);
 
   char devEphHex[65]; toHex(devEphPub, 32, devEphHex);
   // sealed confirmation: device proves it holds sk (the es-term authenticates

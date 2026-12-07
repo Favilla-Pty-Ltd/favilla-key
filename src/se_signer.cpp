@@ -21,6 +21,7 @@
 //
 // ============================================================
 
+#include "fav_wipe.h"   // 11ev (#77)
 #include "se_signer.h"
 #include <Wire.h>
 #include <Preferences.h>
@@ -29,6 +30,7 @@
 #include <esp_task_wdt.h>   // bench probes (ec_gate_probe.inc) feed the watchdog in long SE loops
 #include "mbedtls/platform_util.h"
 #include "mbedtls/sha256.h"
+#include "mbedtls/md.h"   // 11fu: HMAC for the DM key
 #include "secp256k1.h"   // schnorr_sign (retained for other callers; NOT used for Nostr)
 #include "g0_signer.h"   // isolated Nostr signer — see se_schnorr_sign / se_provision_nostr_scalar
 void dispAntiExfilFaultForever();   // main.cpp, 27 Oct 2026: SIGNER FAULT screen on an anti-exfil mismatch
@@ -60,6 +62,7 @@ uint32_t SE_OBJ_K_PKN          = genId(0x2000003Au, SE_GEN_NONE);   // 2 Nov 202
 uint32_t SE_OBJ_PK_MASTER_P    = genId(0x2000003Bu, SE_GEN_NONE);   // 2 Nov 2026 (2b): the PASSKEY copy of the master
 uint32_t SE_OBJ_VPUB           = genId(0x2000003Cu, SE_GEN_NONE);   // 2 Nov 2026 (phase 3): the vault backup publishing key copy
 uint32_t SE_OBJ_K_IXN          = genId(0x2000003Du, SE_GEN_NONE);   // 3 Nov 2026 (P4-10): AES, wraps the site index key for the NOSTR life (exists only while the gate is open)
+uint32_t SE_OBJ_DM_KEY         = genId(0x2000003Eu, SE_GEN_NONE);   // 11fu (#78): the DM key, from the Nostr key at onboarding
 uint16_t g_lastCreateSessionSW = 0;   // 25 Sep 2026: 6986 at CreateSession = auth object LOCKED (silicon fact #6)
 
 // ============================================================
@@ -879,8 +882,10 @@ bool verifySessionUserID(const uint8_t sessionId[8],
                                innerPayload, p, false);
   uint8_t resp[64];
   int n = processSessionCmd(sessionId, innerApdu, innerLen, resp, sizeof(resp));
-  if (n < 2) return false;
+  fav_wipe(innerPayload, sizeof innerPayload); fav_wipe(innerApdu, sizeof innerApdu);   // 11ev (#77): both held the PIN
+  if (n < 2) { fav_wipe(resp, sizeof resp); return false; }
   uint16_t sw = ((uint16_t)resp[n - 2] << 8) | resp[n - 1];
+  fav_wipe(resp, sizeof resp);
   return sw == 0x9000;
 }
 
@@ -1220,6 +1225,7 @@ void se_set_generation(uint8_t g) {
   SE_OBJ_PK_MASTER_P    = genId(0x2000003Bu, g);
   SE_OBJ_VPUB           = genId(0x2000003Cu, g);
   SE_OBJ_K_IXN          = genId(0x2000003Du, g);
+  SE_OBJ_DM_KEY         = genId(0x2000003Eu, g);   // 11fu (#78)
   SE_OBJ_PCR_MODE_FWD   = genId(0x20000033u, g);
   g_pcr_unlocked_valid  = false;   // belongs to the previous generation's Door-1 secret
   Serial.printf("[SE051] object generation %s%u (PIN daily 0x%08lX, G0 auth 0x%08lX)\n",
@@ -1236,7 +1242,10 @@ bool se_bench_anon_delete(uint32_t id) {
 }
 #endif
 
+static bool g_genFull = false;
+bool se_generations_full() { return g_genFull; }
 bool se_begin_new_generation() {
+  g_genFull = false;
   if (!g_ready) return false;
   // Only on a G0 that answers "no keys". A silent or pre-v5.1 G0 (0xFE), or
   // one that holds a wallet, must never let an onboarding burn a generation.
@@ -1247,7 +1256,7 @@ bool se_begin_new_generation() {
   }
   static const uint32_t bases[] = { 0x20000020u, 0x20000022u, 0x20000002u, 0x20000030u, 0x20000035u,
                                     0x20000031u, 0x20000036u, 0x20000003u, 0x70000003u, 0x70000005u,
-                                    0x20000033u, 0x70000007u };   // 30 Oct 2026: + the passkey PIN
+                                    0x20000033u, 0x70000007u, 0x2000003Eu };   // 30 Oct 2026: + the passkey PIN; 11fu: + the DM key
   // A pre-v5.1 seed blob in NVS belongs to no wallet from here on: drop it now,
   // not only after the next successful seed_store.
   seed_erase_from_nvs();
@@ -1256,7 +1265,8 @@ bool se_begin_new_generation() {
     for (uint32_t b : bases) if (se_object_exists(genId(b, g))) { used = true; break; }
     if (!used) { se_set_generation(g); Serial.printf("[SE051] onboarding on fresh object generation %u\n", (unsigned)g); return true; }
   }
-  Serial.println("[SE051] no free object generation left - the SE is full of dead wallets");
+  Serial.printf("[SE051] no free object generation left: all %u setups on this SE are used\n", (unsigned)SE_GEN_MAX);
+  g_genFull = true;
   return false;
 }
 
@@ -1812,6 +1822,8 @@ bool se_pin_destroy(const char *current_pin) {
   // single-PIN board (no daily key yet) the daily-key delete is a no-op.
   bool wrap_gone      = deleteInSession(g_session_id, SE_OBJ_AES_WRAP_SEED);
   bool wrapdaily_gone = deleteInSession(g_session_id, SE_OBJ_AES_WRAP_DAILY);
+  // 11fu (#78): the DM key goes with the wallet (daily PIN holds DELETE on it).
+  bool dmkey_gone = !se_object_exists(SE_OBJ_DM_KEY) || deleteInSession(g_session_id, SE_OBJ_DM_KEY);
   // 19 Oct 2026 (review finding 3): the latch is no longer deleted here.
   // Neither PIN holds DELETE on it and the G0's MODEDEL is retired: a latch
   // that can be deleted can be re-created already reading BTC. It goes in
@@ -1884,8 +1896,8 @@ bool se_pin_destroy(const char *current_pin) {
   scalar_gone = scalar_gone || !se_object_exists(SE_OBJ_NOSTR_SCALAR);
   wrap_gone   = wrap_gone   || !se_object_exists(SE_OBJ_AES_WRAP_SEED);
   if (scalar_gone && wrap_gone) {
-    Serial.printf("[SE051] wallet objects destroyed (PIN object left in place, unused by firmware; scalar + seed-wrap; daily-wrap=%d spend_pin=%d pair_wrap=%d)\n",
-                  wrapdaily_gone, spendpin_gone, pairwrap_gone);
+    Serial.printf("[SE051] wallet objects destroyed (PIN object left in place, unused by firmware; scalar + seed-wrap; daily-wrap=%d spend_pin=%d pair_wrap=%d dm_key=%d)\n",
+                  wrapdaily_gone, spendpin_gone, pairwrap_gone, dmkey_gone);
   } else {
     Serial.printf("[SE051] se_pin_destroy: partial wipe (pin=%d scalar=%d seed_wrap=%d daily_wrap=%d spend_pin=%d pair_wrap=%d)\n",
                   pin_gone, scalar_gone, wrap_gone, wrapdaily_gone, spendpin_gone, pairwrap_gone);
@@ -2512,6 +2524,79 @@ bool se_provision_pair_wrap_key() {
 
   if (!checkSW(resp, n, "WriteSymmKey(no-auth pair)")) return false;
   Serial.println("[SE051] Pair wrap key provisioned (no-auth, cold-capable)");
+  return true;
+}
+
+// ── 11fu (26 Nov 2026, issue #78): the DM key ──────────────────────────────
+// The DM cache on the phone is opened by the KEY's answer to a challenge.
+// Until now that key came from the G0 (CACHEKEY = HKDF(scalar)), a value this
+// chip cannot check: a tampered G0 image could have sent the scalar out as
+// "the cache key". Now the SE computes the answer itself, with an AES key
+// written here once, at onboarding or restore, from the Nostr private key
+// (one-way, domain-separated). Restorable: the same words, or the same nsec,
+// give the same key and so the same answers. Policy: the daily PIN may ENC
+// (the answer), WRITE and DELETE; nobody may DEC, so the key can never be used
+// to undo anything; RECOVER may DELETE (the recovery wipe). The ESP32 holds the
+// derived value only for the write and wipes it at once.
+bool se_provision_dm_key(const uint8_t nostr_priv[32]) {
+  if (!g_ready || !nostr_priv) return false;
+  if (!g_pin_session_open || g_session_obj != SE_OBJ_PIN_DAILY) {
+    Serial.println("[SE051] DM key: needs the daily session (onboarding)");
+    return false;
+  }
+  uint8_t key[32];
+  {
+    static const char LBL[] = "FAVILLA-DM-KEY-v1";
+    const mbedtls_md_info_t *md = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
+    if (!md || mbedtls_md_hmac(md, (const uint8_t *)LBL, sizeof(LBL) - 1, nostr_priv, 32, key) != 0) {
+      fav_wipe(key, sizeof key);
+      return false;
+    }
+  }
+  tryDeleteObject_internal(SE_OBJ_DM_KEY);
+  if (se_object_exists(SE_OBJ_DM_KEY)) deleteInSession(g_session_id, SE_OBJ_DM_KEY);
+  if (se_object_exists(SE_OBJ_DM_KEY)) {
+    Serial.println("[SE051] DM key: an old one is still there - not overwriting (its policy would be stale)");
+    fav_wipe(key, sizeof key);
+    return false;
+  }
+  uint8_t policy[64]; size_t pp = 0;
+  pp = buildPolicyEntry(policy, pp, sizeof(policy), SE_OBJ_PIN_DAILY,
+                        POLICY_OBJ_ALLOW_ENC | POLICY_OBJ_ALLOW_WRITE | POLICY_OBJ_ALLOW_DELETE);
+  if (se_object_exists(SE_AUTH_OBJ_RECOVER))
+    pp = buildPolicyEntry(policy, pp, sizeof(policy), SE_AUTH_OBJ_RECOVER, POLICY_OBJ_ALLOW_DELETE);
+  uint8_t payload[128]; size_t p = 0;
+  uint8_t objId[4] = { (uint8_t)(SE_OBJ_DM_KEY >> 24), (uint8_t)(SE_OBJ_DM_KEY >> 16),
+                       (uint8_t)(SE_OBJ_DM_KEY >> 8), (uint8_t)SE_OBJ_DM_KEY };
+  p = appendTLV(payload, p, sizeof(payload), TAG_POLICY, policy, pp);
+  p = appendTLV(payload, p, sizeof(payload), TAG_1, objId, 4);
+  p = appendTLV(payload, p, sizeof(payload), TAG_3, key, 32);
+  uint8_t apdu[192];
+  size_t apduLen = buildAPDU(apdu, sizeof(apdu), 0x80, INS_WRITE, 0x03 /* P1_AES */, P2_DEFAULT, payload, p, false);
+  uint8_t resp[16];
+  int n = sendAPDU(apdu, apduLen, resp, sizeof(resp));
+  fav_wipe(key, sizeof key);
+  fav_wipe(payload, sizeof payload);
+  fav_wipe(apdu, sizeof apdu);
+  if (!checkSW(resp, n, "WriteSymmKey(DM key)")) return false;
+  Serial.printf("[SE051] DM key 0x%08lX made from the Nostr key (daily PIN: encrypt only)\n", (unsigned long)SE_OBJ_DM_KEY);
+  return true;
+}
+
+bool se_dm_key_exists() { return g_ready && se_object_exists(SE_OBJ_DM_KEY); }
+
+bool se_dm_answer(const uint8_t challenge[32], uint8_t answer[32]) {
+  if (!g_ready || !challenge || !answer) return false;
+  if (!g_pin_session_open || g_session_obj != SE_OBJ_PIN_DAILY) return false;   // the KEY is locked, or not in its daily session
+  static const uint8_t ZIV[16] = {0};
+  uint8_t ct[32];
+  if (!se_aes_wrap_block_keyed(SE_OBJ_DM_KEY, challenge, ZIV, ct)) { fav_wipe(ct, sizeof ct); return false; }
+  static const char DOM[] = "FAVILLA-DM-ANSWER-v1";   // the NUL after it is part of the preimage
+  mbedtls_sha256_context c; mbedtls_sha256_init(&c); mbedtls_sha256_starts(&c, 0);
+  mbedtls_sha256_update(&c, (const uint8_t *)DOM, sizeof DOM);
+  mbedtls_sha256_update(&c, ct, 32);
+  mbedtls_sha256_finish(&c, answer); mbedtls_sha256_free(&c);
+  fav_wipe(ct, sizeof ct);
   return true;
 }
 

@@ -1,0 +1,4 @@
+esptool==5.1.0
+pyserial==3.5
+truststore==0.10.1
+certifi==2025.11.12

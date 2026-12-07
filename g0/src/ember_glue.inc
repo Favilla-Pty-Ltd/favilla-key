@@ -33,6 +33,36 @@
  *   0x3C EM_SAVE      any door      write the clock's restart point (tip - 6) now; the ESP32
  *                                   sends it before rebooting into a Bitcoin life
  * ========================================================================== */
+#ifdef FAV_NO_EMBER
+/* 6 Dec 2026: the vault TEST image (env g0_pqv) leaves Emberwill out to make room. Every Emberwill
+ * command is refused by its door rule and its registers are not accepted. The Emberwill pages are
+ * never read or written by this image, so flashing the normal image (env g0) brings Emberwill back
+ * exactly as it was. */
+#define G0_REG_EM_OUT      0x1F
+#define G0_CMD_EM_HEADER   0x30
+#define G0_CMD_EM_SET      0x31
+#define G0_CMD_EM_CER_INIT 0x32
+#define G0_CMD_EM_CER_FIN  0x33
+#define G0_CMD_EM_COMMIT   0x34
+#define G0_CMD_EM_PROOF    0x35
+#define G0_CMD_EM_LIFE     0x36
+#define G0_CMD_EM_STATUS   0x37
+#define G0_CMD_EM_RELEASE  0x38
+#define G0_CMD_EM_PULSE    0x39
+#define G0_CMD_EM_CLEAR    0x3A
+#define G0_CMD_EM_AWAY     0x3B
+#define G0_CMD_EM_SAVE     0x3C
+static uint8_t g_em_out[3]; static uint16_t g_em_out_len = 0;
+static void em_glue_boot(void) {}
+static void em_glue_tier1(int nostr) { (void)nostr; }
+static void em_glue_abort(void) {}
+static void em_glue_tick(void) {}
+static void em_glue_wipe_transient(void) {}
+static int do_em(uint8_t cmd) { (void)cmd; return -1; }
+static int em_cmd(uint8_t c) { (void)c; return 0; }
+static int em_door_permits(uint8_t c) { return (c >= G0_CMD_EM_HEADER && c <= G0_CMD_EM_SAVE) ? 0 : -1; }
+static int em_commit_write(uint8_t reg, const uint8_t *p, size_t plen) { (void)reg; (void)p; (void)plen; return 0; }
+#else
 #include "ember.h"
 #include "ember_anchor.h"
 
@@ -118,8 +148,15 @@ static void em_glue_boot(void) {
  * double-error NMI when read. Every Emberwill record and the key/seed pages
  * carry digests, so the bad bytes are rejected anyway: acknowledge and go on.
  * Anything else that raises an NMI stops the core as before. */
+#ifndef FAV_U3
+#define FAV_ECCD_PENDING() (FLASH->ECCR & FLASH_ECCR_ECCD)
+#define FAV_ECCD_CLEAR()   (FLASH->ECCR |= FLASH_ECCR_ECCD)
+#else
+#define FAV_ECCD_PENDING() (FLASH->ECCDR & FLASH_ECCDR_ECCD)   /* U375: the detection register */
+#define FAV_ECCD_CLEAR()   (FLASH->ECCDR = FLASH_ECCDR_ECCD)    /* write 1 to clear */
+#endif
 void NMI_Handler(void) {
-    if (FLASH->ECCR & FLASH_ECCR_ECCD) { FLASH->ECCR |= FLASH_ECCR_ECCD; g_ecc_faults++; return; }
+    if (FAV_ECCD_PENDING()) { FAV_ECCD_CLEAR(); g_ecc_faults++; return; }
     for (;;) { }
 }
 
@@ -280,3 +317,4 @@ static int em_commit_write(uint8_t reg, const uint8_t *p, size_t plen) {
     default: return 0;
     }
 }
+#endif /* FAV_NO_EMBER */

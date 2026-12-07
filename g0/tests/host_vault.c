@@ -191,6 +191,28 @@ static ae_pending_t g_ae;
 static void ae_wipe(void) { memset(&g_ae, 0, sizeof(g_ae)); }
 #endif
 #include "pk_glue.inc"
+/* v25: the readout lock (rdp_glue.inc, the real file) over a faked option area */
+typedef enum { HAL_OK = 0, HAL_ERROR = 1 } HAL_StatusTypeDef;
+typedef struct { uint32_t OptionType, RDPLevel; } FLASH_OBProgramInitTypeDef;
+#define OPTIONBYTE_RDP 0x2u
+#define RDP_CLEAR_FLASH_ERRORS() ((void)0)
+#define FLASH_BASE ((uintptr_t)host_img)
+static uint8_t host_img[0x4000];
+static uint32_t host_ob = 0xFFFFFEAAu; static int host_ob_fail = 0, host_ob_writes = 0, host_ob_bad = 0;
+static HAL_StatusTypeDef HAL_FLASH_Unlock(void) { return HAL_OK; }
+static HAL_StatusTypeDef HAL_FLASH_Lock(void) { return HAL_OK; }
+static HAL_StatusTypeDef HAL_FLASH_OB_Unlock(void) { return HAL_OK; }
+static HAL_StatusTypeDef HAL_FLASH_OB_Lock(void) { return HAL_OK; }
+static HAL_StatusTypeDef HAL_FLASHEx_OBProgram(FLASH_OBProgramInitTypeDef *ob) {
+    if (host_ob_fail || ob->OptionType != OPTIONBYTE_RDP) return HAL_ERROR;
+    host_ob = (host_ob & ~0xFFu) | (host_ob_bad ? 0xAAu : (ob->RDPLevel & 0xFFu)); host_ob_writes++; return HAL_OK;
+}
+#define FAV_OB_OPTR_PTR (&host_ob)
+#define FAV_IMG_LEN() ((uint32_t)sizeof host_img)
+static uint32_t host_optr = 0xFFFFFEAAu;   /* v26: the user option word (BOR_EN bit 8, BORF_LEV bits 11-12) */
+#define FAV_OPTR_NOW() (host_optr)
+static uint8_t g_rdp_boot = 0xAA;
+#include "rdp_glue.inc"
 #include "vault_glue.inc"
 #ifndef HOST_VPUB
 /* v14: PUBSEAL needs libsecp256k1; built with -DHOST_VPUB (run_vault_test.sh, second build) it is the real one. */
@@ -328,7 +350,7 @@ int main(void) {
       CHECK(run(VLT_OP_OPEN, sealed, sn - 1, NULL, NULL) == VLT_E_INPUT, "OPEN: a length that is not header + 16k + MAC refused");
       CHECK(run(VLT_OP_OPEN, sealed, VLT_OVER, NULL, NULL) == VLT_E_INPUT, "OPEN: no ciphertext block refused");
       CHECK(run(VLT_OP_TAG, sealed, 0, NULL, NULL) == VLT_E_INPUT && run(VLT_OP_TAG, bad, 254, NULL, NULL) == VLT_E_INPUT, "TAG: empty or over 253 bytes refused");
-      CHECK(run(10, sealed, sn, NULL, NULL) == VLT_E_INPUT, "unknown op refused");
+      CHECK(run(12, sealed, sn, NULL, NULL) == VLT_E_INPUT, "unknown op refused");
       put(VLT_OP_OPEN, sealed, sn); g_vlt_in[1] = 0x02; g_vlt_in[2] = 0x00; do_vault();
       CHECK(g_vlt_out[5] == VLT_E_INPUT, "length field over 511 refused");
       g_vlt_in_valid = 0; do_vault();
@@ -446,7 +468,7 @@ int main(void) {
       g_imp_used = 0; PIN_OK(); do_uvset(); PIN_OK(); do_uvcheck(); run(VLT_OP_IMPORT, NULL, 0, NULL, NULL);
       PIN_OK(); do_uvset(); g_vlt_tag_left = 0;
       CHECK(!g_imp_on && g_imp_used && run(VLT_OP_SEAL, in, mk_seal_in(in, hdr, pt, ptn), NULL, NULL) == VLT_E_TAGBUDGET, "an unlock (UVSET) ends it too, and the life's window stays used");
-      CHECK(run(10, NULL, 0, NULL, NULL) == VLT_E_INPUT && run(VLT_OP_IMPORT, (const uint8_t *)"x", 1, NULL, NULL) == VLT_E_INPUT, "IMPORT with data: refused");
+      CHECK(run(12, NULL, 0, NULL, NULL) == VLT_E_INPUT && run(VLT_OP_IMPORT, (const uint8_t *)"x", 1, NULL, NULL) == VLT_E_INPUT, "IMPORT with data: refused");
       g_vlt_open_left = VLT_PER_SITTING; g_vlt_tag_left = VLT_PER_SITTING; g_vlt_refills = 0; g_imp_used = 0; imp_end(); }
 
     /* 14. v17: TOTP (Josh's ruling B, 7 Nov 2026): the secret never leaves the G0 */
@@ -496,6 +518,34 @@ int main(void) {
       CHECK(run(VLT_OP_TOTP, s3, 7, NULL, NULL) == VLT_E_INPUT, "too short: refused");
       #undef TOTP_REQ
       g_vlt_open_left = VLT_PER_SITTING; g_vlt_tag_left = VLT_PER_SITTING; g_totp_last = 0; g_lbl_used = 0; }
+
+    /* 15. v28: FOLDER (issue #111, 3 Dec 2026): the sealed folder's answers */
+    { uint8_t req[1 + 64], o5[64], kf[32], m[25 + 32], want[32]; size_t m5 = 0;
+      for (int i = 0; i < 32; i++) { req[1 + i] = (uint8_t)i; req[33 + i] = (uint8_t)(0x80 + i); }
+      ref_hmac(kv, 32, (const uint8_t *)"FLDR", 4, kf);
+      g_door = DOOR_PASSKEY; uint8_t ol = g_vlt_open_left, tl = g_vlt_tag_left;
+      req[0] = 1;
+      CHECK(run(VLT_OP_FOLDER, req, 33, o5, &m5) == 0 && m5 == 32, "FOLDER, one challenge: ok, 32 bytes");
+      memcpy(m, "FAVILLA-FOLDER-ANSWER-v1", 24); m[24] = 0; memcpy(m + 25, req + 1, 32); ref_hmac(kf, 32, m, sizeof m, want);
+      CHECK(!memcmp(o5, want, 32), "answer = HMAC(HMAC(K_vault, \"FLDR\"), \"FAVILLA-FOLDER-ANSWER-v1\\0\" || challenge) (mbedtls reference)");
+      req[0] = 2;
+      CHECK(run(VLT_OP_FOLDER, req, 65, o5, &m5) == 0 && m5 == 64 && !memcmp(o5, want, 32), "two challenges: 64 bytes, the first answer the same");
+      memcpy(m + 25, req + 33, 32); ref_hmac(kf, 32, m, sizeof m, want);
+      CHECK(!memcmp(o5 + 32, want, 32), "the second answer is the second challenge's");
+      CHECK(g_vlt_open_left == ol && g_vlt_tag_left == tl, "FOLDER spends no OPEN or TAG");
+      { int leak = 0; for (size_t i = 0; i + 32 <= sizeof(g_vlt_out); i++) if (!memcmp(g_vlt_out + i, kf, 32) || !memcmp(g_vlt_out + i, kv, 32)) leak = 1;
+        CHECK(!leak, "neither K_folder nor K_vault appears in VAULT_OUT"); }
+      { int o0 = opens; req[0] = 3; CHECK(run(VLT_OP_FOLDER, req, 97 > 65 ? 65 : 97, NULL, NULL) == VLT_E_FOLDER && opens == o0, "three challenges: refused before any SE session"); }
+      req[0] = 2; CHECK(run(VLT_OP_FOLDER, req, 64, NULL, NULL) == VLT_E_FOLDER, "wrong length: refused");
+      req[0] = 0; CHECK(run(VLT_OP_FOLDER, req, 1, NULL, NULL) == VLT_E_FOLDER, "no challenge: refused");
+      g_door = DOOR_NOSTR; req[0] = 1;
+      CHECK(run(VLT_OP_FOLDER, req, 33, NULL, NULL) == VLT_E_FOLDER, "a NOSTR life: refused");
+      g_door = DOOR_BTC; CHECK(run(VLT_OP_FOLDER, req, 33, NULL, NULL) == VLT_E_FOLDER, "a BTC life: refused");
+      g_door = DOOR_PASSKEY;
+      /* the test vector for the apps: K_folder = 00..1f, challenge = 20..3f */
+      { uint8_t k[32], c[32], v[32]; for (int i = 0; i < 32; i++) { k[i] = (uint8_t)i; c[i] = (uint8_t)(0x20 + i); }
+        memcpy(m + 25, c, 32); ref_hmac(k, 32, m, sizeof m, v);
+        printf("  vector: K_folder 000102..1f, challenge 202122..3f -> answer "); for (int i = 0; i < 32; i++) printf("%02x", v[i]); printf("\n"); } }
 
     /* 13. v15: LABEL (Vault spec 7f, P4-8, 3 Nov 2026) */
     { uint8_t pw[512], s2[600], o2[600]; size_t pn = 0, n2, n3; uint8_t h2[13] = {9,9,9,9,9,9,9,9, 0,0,0,50, VLT_KIND_PASSWORD};
@@ -620,6 +670,56 @@ int main(void) {
           PIN_OK2(); do_uvset();
           CHECK(g_vlt_open_left == 8 && g_vlt_tag_left == 8, "a refill fills to the limit of this life (8), not the stored one"); }
         g_vlt_limit = g_vlt_limit_next = VLT_PER_SITTING; g_vlt_open_left = g_vlt_tag_left = VLT_PER_SITTING; g_vlt_refills = 0; }
+    /* 17. v25 (25 Nov 2026): the readout lock, VAULT op RDPLOCK (10) and command RDP STATE / IMAGE */
+    {   g_door = DOOR_PASSKEY; master_ok = 1; give_pkm(); PIN_OK2(); do_uvset();
+        uint8_t L, o5[600]; size_t m5; int o0 = opens;
+        L = 1; CHECK(run(VLT_OP_RDPLOCK, &L, 1, NULL, NULL) == VLT_E_RDP && opens == o0 && host_ob_writes == 0, "RDPLOCK without a PIN check just before: refused (0xEE), no SE session, nothing written");
+        PIN_OK2(); do_uvcheck(); run(VLT_OP_LIMIT, NULL, 0, NULL, NULL);
+        CHECK(run(VLT_OP_RDPLOCK, &L, 1, NULL, NULL) == VLT_E_RDP && host_ob_writes == 0, "RDPLOCK: the arm is spent by any VAULT op in between");
+        L = 3; PIN_OK2(); do_uvcheck();
+        CHECK(run(VLT_OP_RDPLOCK, &L, 1, NULL, NULL) == VLT_E_RDP && host_ob_writes == 0, "RDPLOCK 3: refused");
+        L = 0; PIN_OK2(); do_uvcheck();
+        CHECK(run(VLT_OP_RDPLOCK, &L, 1, NULL, NULL) == VLT_E_RDP && host_ob_writes == 0, "RDPLOCK 0 (unlock): refused");
+        { uint8_t two[2] = { 1, 1 }; PIN_OK2(); do_uvcheck();
+          CHECK(run(VLT_OP_RDPLOCK, two, 2, NULL, NULL) == VLT_E_RDP && host_ob_writes == 0, "RDPLOCK with 2 data bytes: refused"); }
+        L = 1; g_door = DOOR_NOSTR; PIN_OK2(); do_uvcheck();
+        CHECK(run(VLT_OP_RDPLOCK, &L, 1, NULL, NULL) == VLT_E_RDP && host_ob_writes == 0, "RDPLOCK in a NOSTR life: refused");
+        g_door = DOOR_PASSKEY; master_ok = 0; give_pkm(); PIN_OK2(); do_uvcheck();
+        CHECK(run(VLT_OP_RDPLOCK, &L, 1, NULL, NULL) == VLT_E_MASTER && host_ob_writes == 0, "RDPLOCK without the passkey session's master: refused, nothing written");
+        master_ok = 1; give_pkm(); host_ob_fail = 1; PIN_OK2(); do_uvcheck();
+        CHECK(run(VLT_OP_RDPLOCK, &L, 1, o5, &m5) == 0 && m5 == 3 && o5[0] == RDP_E_WRITE && (host_ob & 0xFF) == 0xAA, "the option write fails: result 0xE5, still level 0");
+        host_ob_fail = 0; host_ob_bad = 1; PIN_OK2(); do_uvcheck();
+        CHECK(run(VLT_OP_RDPLOCK, &L, 1, o5, &m5) == 0 && o5[0] == RDP_E_VERIFY, "the option byte reads back wrong: result 0xE6");
+        host_ob_bad = 0; PIN_OK2(); do_uvcheck();
+        CHECK(run(VLT_OP_RDPLOCK, &L, 1, o5, &m5) == 0 && o5[0] == 0 && o5[1] == 0xAA && o5[2] == 0xBB,
+              "level 1: written (0xBB), now still reads 0xAA (it takes hold at the next power-on)");
+        PIN_OK2(); do_uvcheck();
+        CHECK(run(VLT_OP_RDPLOCK, &L, 1, o5, &m5) == 0 && o5[0] == RDP_E_LEVEL && (host_ob & 0xFF) == 0xBB, "level 1 again: refused (0xE4), nothing written");
+        /* v26: level 2 only with BOR off or its falling level at 0 or 1 */
+        host_optr = 0xFFFFE0AAu | (1u << 8) | (2u << 11); L = 2; PIN_OK2(); do_uvcheck();
+        CHECK(run(VLT_OP_RDPLOCK, &L, 1, o5, &m5) == 0 && o5[0] == RDP_E_BOR && (host_ob & 0xFF) == 0xBB, "level 2 with BOR on at falling level 2: refused (0xE8), still level 1");
+        host_optr = 0xFFFFE0AAu | (1u << 8) | (3u << 11); PIN_OK2(); do_uvcheck();
+        CHECK(run(VLT_OP_RDPLOCK, &L, 1, o5, &m5) == 0 && o5[0] == RDP_E_BOR, "level 2 with BOR at falling level 3: refused");
+        CHECK(rdp_bor_ok(0xFFFFFEAAu & ~(1u << 8)) && rdp_bor_ok((1u << 8) | (1u << 11)) && rdp_bor_ok(1u << 8) && !rdp_bor_ok((1u << 8) | (2u << 11)), "BOR rule: off, or falling level 0 or 1");
+        host_optr = 0xFFFFE0AAu | (1u << 8) | (1u << 11); L = 2; PIN_OK2(); do_uvcheck();
+        CHECK(run(VLT_OP_RDPLOCK, &L, 1, o5, &m5) == 0 && o5[0] == 0 && o5[2] == 0xCC, "level 1 -> 2 with BOR at falling level 1: written (0xCC)");
+        { int w = host_ob_writes; L = 1; PIN_OK2(); do_uvcheck();
+          CHECK(run(VLT_OP_RDPLOCK, &L, 1, o5, &m5) == 0 && o5[0] == RDP_E_LEVEL && (host_ob & 0xFF) == 0xCC && host_ob_writes == w, "2 -> 1: refused, never lowered");
+          L = 2; PIN_OK2(); do_uvcheck();
+          CHECK(run(VLT_OP_RDPLOCK, &L, 1, o5, &m5) == 0 && o5[0] == RDP_E_LEVEL && host_ob_writes == w, "2 -> 2: refused"); }
+        /* command RDP: STATE and IMAGE, no gate */
+        #define RDP_REQ(op) do { memset(g_hash_in, 0, 32); memcpy(g_hash_in, "FAVILLA-RDP-v1", 14); g_hash_in[16] = (op); g_hash_in_valid = 1; } while (0)
+        g_rdp_boot = 0xBB; RDP_REQ(0); do_rdp();
+        CHECK(!memcmp(g_sig_out, "RDPL", 4) && g_sig_out[5] == 0 && g_sig_out[6] == 0xBB && g_sig_out[7] == 0xCC, "STATE: now (the boot snapshot) and next (the option area)");
+        CHECK(g_sig_out[44] == (uint8_t)host_optr && g_sig_out[45] == (uint8_t)(host_optr >> 8) && g_sig_out[48] == 1, "STATE v26: the option word and BOR safe");
+        for (int i = 0; i < (int)sizeof host_img; i++) host_img[i] = (uint8_t)(i * 7 + 3);
+        { uint8_t want[32]; sha256(host_img, sizeof host_img, want); RDP_REQ(1); do_rdp();
+          CHECK(g_sig_out[5] == 0 && !memcmp(g_sig_out + 12, want, 32) && g_sig_out[8] == 0x00 && g_sig_out[9] == 0x40 && g_sig_out[10] == 0, "IMAGE: SHA-256 of the image bytes and their length"); }
+        RDP_REQ(2); do_rdp(); CHECK(g_sig_out[5] == RDP_E_REQ, "RDP op 2: refused (a lock goes through VAULT RDPLOCK only)");
+        RDP_REQ(0); g_hash_in[20] = 1; do_rdp(); CHECK(g_sig_out[5] == RDP_E_REQ, "RDP: a stray byte in the request: refused");
+        RDP_REQ(0); g_hash_in[0] = 'f'; do_rdp(); CHECK(g_sig_out[5] == RDP_E_REQ, "RDP: wrong label: refused");
+        g_hash_in_valid = 0; do_rdp(); CHECK(g_sig_out[5] == RDP_E_REQ, "RDP with no HASH_IN: refused");
+    }
     CHECK(master_obj_touched == 0, "v19: over the whole run the G0 never touched K_PK, PK_MASTER_P, K_PKN or PK_MASTER");
     CHECK(sessions_live == 0, "no SE session left open after the whole run");
     printf("\n%d passed, %d failed\n", pass, fail);

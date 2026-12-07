@@ -76,7 +76,8 @@ enum : uint8_t {
   //             is encrypted with encBody, cmd 0x47 in place of the rsp byte
   //             (the only request body that is). id all zero = a new entry.
   //  PW_DELETE  [n][id 8 x n], n 1..20, one held ENTER (2 s) for the lot.
-  //  PW_RESULT  no body -> R_ACK [state][id 8][reason] (see PwState).
+  //  PW_RESULT  no body -> R_ACK [state][id 8][reason][deleted u16 LE] (see PwState;
+  //             deleted, 11hl: entries a delete, delete-many or DUP_TIDY removed).
   //  ASSESS_ONE [id 8] -> R_ACK, encrypted, [status][state][prefix 3]: state 1
   //             opening it (ask again), 2 prefix ready, 3 verdict known (11ay).
   C_PW_SAVE = 0x47, C_PW_DELETE = 0x48, C_PW_RESULT = 0x49, C_ASSESS_ONE = 0x4A,
@@ -104,10 +105,80 @@ enum : uint8_t {
   // S_BAD_REQUEST it did not pass. No PIN needed: the block is public. The KEY
   // asks for one with bit2 (0x04) of R_NUDGE's third byte.
   C_CIPHER_DAY = 0x50,
+  // 11gk (28 Nov 2026): the app's voice sign-in ("log into Forge PC"), VAULT
+  // mode. TYPE_LOGIN [sLen][site][uLen][user], as FILL: the KEY shows the
+  // logins matching the name and the owner picks one and presses, as for FILL,
+  // but the KEY TYPES it on the computer its USB cable is in. R_ACK [status] at
+  // once, then R_LOGIN (encrypted) [status] only, never a login: S_TYPED,
+  // S_CANCELLED, S_NO_MATCH, S_LOCKED or S_NO_COMPUTER.
+  C_TYPE_LOGIN = 0x51,
+  // 11gm (28 Nov 2026, issue #92): the app's account list cache. VAULT mode, the
+  // VAULT PIN entered, no screen. Answers encrypted.
+  //  LIST_STATE  no body       -> R_LIST_STATE [status][state 16]: changes whenever the
+  //              list would (see rk_list_state); S_BUSY while the names are still loading.
+  //  FIND        [sLen][site]  -> R_FIND [status][flags][count] then per password entry
+  //              [0x02][sLen][site][uLen][user][health][id 8][score]; flags bit0 some names
+  //              still loading, bit1 more matches than fit. Matching as FILL (siteMatch).
+  //  LIST_ANSWER [challenge 32] -> R_LIST_ANSWER [status][answer 32], HMAC under the
+  //              site index key: it opens the app's saved copy of the list.
+  C_LIST_STATE = 0x52, C_FIND = 0x53, C_LIST_ANSWER = 0x54,
+  R_FIND = 0xC2, R_LIST_STATE = 0xC3, R_LIST_ANSWER = 0xC4,
+  // 11hl (1 Dec 2026, issue #107): tidy duplicates, one login saved under several
+  // of a site's addresses. VAULT mode, the VAULT PIN entered. An entry is an
+  // extra copy when another has the same savedName of its site, the same
+  // username ignoring case (or an empty one where the other has the only
+  // username with that password), and the identical password. Old copies,
+  // "New entry N", codes and passkeys are never touched. See dup_tidy.h.
+  //  DUP_COUNT   no body -> R_DUP_COUNT (encrypted) [status][extras u16 LE][choices u16 LE][unknown u16 LE]
+  //              no screen. choices: same savedName and username, different passwords
+  //              (never tidied). unknown: entries whose name, username or password the
+  //              KEY has not read since it was unlocked; left out of both counts. ASSESS
+  //              reads the passwords; reading the list (or FIND) reads the names.
+  //  DUP_TIDY    no body -> R_ACK [status]; S_NO_MATCH when there is nothing to tidy.
+  //              The KEY asks TIDY DUPLICATES, "Delete N extra copies", 2 s hold of
+  //              ENTER. Per group it keeps the entry with a code linked, else one with
+  //              a note, else the newest; carries an extra's note (and username, when
+  //              the kept one has none) onto it; renames it to the savedName when no
+  //              other entry has that name and username; deletes the extras. Each
+  //              group's passwords are compared again in full before anything goes.
+  //              Then PW_RESULT, whose answer now ends [deleted u16 LE].
+  //  DUP_GROUPS  no body -> R_DUP_GROUPS (encrypted) [status][n] then per choice group
+  //              [k][id 8 x k], k <= 16, groups in list order; [n] stops where 4000
+  //              bytes would be passed.
+  C_DUP_COUNT = 0x55, C_DUP_TIDY = 0x56, C_DUP_GROUPS = 0x57,
+  R_DUP_COUNT = 0xC5, R_DUP_GROUPS = 0xC6,
+  // 11hs (2 Dec 2026, owner's ruling): one login, several websites (site_also.h).
+  // VAULT mode, the VAULT PIN entered. Both answer R_ACK [status] at once, then the
+  // KEY asks with a held ENTER and PW_RESULT reports as for a save (id = the login).
+  //  PW_ALSO   encrypted body (as PW_SAVE) [op][id 8][wLen][website]. op ALSO_ADD:
+  //            the login also signs in on that website; ALSO_REMOVE: no longer.
+  //            S_BAD_REQUEST not a website (a host with a dot), S_NO_MATCH no such
+  //            entry (or, removing, not one of its websites), S_EXISTS (adding) the
+  //            login already has it, S_TOO_LONG no room (8 websites, 160 bytes).
+  //  PW_MERGE  [id keep 8][id other 8]: the two are one account. The kept entry
+  //            takes the other's websites (its name too), the newest password (the
+  //            other one is kept as the login's old copy), a note and a username
+  //            when it has none, and a linked code; the other entry is deleted.
+  //            S_NOT_SAME when both have usernames that differ (two accounts).
+  C_PW_ALSO = 0x58, C_PW_MERGE = 0x59,
+  // 11ic (3 Dec 2026, #111): the sealed folder. VAULT mode, the VAULT PIN entered.
+  //  FOLDER_OPEN    [n][challenge 32 x n], n 1 or 2 -> R_ACK [status] at once: S_OK the
+  //                 KEY shows OPEN SEALED FOLDER? (ENTER press opens, BACK or 60 s refuses),
+  //                 S_NOT_HERE not VAULT mode (or a G0 before v28), S_LOCKED, S_BUSY another
+  //                 folder question is up, S_BAD_REQUEST wrong n or length.
+  //  FOLDER_RESULT  no body -> R_FOLDER (encrypted) [state] and, when FOLD_DONE,
+  //                 [n][answer 32 x n]. answer i = HMAC-SHA256(K_folder,
+  //                 "FAVILLA-FOLDER-ANSWER-v1\0" || challenge i), K_folder from the seed.
+  //                 Given once: then wiped (also on lock, disconnect, 60 s uncollected).
+  C_FOLDER_OPEN = 0x5A, C_FOLDER_RESULT = 0x5B,
+  R_FOLDER = 0xC7,
 };
+// 11ic: R_FOLDER's state
+constexpr uint8_t FOLD_ASKING = 0, FOLD_DONE = 1, FOLD_REFUSED = 2, FOLD_TIMEOUT = 3, FOLD_NONE = 4;
 // 11bi (issue #38): PW_SAVE's optional trailing flags byte (after the note).
 constexpr uint8_t NUDGE_CIPHER_DAY = 0x04;   // 11bt: R_NUDGE third byte, bit2: "send me today's CIPHER block"
 constexpr uint8_t PW_KEEP_OLD = 0x01;   // a change of password keeps the old one as "<site> (old)" (CHANGE PASSWORD, 11az)
+constexpr uint8_t ALSO_ADD = 1, ALSO_REMOVE = 2;   // 11hs: PW_ALSO's op
 // 11bi: GEN_PW's rules. Class bits as pwgen: 1 lower, 2 upper, 4 digit, 8 special.
 constexpr uint8_t GEN_STRONG = 0x01, GEN_ALNUM = 0x02;
 constexpr size_t GEN_SPECIALS_MAX = 32, GEN_LEN_MIN = 8, GEN_LEN_MAX = 64;
@@ -166,6 +237,8 @@ enum Status : uint8_t {
   S_PIN_WRONG = 21,    // 11bf: three wrong PINs on the import PIN screen
   S_TIMEOUT_IDLE = 22, // 11bf: the import window closed after 10 minutes without an item
   S_EXISTS = 23,       // 11bh: an imported entry whose site and username are already on the KEY: the KEY's entry was kept
+  S_NO_COMPUTER = 24,  // 11gk: TYPE_LOGIN, the KEY's USB cable is not in a computer that has it as a keyboard
+  S_NOT_SAME = 25,     // 11hs: PW_MERGE, the two entries have different usernames (two accounts)
 };
 constexpr size_t NONCE = 16, COMMIT = 32;
 // life byte in HELLO: what the KEY is in now

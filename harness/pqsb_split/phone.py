@@ -1,0 +1,263 @@
+"""The phone's side of a quantum-safe vault spend (docs/PQSB_SPLIT.md), as a reference for the apps.
+
+6 Dec 2026, test build. It holds only what the KEY exports (FVPL): the commitments, the co-signature key and the top
+51 bits of each secret. From those it builds the lock's script, searches for a transaction whose every position
+passes on the coarse values alone, sends the KEY a request (FVPS), and builds the spend from the KEY's answer (FVPW).
+
+Our own code, written from the PQSB paper and notes (github.com/EspressoSystems/PQSB, no licence stated: nothing is
+copied). The script layout, the predicate and the pins are theirs; the coarse search is ours.
+"""
+import bisect
+import hashlib
+import struct
+
+N = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
+NUM, H, K, P, CUTOFF = 79, 9, 4, 204, 120
+LAYOUTS = {0: (59,) * 9, 64: (58,) + (59,) * 8, 72: (57,) + (59,) * 8, 80: (56,) + (59,) * 8, 88: (55,) + (59,) * 8}
+LOCKTIME_START, LOCKTIME_COUNT = 500_000_000, 1 << 29     # times from 1985: always in the past
+SEQ_NO_RELATIVE = 0x80000000
+
+
+def sha256(b): return hashlib.sha256(b).digest()
+def sha256d(b): return sha256(sha256(b))
+def varint(n): return bytes([n]) if n < 0xfd else b'\xfd' + struct.pack('<H', n)
+
+
+# ---------------------------------------------------------------- the public lock
+class PublicLock:
+    def __init__(self, blob):
+        if blob[:4] != b'FVPL' or blob[4] != 1: raise ValueError('not an FVPL v1 lock')
+        self.level, self.index = blob[5], struct.unpack('<I', blob[6:10])[0]
+        self.program, self.pub = blob[10:42], blob[42:75]
+        if blob[75] != NUM: raise ValueError('unexpected number of commitments')
+        k = 76
+        self.coms = [blob[k + 20 * j:k + 20 * j + 20] for j in range(NUM)]; k += 20 * NUM
+        self.coarse = [int.from_bytes(blob[k + 7 * j:k + 7 * j + 7], 'big') for j in range(NUM)]; k += 7 * NUM
+        if k != len(blob): raise ValueError('trailing bytes')
+        self.D = LAYOUTS[self.level]
+        self.script, self.codes = script_of(self.coms, self.pub, self.D)
+        if sha256(self.script) != self.program: raise ValueError('the script does not match the program')
+        # (t_lo offset v, entry, e): t_lo = d + v mod n for the interval of that entry and sign
+        w = 1 << P
+        tab = []
+        for j, c in enumerate(self.coarse):
+            tab.append(((c << P) % N, j, 1))
+            tab.append(((N - ((c << P) + w - 1)) % N, j, -1))
+        tab.sort()
+        self.tab, self.vals = tab, [v for v, _, _ in tab]
+
+    def spk(self): return b'\x00\x20' + self.program
+
+
+def num(v):
+    if v == 0: return b'\x00'
+    if v <= 16: return bytes([0x50 + v])
+    e = bytearray()
+    while v: e.append(v & 0xff); v >>= 8
+    if e[-1] & 0x80: e.append(0)
+    return bytes([len(e)]) + bytes(e)
+
+
+def script_of(coms, pub, D):
+    """SegWit PQSB's lock with pins (their layout, docs/pins.md), and where each digest's script code starts."""
+    below = []
+    for i in reversed(range(H)):
+        if i < K: below.append(('tag', i))
+        below += [('T', i), ('A', i), ('H', i), ('B', i), ('idx', i)]
+    pool, top = NUM, 0
+    depth = lambda lb: top + pool + len(below) - 1 - below.index(lb)
+    s = bytearray()
+    for j in range(NUM, 0, -1): s += bytes([20]) + coms[j - 1]
+    for i in range(H):
+        if i < K: s += num(depth(('idx', i))) + b'\x79'
+        else: s += num(depth(('idx', i))) + b'\x7a'; below.remove(('idx', i))
+        s += b'\x7a'; pool -= 1; top = 1
+        s += num(depth(('H', i))) + b'\x79\xa9\x88'; top = 0
+        if i < K:
+            s += num(depth(('idx', i))) + b'\x7a'; below.remove(('idx', i))
+            if i: s += num(i) + b'\x93'
+            s += b'\x7a'; pool -= 1; top = 1
+            s += num(depth(('tag', i))) + b'\x7a\xa6\x88'; below.remove(('tag', i)); top = 0
+    s += b'\x6d' * (pool // 2) + b'\x75' * (pool % 2)
+    codes = [0]
+    for i in range(H):
+        s += b'\x78' + num(3) + b'\x79\xad' + num(3) + b'\x79\x82' + num(D[i]) + b'\x88\x78\xad\xab'
+        codes.append(len(s))
+        s += b'\xad\xad'
+    s += bytes([33]) + pub + b'\xac'
+    return bytes(s), codes
+
+
+# ---------------------------------------------------------------- the predicate on coarse values
+def bounds(D):
+    b = D - 28
+    return 1 << (8 * b - 9), (1 << (8 * b - 1)) - 1
+
+
+def coarse_test(d, e, c, D):
+    """1 every value of the interval passes, 0 none does, -1 undecided: the KEY runs the same test."""
+    w = (1 << P) - 1
+    slo = c << P
+    tlo = (d + slo) % N if e == 1 else (d - (slo + w)) % N
+    thi = tlo + w
+    if thi >= N: return 0
+    a, L = bounds(D)
+    if (a <= tlo and thi <= L) or (N - L <= tlo and thi <= N - a): return 1
+    if (thi < a or tlo > L) and (thi < N - L or tlo > N - a): return 0
+    return -1
+
+
+def candidates(lock, d, D):
+    """[(entry, e)] that pass on coarse values alone at a position with this d."""
+    a, L = bounds(D)
+    w = 1 << P
+    out = []
+    for lo, hi in ((a - w, L), (N - L - w, N - a)):          # t_lo in [lo, hi]  ->  v in [lo - d, hi - d] mod n
+        vlo, vhi = (lo - d) % N, (hi - d) % N
+        spans = [(vlo, vhi)] if vlo <= vhi else [(vlo, N - 1), (0, vhi)]
+        for x, y in spans:
+            i = bisect.bisect_left(lock.vals, x)
+            while i < len(lock.vals) and lock.vals[i] <= y:
+                _, j, e = lock.tab[i]
+                if coarse_test(d, e, lock.coarse[j], D) == 1: out.append((j, e))
+                i += 1
+    return out
+
+
+# ---------------------------------------------------------------- picks and pins (their rules)
+def picks(entries):
+    pool, idx, tags = list(range(NUM)), [], []
+    for i, e in enumerate(entries):
+        if e not in pool: return None
+        d = pool.index(e); pool.pop(d); idx.append(d)
+        if i < K:
+            if d + i >= len(pool) or pool[d + i] in entries[i + 1:]: return None
+            tags.append(pool.pop(d + i))
+    return idx, tags
+
+
+def arrangements(gates, tags, used=frozenset(), shown=frozenset()):
+    i = len(used)
+    if i == K:
+        f = 1
+        for x in range(2, H - K + 1): f *= x
+        return f
+    gone, total = used | shown, 0
+    for g in set(gates) - used:
+        at, skip = g + 1, i
+        while at < NUM and (at in gone or skip):
+            if at not in gone: skip -= 1
+            at += 1
+        if at < NUM and at in set(tags) - shown: total += arrangements(gates, tags, used | {g}, shown | {at})
+    return total
+
+
+def assign(cand):
+    out = []
+    def go(i):
+        if i == H:
+            got = picks([j for j, _ in out])
+            return bool(got) and arrangements([j for j, _ in out], got[1]) <= CUTOFF
+        for j, e in cand[i]:
+            if all(j != x for x, _ in out):
+                out.append((j, e))
+                if go(i + 1): return True
+                out.pop()
+        return False
+    return list(out) if go(0) else None
+
+
+# ---------------------------------------------------------------- the deposit
+def txid_of(tx):
+    """The txid (internal byte order) of a raw transaction, with or without witnesses."""
+    if tx[4:6] != b'\x00\x01': return sha256d(tx)
+    k = 6
+    def vi():
+        nonlocal k
+        v = tx[k]; k += 1
+        if v == 0xfd: v = struct.unpack('<H', tx[k:k + 2])[0]; k += 2
+        elif v == 0xfe: v = struct.unpack('<I', tx[k:k + 4])[0]; k += 4
+        elif v == 0xff: v = struct.unpack('<Q', tx[k:k + 8])[0]; k += 8
+        return v
+    for _ in range(vi()):
+        k += 36; n = vi(); k += n + 4
+    for _ in range(vi()):
+        k += 8; n = vi(); k += n
+    return sha256d(tx[:4] + tx[6:k] + tx[-4:])
+
+
+def deposit(spk, amount, vout=0, tag=b'favilla pqv test deposit'):
+    """A deposit for tests: one made-up input, output vout pays spk with amount, others pay elsewhere."""
+    outs = [(5_000 + i, b'\x00\x14' + sha256(tag + bytes([i]))[:20]) for i in range(vout)] + [(amount, spk)]
+    tx = struct.pack('<i', 2) + b'\x00\x01' + b'\x01' + sha256(tag) + struct.pack('<I', 1) + b'\x00' + struct.pack('<I', 0xfffffffd)
+    tx += varint(len(outs)) + b''.join(struct.pack('<q', v) + varint(len(s)) + s for v, s in outs)
+    tx += b'\x02' + b'\x47' + bytes(71) + b'\x21' + b'\x02' + bytes(32)
+    return tx + struct.pack('<I', 0)
+
+
+# ---------------------------------------------------------------- the transaction
+class Spend:
+    def __init__(self, lock, prev_txid, vout, amount, outputs):
+        """prev_txid in internal byte order; outputs [(value, scriptPubKey)]."""
+        self.lock, self.prev, self.vout, self.amount, self.outputs = lock, prev_txid, vout, amount, outputs
+        self.seq, self.locktime = SEQ_NO_RELATIVE | 1, LOCKTIME_START
+
+    def outs(self): return b''.join(struct.pack('<q', v) + varint(len(s)) + s for v, s in self.outputs)
+
+    def preimage_head(self, at):
+        """The BIP 143 preimage of input 0 up to the locktime, with the script code from `at`."""
+        code = self.lock.script[at:]
+        outpoint = self.prev + struct.pack('<I', self.vout)
+        return (struct.pack('<i', 2) + sha256d(outpoint) + sha256d(struct.pack('<I', self.seq)) + outpoint
+                + varint(len(code)) + code + struct.pack('<qI', self.amount, self.seq) + sha256d(self.outs()))
+
+    def digests(self):
+        end = struct.pack('<II', self.locktime, 1)
+        return [int.from_bytes(sha256d(self.preimage_head(at) + end), 'big') for at in self.lock.codes]
+
+    def search(self, limit=None, start_seq=1, step=1):
+        """Find a transaction that passes on coarse values: sets seq and locktime, returns ([(entry, e)], tries)."""
+        lock, tries = self.lock, 0
+        f = min(range(H), key=lambda i: lock.D[i])               # the strictest position first
+        for sq in range(start_seq, 1 << 31, step):              # step > 1: one share of a parallel search
+            self.seq = SEQ_NO_RELATIVE | sq
+            h1 = hashlib.sha256(self.preimage_head(lock.codes[f]))
+            h0 = hashlib.sha256(self.preimage_head(lock.codes[f + 1]))
+            for lt in range(LOCKTIME_START, LOCKTIME_START + LOCKTIME_COUNT):
+                tries += 1
+                end = struct.pack('<II', lt, 1)
+                x = h1.copy(); x.update(end); y = h0.copy(); y.update(end)
+                z1 = int.from_bytes(sha256(x.digest()), 'big'); z0 = int.from_bytes(sha256(y.digest()), 'big')
+                if candidates(lock, 2 * (z0 - z1) % N, lock.D[f]):
+                    self.locktime = lt
+                    z = self.digests()
+                    cand = [candidates(lock, 2 * (z[i + 1] - z[i]) % N, lock.D[i]) for i in range(H)]
+                    if all(cand):
+                        sol = assign(cand)
+                        if sol: return sol, tries
+                if limit and tries >= limit: return None, tries
+
+    def request(self, sol, prev_tx=None):
+        """FVPS v2 with the deposit transaction prev_tx (raw bytes, what the KEY accepts since 6 Dec 2026, audit F1);
+        without it v1, the part the KEY's ESP32 hands its G0 after proving the amount."""
+        b = b'FVPS' + bytes([1 if prev_tx is None else 2, self.lock.level]) + struct.pack('<I', self.lock.index) + self.lock.program
+        b += self.prev + struct.pack('<IqII', self.vout, self.amount, self.seq, self.locktime)
+        b += bytes([len(self.outputs)]) + b''.join(struct.pack('<q', v) + bytes([len(s)]) + s for v, s in self.outputs)
+        b += b''.join(bytes([j, 0 if e == 1 else 1]) for j, e in sol)
+        if prev_tx is not None:
+            if txid_of(prev_tx) != self.prev: raise ValueError('the deposit transaction is not the one spent')
+            b += struct.pack('<H', len(prev_tx)) + prev_tx
+        return b
+
+    def transaction(self, answer):
+        """The signed transaction from the KEY's FVPW answer, the script appended."""
+        if answer[:4] != b'FVPW' or answer[4] != 1: raise ValueError('not an FVPW v1 answer')
+        n, k, items = answer[5], 6, []
+        for _ in range(n):
+            ln = answer[k]; items.append(answer[k + 1:k + 1 + ln]); k += 1 + ln
+        if k != len(answer): raise ValueError('trailing bytes')
+        items.append(self.lock.script)
+        tx = struct.pack('<i', 2) + b'\x00\x01' + b'\x01' + self.prev + struct.pack('<I', self.vout) + b'\x00'
+        tx += struct.pack('<I', self.seq) + bytes([len(self.outputs)]) + self.outs()
+        tx += varint(len(items)) + b''.join(varint(len(x)) + x for x in items)
+        return tx + struct.pack('<I', self.locktime), items

@@ -530,19 +530,19 @@ static String sealBody(const uint8_t sk[32], const char* aad, size_t aadLen,
 
   size_t pl = plaintextJson.length();
   uint8_t* ct = (uint8_t*)malloc(pl + 32);
-  if (!ct) { memset(keys,0,76); return ""; }
+  if (!ct) { fav_wipe(keys, 76); return ""; }
   cc20_xor(ckey, cnonce, 0, (const uint8_t*)plaintextJson.c_str(), ct, pl);
 
   // mac over aad ‖ nonce ‖ ct
   size_t miLen = aadLen + AEAD_NONCE + pl;
   uint8_t* mi = (uint8_t*)malloc(miLen);
-  if (!mi) { free(ct); memset(keys,0,76); return ""; }
+  if (!mi) { free(ct); fav_wipe(keys, 76); return ""; }
   memcpy(mi, aad, aadLen);
   memcpy(mi + aadLen, nonce, AEAD_NONCE);
   memcpy(mi + aadLen + AEAD_NONCE, ct, pl);
   hmac_sha256(hkey, 32, mi, miLen, ct + pl); // append mac directly after ct
   free(mi);
-  memset(keys, 0, 76);
+  fav_wipe(keys, 76);
 
   char nhex[AEAD_NONCE*2 + 1]; toHex(nonce, AEAD_NONCE, nhex);
   String b64 = b64_enc(ct, pl + 32);
@@ -578,7 +578,7 @@ static String openBody(const uint8_t sk[32], const char* aad, size_t aadLen,
   // verify mac (constant-time compare via mbedTLS-style accumulate)
   size_t miLen = aadLen + AEAD_NONCE + ctLen;
   uint8_t* mi = (uint8_t*)malloc(miLen);
-  if (!mi) { free(buf); memset(keys,0,76); return ""; }
+  if (!mi) { free(buf); fav_wipe(keys, 76); return ""; }
   memcpy(mi, aad, aadLen);
   memcpy(mi + aadLen, nonce, AEAD_NONCE);
   memcpy(mi + aadLen + AEAD_NONCE, ct, ctLen);
@@ -588,13 +588,13 @@ static String openBody(const uint8_t sk[32], const char* aad, size_t aadLen,
   uint8_t diff = 0;
   for (int i = 0; i < 32; i++) diff |= (uint8_t)(macCalc[i] ^ macRecv[i]);
   memset(macCalc, 0, 32);
-  if (diff) { free(buf); memset(keys,0,76); return ""; }  // BAD TAG → reject
+  if (diff) { free(buf); fav_wipe(keys, 76); return ""; }  // BAD TAG → reject
 
   uint8_t* plain = (uint8_t*)malloc(ctLen + 1);
-  if (!plain) { free(buf); memset(keys,0,76); return ""; }
+  if (!plain) { free(buf); fav_wipe(keys, 76); return ""; }
   cc20_xor(ckey, cnonce, 0, ct, plain, ctLen);
   plain[ctLen] = 0;
-  free(buf); memset(keys, 0, 76);
+  free(buf); fav_wipe(keys, 76);
   String res = (char*)plain;
   memset(plain, 0, ctLen); free(plain);
   return res;

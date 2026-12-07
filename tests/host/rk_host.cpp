@@ -9,6 +9,8 @@
 #include <openssl/evp.h>
 #include <openssl/rand.h>
 #include "../src/pk_records.cpp"
+// 11gt: the KEY mixes the SE051 TRNG in (main.cpp); the host model uses its stub RNG.
+bool favillaRandom(uint8_t* out, size_t n){ esp_fill_random(out, (unsigned)n); return true; }
 #include <cstdio>
 
 int g_nvsPutFail = 0, g_nvsMountErr = 0, g_nvsFree = 100000;

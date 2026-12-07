@@ -1,7 +1,11 @@
 /* key_store.c — see key_store.h. STM32G0B1 flash: 2 KB pages, 8-byte
  * doubleword programming (RM0444 §3.3). */
 #include "key_store.h"
+#ifdef FAV_U3
+#include "u3_plat.h"
+#else
 #include "stm32g0xx_hal.h"
+#endif
 #include "sha256.h"
 #include <string.h>
 
@@ -76,17 +80,26 @@ static int page_erase_locked(uint32_t addr) {
 }
 static int ks_erase_locked(void) { return page_erase_locked(KS_PAGE_ADDR); }
 
+#ifndef FAV_U3
+#define KS_EM_FIRST 0x0801D800u   /* Emberwill state B, the lowest data page */
+#define KS_EM_LAST  0x0801E800u   /* the plan page, the highest Emberwill page */
+#define KS_EM_END   0x0801F000u   /* the seed page: Emberwill writes stop below it */
+#else
+#define KS_EM_FIRST 0x080FB000u
+#define KS_EM_LAST  0x080FD000u
+#define KS_EM_END   0x080FE000u
+#endif
 /* Emberwill pages (28 Oct 2026, src/ember_store.h): 0x0801D800..0x0801EFFF,
  * bank 2. Same unlock / bank arithmetic as the key and seed pages. 0 ok. */
 int ks_flash_erase_page(uint32_t addr) {
-    if (addr < 0x0801D800u || addr > 0x0801E800u || (addr & (KS_PAGE_SIZE - 1u))) return -1;
+    if (addr < KS_EM_FIRST || addr > KS_EM_LAST || (addr & (KS_PAGE_SIZE - 1u))) return -1;
     if (HAL_FLASH_Unlock() != HAL_OK) return -1;
     int ok = page_erase_locked(addr);
     HAL_FLASH_Lock();
     return ok ? 0 : -1;
 }
 int ks_flash_program(uint32_t addr, const uint8_t *d, size_t n) {
-    if (addr < 0x0801D800u || addr + n > 0x0801F000u || (addr & 7u) || (n & 7u)) return -1;
+    if (addr < KS_EM_FIRST || addr + n > KS_EM_END || (addr & 7u) || (n & 7u)) return -1;
     if (HAL_FLASH_Unlock() != HAL_OK) return -1;
     int ok = 1;
     for (size_t i = 0; ok && i < n; i += 8) {
@@ -96,6 +109,30 @@ int ks_flash_program(uint32_t addr, const uint8_t *d, size_t n) {
     HAL_FLASH_Lock();
     return ok ? 0 : -1;
 }
+
+#ifdef FAV_PQV
+#ifdef FAV_U3
+#error "the vault record page is placed for the G0 image only"
+#endif
+#define KS_PQV_PAGE 0x0801D000u   /* below Emberwill state B; the g0_pqv image is capped below it */
+int ks_pqv_erase(void) {
+    if (HAL_FLASH_Unlock() != HAL_OK) return -1;
+    int ok = page_erase_locked(KS_PQV_PAGE);
+    HAL_FLASH_Lock();
+    return ok ? 0 : -1;
+}
+int ks_pqv_program(uint32_t addr, const uint8_t *d, size_t n) {
+    if (addr < KS_PQV_PAGE || addr + n > KS_PQV_PAGE + KS_PAGE_SIZE || (addr & 7u) || (n & 7u)) return -1;
+    if (HAL_FLASH_Unlock() != HAL_OK) return -1;
+    int ok = 1;
+    for (size_t i = 0; ok && i < n; i += 8) {
+        uint64_t dw; memcpy(&dw, d + i, 8);
+        if (HAL_FLASH_Program(FLASH_TYPEPROGRAM_DOUBLEWORD, addr + i, dw) != HAL_OK) ok = 0;
+    }
+    HAL_FLASH_Lock();
+    return ok ? 0 : -1;
+}
+#endif
 
 int ks_erase(void) {
     if (HAL_FLASH_Unlock() != HAL_OK) return 0;

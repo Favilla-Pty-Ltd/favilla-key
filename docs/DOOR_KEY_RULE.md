@@ -85,8 +85,14 @@ backup events.
 ## 5. Lock state on the KEY
 
 SELFTEST v19 byte 26 = the G0's RDP level (0xAA none, 0xBB level 1, 0xCC level
-2). Anything but 0xCC shows "DEV UNIT: G0 UNLOCKED" in red on the boot screen
-and in Settings > Device.
+2). Anything but 0xCC shows a red DEV UNIT line on the boot screen and in
+Settings > Device: "DEV UNIT: G0 UNLOCKED" at level 0, "DEV UNIT: G0 LEVEL 1"
+at level 1 (drop 11eu).
+
+From G0 v25 (drop 11eu) the owner of a dev unit can raise the level from
+VAULT > Settings > Readout lock, one way only. See g0/src/rdp_glue.inc and
+"Readout lock" in KEY_SCREEN_RULES.md's status list. Byte 26 is the level this
+power-on loaded; a level written now takes hold at the next power-on.
 
 ## 6. Units and order
 

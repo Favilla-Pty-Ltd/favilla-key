@@ -5,12 +5,22 @@
 // graphics are written to the Sprite rather than the TFT.
 ***************************************************************************************/
 
+// FAVILLA (11hu, 2 Dec 2026): light mode. When tft_light_lut is set, every 16-bit
+// sprite push maps each pixel through it (a 64K table of the sprite's stored
+// colour values: light and dark swapped, the hue kept), unless the sprite has
+// noLight set or tft_light_pause is true. The sprite's own pixels never change,
+// so a screen that redraws part of itself and pushes again is mapped once.
+extern const uint16_t* tft_light_lut;
+extern volatile bool tft_light_pause;
+
 class TFT_eSprite : public TFT_eSPI {
 
  public:
 
   explicit TFT_eSprite(TFT_eSPI *tft);
   ~TFT_eSprite(void);
+
+  bool noLight = false;   // FAVILLA 11hu: pushed as drawn, whatever the light mode
 
            // Create a sprite of width x height pixels, return a pointer to the RAM area
            // Sketch can cast returned value to (uint16_t*) for 16-bit depth if needed

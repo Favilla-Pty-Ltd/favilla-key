@@ -1,0 +1,844 @@
+<title>Quantum Vault</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;800&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet">
+<style>
+/* VOICE everyday: the phone's side of a Favilla quantum vault, the same pages as the Favilla app
+   IDEA the app itself: one card column, one thing to do at a time, one brass button
+   PICTURE the vault's symbol and its state on each vault card
+   COLOUR ground #0c0b0a, cards #1b1815, ink #F4F2EE, brass #C9A45C, red #E2562B, green #7FB77E
+   TYPE Archivo (titles 800, labels tracked caps); JetBrains Mono for addresses
+   LAYOUT a single column of at most 520 px on every screen, as on the phone */
+:root{color-scheme:dark;--bg:#0c0b0a;--card:#1b1815;--card2:#24201b;--line:#342e27;--ink:#F4F2EE;--grey:#a39b8f;--brass:#C9A45C;--fill:#C9A45C;--red:#E2562B;--green:#7FB77E}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html{background:var(--bg)}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 Archivo,system-ui,sans-serif;margin:0;overflow-x:clip}
+.col{max-width:520px;margin:0 auto;padding:max(14px,env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) 40px max(16px,env(safe-area-inset-left,0px))}
+.bar{display:flex;align-items:center;gap:10px;margin:4px 0 18px;min-height:40px}
+.bar .back{background:none;border:0;color:var(--brass);font:600 16px Archivo,sans-serif;padding:8px 4px;cursor:pointer}
+.bar .word{font-weight:800;letter-spacing:.3em;font-size:13px}
+.bar .word span{color:var(--brass)}
+.bar .gear{margin-left:auto;background:none;border:0;color:var(--grey);padding:8px;cursor:pointer}
+.bar .gear svg{width:22px;height:22px;display:block;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+h1{font-weight:800;font-size:32px;line-height:1.08;letter-spacing:-.02em;margin:0 0 6px}
+.sub{color:var(--grey);font-size:15px;margin:0 0 18px}
+.card{background:var(--card);border-radius:14px;padding:16px;margin-bottom:12px}
+.caps{font-size:12px;letter-spacing:.16em;text-transform:uppercase;color:var(--grey);margin:0 0 6px;font-weight:600}
+.strong{font-weight:600;font-size:16px;margin:0}
+.big{font-weight:800;font-size:26px;letter-spacing:-.01em;margin:2px 0}
+.small{font-size:14px;color:var(--grey);margin:6px 0 0}
+.small b{color:var(--ink);font-weight:600}
+.mono{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:13px;overflow-wrap:anywhere;word-break:break-all;color:var(--ink)}
+.bad{color:var(--red)!important}.good{color:var(--green)!important}
+.btn{display:block;width:100%;font:800 15px Archivo,sans-serif;letter-spacing:.12em;text-transform:uppercase;background:var(--fill);color:#16110a;border:0;border-radius:12px;padding:16px;cursor:pointer;margin:14px 0 6px;text-align:center;text-decoration:none}
+.btn:disabled{opacity:.35;cursor:default}
+.link{display:inline-block;background:none;border:0;color:var(--brass);font:600 15px Archivo,sans-serif;padding:8px 0;margin-right:18px;cursor:pointer;text-decoration:none}
+.link.red{color:var(--red)}
+.links{margin:2px 0 8px}
+.chip{display:inline-block;font-size:11px;font-weight:800;letter-spacing:.14em;border-radius:6px;padding:3px 8px;border:1px solid var(--grey);color:var(--grey);vertical-align:middle}
+.chip.go{border-color:var(--brass);color:var(--brass)}.chip.ok{border-color:var(--green);color:var(--green)}.chip.bad{border-color:var(--red);color:var(--red)}
+.vcard{display:flex;gap:14px;align-items:center;cursor:pointer}
+.sym{width:46px;height:46px;color:var(--brass);flex:none}
+.sym.big{width:96px;height:96px;margin:6px auto 10px;display:block}
+.vcard .t{flex:1}
+input,textarea{width:100%;font:15px "JetBrains Mono",ui-monospace,monospace;background:#0f0d0b;color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:12px}
+textarea{min-height:76px;resize:vertical}
+input:focus,textarea:focus{outline:2px solid var(--brass);outline-offset:1px}
+.field{position:relative}
+.field input{padding-right:88px}
+.field .ico{position:absolute;top:50%;transform:translateY(-50%);width:36px;height:36px;display:grid;place-items:center;background:none;border:0;color:var(--brass);cursor:pointer;border-radius:8px}
+.field .ico:nth-of-type(1){right:44px}.field .ico:nth-of-type(2){right:6px}
+.ico svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.seg{display:grid;grid-template-columns:repeat(4,1fr);background:#0f0d0b;border-radius:10px;padding:3px;gap:3px;margin-top:6px}
+.seg button{background:none;border:0;color:var(--grey);font:600 13px Archivo,sans-serif;padding:9px 2px;border-radius:8px;cursor:pointer}
+.seg button.on{background:var(--card2);color:var(--ink)}
+.switch{display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer}
+.switch input{appearance:none;width:50px;height:30px;border-radius:15px;background:#3a342d;position:relative;flex:none;border:0;padding:0;cursor:pointer;transition:background .2s}
+.switch input::after{content:"";position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#fff;transition:left .2s}
+.switch input:checked{background:var(--fill)}.switch input:checked::after{left:23px}
+.qr{background:#fff;border-radius:14px;padding:14px;display:grid;place-items:center;margin-bottom:12px;cursor:zoom-in}
+.qr img{width:100%;max-width:400px;image-rendering:pixelated;display:block}
+.qr .cap{color:#555;font-size:12px;margin-top:6px}
+.qr.mini{max-width:150px;padding:8px;cursor:default}
+.meter{height:6px;background:#0f0d0b;border-radius:4px;overflow:hidden;margin-top:10px}
+.meter i{display:block;height:100%;width:0;background:var(--fill);transition:width .3s}
+.choices{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:4px 0 8px}
+.choice{background:var(--fill);color:#16110a;border:0;border-radius:12px;padding:16px 10px;cursor:pointer;text-align:center;display:flex;flex-direction:column;gap:4px;align-items:center}
+.choice+.choice{background:var(--card);color:var(--ink);border:1.5px solid var(--brass)}
+.choice .t{font:800 15px Archivo,sans-serif;letter-spacing:.12em;text-transform:uppercase}
+.choice .s{font-size:12.5px;opacity:.8}
+.choice+.choice .t{color:var(--brass)}
+.status{text-align:center;padding:22px 16px}
+.status .head{display:flex;align-items:center;justify-content:center;gap:12px}
+.spin{width:22px;height:22px;border-radius:50%;border:3px solid var(--line);border-top-color:var(--brass);animation:spin 1s linear infinite;flex:none}
+@keyframes spin{to{transform:rotate(360deg)}}
+.status .title{font-weight:800;font-size:22px;margin:0}
+.status .eta{font-size:17px;font-weight:600;margin:10px 0 0}
+.status .meter{margin:14px auto 0;max-width:340px}
+.status .detail{font-size:13px;color:var(--grey);margin:10px 0 0}
+.status.warn .title{color:var(--brass)}.status.bad .title{color:var(--red)}
+@media(prefers-reduced-motion:reduce){.spin{animation-duration:3s}}
+.steps{margin:6px 0 0;padding-left:20px;color:var(--grey);font-size:14px}
+.steps li{margin:4px 0}
+.checks{list-style:none;padding:0;margin:8px 0 0}
+.checks li{font-size:14px;padding:3px 0 3px 22px;position:relative}
+.checks li.good::before{content:"✓";position:absolute;left:2px;color:var(--green)}
+.checks li.bad::before{content:"✕";position:absolute;left:2px;color:var(--red)}
+.out{border-top:1px solid var(--line);padding-top:8px;margin-top:8px}
+.out:first-of-type{border:0;padding:0;margin:0}
+/* sheets: the scanner, settings, a code at full size */
+.sheet{position:fixed;inset:0;background:rgba(0,0,0,.72);z-index:20;display:flex;align-items:flex-end;justify-content:center}
+.sheet .in{background:var(--bg);width:100%;max-width:520px;max-height:92vh;overflow:auto;border-radius:18px 18px 0 0;padding:18px 16px max(24px,env(safe-area-inset-bottom,0px))}
+@media(min-width:700px){.sheet{align-items:center}.sheet .in{border-radius:18px}}
+.media{position:relative;border-radius:12px;overflow:hidden;background:#000;margin-bottom:10px}
+.media video,.media img{display:block;width:100%;max-height:52vh;object-fit:contain;background:#000}
+.media .cap{position:absolute;left:0;right:0;bottom:0;padding:8px 12px;background:linear-gradient(transparent,rgba(0,0,0,.85));font-size:13px}
+#scanner{z-index:25}
+.full{position:fixed;inset:0;background:#fff;z-index:30;display:grid;place-items:center;cursor:zoom-out}
+.full img{width:min(94vw,88vh);image-rendering:pixelated}
+.full .cap{position:fixed;bottom:16px;left:0;right:0;text-align:center;color:#555;font-size:13px}
+footer{color:#6f685e;font-size:12px;margin-top:24px;text-align:center}
+@media(prefers-reduced-motion:reduce){.meter i,.switch input,.switch input::after{transition:none}}
+</style>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="vaultSym" viewBox="0 0 32 32"><path fill="currentColor" fill-rule="evenodd" d="M10.79 6.98 L9.95 6.79 L9.13 6.64 L8.42 6.54 L7.74 6.48 L7.09 6.46 L6.47 6.48 L5.88 6.53 L5.32 6.62 L4.80 6.75 L4.37 6.91 L3.92 7.13 L3.55 7.37 L3.19 7.67 L2.91 7.98 L2.67 8.33 L2.49 8.71 L2.38 9.05 L2.31 9.42 L2.28 9.84 L2.29 10.23 L2.34 10.66 L2.43 11.06 L2.56 11.51 L2.74 11.98 L2.95 12.44 L3.21 12.92 L3.50 13.40 L3.87 13.95 L4.23 14.44 L4.63 14.94 L5.06 15.44 L5.58 16.00 L4.93 16.70 L4.40 17.34 L3.87 18.04 L3.45 18.67 L3.09 19.29 L2.79 19.90 L2.56 20.50 L2.39 21.07 L2.31 21.53 L2.28 22.02 L2.29 22.45 L2.36 22.87 L2.47 23.22 L2.59 23.51 L2.77 23.82 L2.98 24.10 L2.96 24.28 L2.98 24.53 L3.03 24.77 L3.09 24.93 L3.26 25.22 L3.43 25.41 L3.69 25.62 L3.99 25.77 L4.32 25.84 L4.57 25.86 L4.90 25.81 L5.14 25.72 L5.36 25.60 L5.58 25.43 L6.10 25.50 L6.70 25.53 L7.25 25.54 L7.91 25.50 L8.59 25.44 L9.31 25.33 L10.04 25.19 L10.79 25.02 L11.00 25.71 L11.25 26.42 L11.51 27.09 L11.79 27.72 L12.09 28.31 L12.37 28.79 L12.70 29.29 L13.01 29.70 L13.38 30.11 L13.71 30.43 L14.07 30.71 L14.43 30.94 L14.82 31.13 L15.22 31.27 L15.59 31.35 L15.99 31.37 L16.37 31.35 L16.78 31.27 L17.17 31.14 L17.55 30.95 L17.93 30.72 L18.29 30.43 L18.62 30.11 L18.99 29.70 L19.30 29.29 L19.63 28.79 L19.91 28.31 L20.21 27.72 L20.49 27.09 L20.75 26.42 L21.00 25.71 L21.21 25.02 L21.91 25.18 L22.65 25.33 L23.36 25.43 L24.05 25.50 L24.71 25.54 L25.34 25.53 L25.87 25.50 L26.42 25.43 L26.64 25.60 L26.86 25.72 L27.10 25.81 L27.43 25.86 L27.77 25.83 L28.01 25.77 L28.31 25.62 L28.57 25.41 L28.74 25.22 L28.91 24.93 L28.99 24.69 L29.02 24.53 L29.04 24.28 L29.02 24.10 L29.22 23.83 L29.40 23.52 L29.54 23.21 L29.64 22.86 L29.71 22.44 L29.72 21.99 L29.69 21.55 L29.60 21.05 L29.43 20.46 L29.19 19.86 L28.89 19.26 L28.53 18.64 L28.10 18.01 L27.57 17.31 L27.03 16.67 L26.42 16.00 L26.97 15.40 L27.51 14.77 L28.00 14.13 L28.39 13.57 L28.77 12.95 L29.07 12.41 L29.33 11.81 L29.51 11.28 L29.64 10.76 L29.71 10.25 L29.72 9.75 L29.67 9.28 L29.56 8.85 L29.38 8.42 L29.16 8.07 L28.88 7.73 L28.62 7.50 L28.33 7.28 L28.01 7.09 L27.65 6.92 L27.29 6.78 L26.85 6.66 L26.43 6.57 L25.93 6.51 L25.42 6.47 L24.95 6.46 L24.38 6.48 L23.79 6.52 L23.18 6.59 L22.55 6.69 L21.91 6.82 L21.21 6.98 L21.01 6.33 L20.80 5.71 L20.60 5.20 L20.37 4.63 L20.15 4.16 L19.89 3.66 L19.65 3.24 L19.37 2.81 L19.43 2.61 L19.46 2.45 L19.46 2.20 L19.44 2.03 L19.41 1.87 L19.32 1.63 L19.15 1.34 L18.98 1.16 L18.71 0.95 L18.49 0.84 L18.25 0.77 L18.00 0.73 L17.75 0.74 L17.50 0.79 L17.23 0.89 L16.97 0.79 L16.69 0.71 L16.40 0.65 L16.14 0.63 L15.74 0.64 L15.37 0.69 L14.96 0.81 L14.57 0.98 L14.20 1.20 L13.84 1.47 L13.49 1.77 L13.13 2.17 L12.82 2.56 L12.51 2.99 L12.19 3.51 L11.92 4.02 L11.60 4.71 L11.33 5.37 L11.05 6.15 Z M14.38 8.14 L13.28 7.73 L12.28 7.39 L12.52 6.65 L12.90 5.62 L13.31 4.72 L13.51 4.34 L13.75 3.94 L13.99 3.58 L14.23 3.26 L14.48 2.98 L14.72 2.75 L14.95 2.56 L15.22 2.39 L15.46 2.28 L15.70 2.21 L15.93 2.18 L16.16 2.18 L16.37 2.22 L16.37 2.45 L16.40 2.61 L16.51 2.93 L16.68 3.22 L16.91 3.46 L17.19 3.65 L17.50 3.77 L17.83 3.83 L18.17 3.81 L18.49 4.34 L18.82 4.98 L19.13 5.70 L19.40 6.40 L19.72 7.39 L18.67 7.74 L17.62 8.14 L18.03 8.46 L18.48 8.77 L18.85 8.99 L19.24 9.19 L20.10 8.90 L20.24 9.57 L20.74 9.68 L21.00 9.71 L21.44 9.74 L21.62 9.76 L21.86 9.83 L21.59 8.48 L22.74 8.23 L23.32 8.14 L23.87 8.07 L24.82 8.01 L25.28 8.02 L25.72 8.04 L26.23 8.11 L26.72 8.23 L27.13 8.38 L27.49 8.59 L27.77 8.81 L27.96 9.06 L28.04 9.21 L28.10 9.38 L28.17 9.72 L28.17 9.97 L28.16 10.21 L28.11 10.51 L28.04 10.79 L27.94 11.09 L27.82 11.40 L27.49 12.07 L27.06 12.78 L26.56 13.47 L25.99 14.18 L25.31 14.92 L24.40 14.11 L23.42 13.32 L23.42 15.31 L24.20 16.00 L23.42 16.69 L23.42 17.32 L23.40 17.81 L23.34 18.31 L23.26 18.80 L24.32 17.95 L25.31 17.08 L26.10 17.95 L26.75 18.79 L27.29 19.58 L27.53 19.99 L27.72 20.38 L27.89 20.76 L28.01 21.11 L28.10 21.45 L28.16 21.79 L28.18 22.11 L28.15 22.38 L28.10 22.62 L28.01 22.85 L27.71 22.77 L27.38 22.76 L27.05 22.82 L26.74 22.95 L26.46 23.14 L26.24 23.39 L26.07 23.68 L25.99 23.93 L25.28 23.98 L24.53 23.98 L23.71 23.91 L22.82 23.78 L22.23 23.67 L21.59 23.52 L21.77 22.65 L21.93 21.77 L21.62 22.16 L21.31 22.48 L20.96 22.82 L20.58 23.16 L20.18 23.46 L19.73 23.77 L19.30 24.03 L18.80 24.30 L19.72 24.61 L19.50 25.31 L19.27 25.96 L19.03 26.56 L18.77 27.12 L18.48 27.69 L18.13 28.25 L17.82 28.67 L17.47 29.07 L17.13 29.38 L16.80 29.60 L16.46 29.75 L16.28 29.80 L16.11 29.82 L15.94 29.82 L15.77 29.81 L15.60 29.77 L15.42 29.70 L15.07 29.52 L14.73 29.26 L14.39 28.92 L14.04 28.49 L13.69 27.98 L13.39 27.44 L13.07 26.78 L12.79 26.11 L12.53 25.40 L12.28 24.61 L13.20 24.30 L12.73 24.04 L12.25 23.75 L11.79 23.43 L11.40 23.13 L11.01 22.80 L10.66 22.46 L10.36 22.13 L10.07 21.77 L10.23 22.65 L10.41 23.52 L9.73 23.68 L9.05 23.80 L8.48 23.89 L7.87 23.95 L7.36 23.98 L6.88 23.99 L6.43 23.97 L6.01 23.93 L5.93 23.68 L5.76 23.39 L5.54 23.14 L5.26 22.95 L4.95 22.82 L4.62 22.76 L4.29 22.77 L3.99 22.85 L3.89 22.58 L3.83 22.26 L3.83 22.01 L3.84 21.77 L3.89 21.51 L3.95 21.24 L4.05 20.94 L4.17 20.63 L4.49 19.96 L4.92 19.25 L5.41 18.56 L5.99 17.86 L6.69 17.08 L7.64 17.92 L8.74 18.80 L8.65 18.29 L8.60 17.79 L8.58 17.35 L8.58 16.69 L7.80 16.00 L8.58 15.31 L8.58 13.32 L7.64 14.08 L6.69 14.92 L5.88 14.01 L5.51 13.56 L5.18 13.12 L4.88 12.69 L4.62 12.27 L4.40 11.87 L4.19 11.42 L4.05 11.06 L3.93 10.67 L3.85 10.31 L3.83 9.99 L3.84 9.70 L3.89 9.42 L3.98 9.17 L4.11 8.96 L4.25 8.80 L4.38 8.68 L4.58 8.54 L4.78 8.43 L5.00 8.33 L5.26 8.24 L5.80 8.11 L6.43 8.03 L7.15 8.01 L7.94 8.05 L8.72 8.14 L9.56 8.29 L10.41 8.48 L10.14 9.83 L10.53 9.74 L11.24 9.69 L11.76 9.57 L11.90 8.90 L12.76 9.19 L13.17 8.97 L13.59 8.72 L13.99 8.45 Z M16.01 20.99 L16.03 20.98 L16.07 20.84 L16.37 19.66 L16.94 19.74 L17.35 19.77 L17.72 19.75 L18.05 19.70 L18.33 19.61 L18.59 19.47 L18.86 19.23 L19.03 19.00 L19.21 18.63 L19.34 18.20 L19.37 17.94 L19.36 17.66 L19.35 17.56 L19.26 17.30 L19.15 17.12 L19.07 17.01 L18.80 16.77 L18.50 16.58 L18.78 16.48 L18.97 16.37 L19.13 16.24 L19.27 16.08 L19.38 15.90 L19.48 15.62 L19.52 15.43 L19.54 15.12 L19.53 14.89 L19.45 14.64 L19.33 14.41 L19.14 14.20 L18.98 14.05 L18.73 13.88 L18.35 13.69 L17.92 13.51 L17.90 13.49 L18.23 12.19 L18.02 12.12 L17.43 11.98 L17.10 13.26 L17.04 13.26 L16.59 13.15 L16.49 13.12 L16.45 13.09 L16.76 11.82 L15.97 11.61 L15.95 11.65 L15.62 12.93 L15.32 12.87 L14.03 12.55 L14.00 12.54 L13.99 12.56 L13.77 13.40 L14.32 13.54 L14.52 13.61 L14.58 13.65 L14.68 13.76 L14.73 13.91 L14.69 14.18 L14.36 15.52 L14.39 15.57 L14.35 15.60 L13.80 17.74 L13.70 17.85 L13.57 17.90 L13.37 17.87 L12.86 17.74 L12.46 18.66 L14.01 19.06 L14.09 19.09 L13.79 20.31 L13.77 20.43 L13.78 20.44 L14.52 20.63 L14.57 20.61 L14.90 19.30 L15.54 19.47 L15.23 20.78 L15.27 20.81 Z M16.66 18.59 L16.37 18.58 L16.05 18.53 L15.17 18.32 L15.61 16.53 L16.40 16.71 L16.73 16.82 L17.01 16.94 L17.19 17.04 L17.38 17.18 L17.52 17.31 L17.64 17.49 L17.69 17.68 L17.69 17.91 L17.64 18.11 L17.54 18.28 L17.39 18.41 L17.20 18.51 L16.96 18.57 Z M17.32 15.90 L16.86 15.92 L16.52 15.87 L15.82 15.70 L16.22 14.08 L16.45 14.12 L16.90 14.24 L17.11 14.31 L17.34 14.41 L17.55 14.52 L17.71 14.65 L17.83 14.78 L17.89 14.89 L17.95 15.09 L17.94 15.31 L17.88 15.51 L17.80 15.64 L17.66 15.77 L17.53 15.84 Z M22.87 11.90 L22.85 11.70 L22.80 11.49 L22.73 11.30 L22.63 11.10 L22.52 10.93 L22.38 10.77 L22.22 10.63 L22.04 10.51 L21.79 10.38 L21.52 10.30 L21.32 10.28 L20.79 10.24 L20.27 10.15 L19.82 10.02 L19.36 9.84 L18.79 9.58 L18.19 9.23 L17.71 8.91 L17.09 8.41 L16.87 8.27 L16.57 8.14 L16.39 8.09 L16.19 8.06 L15.93 8.05 L15.67 8.08 L15.42 8.14 L15.18 8.24 L14.96 8.38 L14.36 8.85 L13.79 9.24 L13.18 9.59 L12.56 9.87 L12.05 10.06 L11.56 10.19 L11.19 10.25 L10.68 10.28 L10.41 10.32 L10.07 10.45 L9.78 10.63 L9.52 10.88 L9.33 11.17 L9.19 11.50 L9.13 11.84 L9.13 17.18 L9.15 17.75 L9.21 18.28 L9.30 18.80 L9.43 19.30 L9.59 19.77 L9.78 20.23 L10.01 20.67 L10.26 21.08 L10.57 21.51 L11.01 22.03 L11.54 22.53 L12.11 22.99 L12.72 23.40 L13.42 23.79 L14.21 24.17 L15.21 24.57 L15.57 24.69 L15.78 24.74 L16.13 24.75 L16.48 24.69 L17.15 24.45 L17.83 24.16 L18.50 23.84 L19.08 23.52 L19.64 23.16 L20.13 22.81 L20.59 22.42 L21.01 22.00 L21.41 21.55 L21.73 21.11 L22.02 20.63 L22.27 20.13 L22.47 19.60 L22.64 19.05 L22.74 18.62 L22.80 18.24 L22.85 17.79 L22.87 17.39 Z M11.03 12.17 L11.74 12.09 L12.34 11.95 L12.95 11.76 L13.60 11.50 L14.24 11.18 L14.86 10.82 L15.45 10.42 L16.00 9.98 L16.58 10.44 L17.18 10.84 L17.85 11.23 L18.49 11.54 L19.15 11.80 L19.76 11.98 L20.36 12.10 L20.97 12.17 L20.97 17.27 L20.94 17.76 L20.88 18.21 L20.80 18.58 L20.68 18.99 L20.55 19.32 L20.38 19.67 L20.18 20.01 L19.95 20.33 L19.70 20.63 L19.38 20.95 L19.08 21.22 L18.71 21.50 L18.35 21.74 L17.93 21.99 L17.53 22.20 L17.06 22.43 L16.57 22.63 L16.01 22.84 L15.41 22.61 L14.87 22.38 L14.35 22.13 L13.86 21.87 L13.40 21.57 L13.02 21.29 L12.67 21.00 L12.35 20.68 L12.10 20.38 L11.89 20.11 L11.68 19.78 L11.52 19.47 L11.37 19.11 L11.25 18.76 L11.16 18.40 L11.09 18.02 L11.05 17.61 L11.03 17.24 Z"/></symbol>
+<symbol id="icoPaste" viewBox="0 0 24 24"><rect x="8" y="3" width="8" height="4" rx="1"/><path d="M16 5h2a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2"/></symbol>
+<symbol id="icoScan" viewBox="0 0 24 24"><path d="M3 8V5a2 2 0 0 1 2-2h3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3"/><path d="M7 12h10"/></symbol>
+<symbol id="icoGear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol></svg>
+
+<div class="col">
+  <div class="bar"><button class="back" id="back" hidden>‹ Vaults</button><div class="word" id="word">FAVILLA <span>QUANTUM VAULT</span></div><button class="gear" id="settingsBtn" aria-label="Settings"><svg class="ico" style="width:22px;height:22px"><use href="#icoGear"/></svg></button></div>
+  <main id="main"></main>
+  <footer>A test build of the Favilla KEY's quantum vault (the PQSB lock of Espresso Systems, split so the secrets stay on the KEY). Small amounts only.</footer>
+</div>
+
+<div class="sheet" id="scanner" hidden><div class="in">
+  <p class="caps" id="scTitle">Scan</p>
+  <p class="small" id="scHint" style="margin:0 0 12px"></p>
+  <div class="media" id="scBox" hidden></div>
+  <div class="meter" id="scMeterBox"><i id="scMeter"></i></div>
+  <p class="small" id="scMsg"></p>
+  <button class="btn" id="scCam">Use the camera</button>
+  <div class="links"><label class="link" for="scFile">Pick a video or photo<input type="file" id="scFile" accept="video/*,image/*" multiple hidden></label><button class="link" id="scPasteShow">Paste the code text</button></div>
+  <div id="scPasteBox" hidden><textarea id="scText" spellcheck="false" placeholder="UR:BYTES/1-14/... (one part per line)"></textarea><button class="link" id="scRead">Read the text</button></div>
+  <button class="link" id="scClose">Close</button>
+</div></div>
+
+<div class="sheet" id="settings" hidden><div class="in">
+  <p class="caps">Settings</p>
+  <div class="card"><label class="switch"><span><span class="strong">Search on the graphics card</span><br><span class="small" style="margin:0">Checked against the processor before every search, and not used if they differ.</span></span><input type="checkbox" id="useGpu" checked></label><p class="small" id="gpuNote"></p></div>
+  <div class="card" id="linkSet"></div>
+  <div class="card"><p class="caps">Nostr relays</p><p class="small" style="margin:0 0 8px">For the link between a phone and a computer. Messages are sealed (NIP-59, NIP-44): a relay sees only that a message is for a link code. One per line.</p><textarea id="relayList" spellcheck="false"></textarea><button class="link" id="relaySave">Save</button><p class="small" id="relayMsg"></p></div>
+  <div class="card"><p class="caps">Lookups</p><p class="small" style="margin:0">Deposits, fee rates and the broadcast go through mempool.space, a public site that sees the vault's address when it is looked up.</p></div>
+  <button class="link" id="settingsClose">Close</button>
+</div></div>
+
+<div class="full" id="full" hidden><div id="fullImg"></div><div class="cap" id="fullCap"></div></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jsQR/1.4.0/jsQR.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/nostr-tools@2.26.0/lib/nostr.bundle.js"></script>
+<script id="core">/*CORE*/</script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const EXPECT = {0: 2 ** 9, 64: 2 ** 15.79, 72: 2 ** 23.79, 80: 2 ** 31.79, 88: 2 ** 39.79};
+const KEY = 'favilla-vault-test-v1', RATEKEY = 'favilla-vault-rate', MP = 'https://mempool.space/api';
+let store = { vaults: {}, spends: {}, deps: {}, jobs: {}, active: null };
+try { const s = JSON.parse(localStorage.getItem(KEY) || 'null'); if (s && s.vaults) store = { ...store, ...s, deps: s.deps || {}, jobs: s.jobs || {} }; } catch (e) {}
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+let rateCpu = 0, rateGpu = 0; try { rateCpu = +localStorage.getItem(RATEKEY) || 0; rateGpu = +localStorage.getItem(RATEKEY + '-gpu') || 0; } catch (e) {}
+const dur = s => s < 90 ? 'about a minute' : s < 5400 ? 'about ' + Math.round(s / 60) + ' minutes' : s < 172800 ? 'about ' + (s / 3600).toFixed(s < 36000 ? 1 : 0) + ' hours' : 'about ' + Math.round(s / 86400) + ' days';
+const took = s => s < 90 ? Math.max(1, Math.round(s)) + ' seconds' : s < 5400 ? Math.round(s / 60) + ' minutes' : (s / 3600).toFixed(1) + ' hours';
+const sats = n => Number(n).toLocaleString() + ' sats';
+const btc = n => (Number(n) / 1e8).toFixed(8) + ' BTC';
+const triesText = t => t >= 1e9 ? (t / 1e9).toFixed(1) + ' billion' : t >= 1e6 ? Math.round(t / 1e6).toLocaleString() + ' million' : Math.round(t / 1e3).toLocaleString() + ' thousand';
+const workerCount = () => Math.max(1, Math.min(16, (navigator.hardwareConcurrency || 4) - 1));
+const gpuOn = () => !!navigator.gpu && $('useGpu').checked;
+
+/* ---- tiny builders: every value that came from outside goes in as text */
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
+function card(...kids) { const c = el('div', 'card'); c.append(...kids.filter(Boolean)); return c; }
+const caps = t => el('p', 'caps', t), strong = t => el('p', 'strong', t), small = t => el('p', 'small', t), big = t => el('p', 'big', t);
+function btn(text, go, id) { const b = el('button', 'btn', text); if (id) b.id = id; b.onclick = go; return b; }
+function link(text, go, id, red) { const b = el('button', 'link' + (red ? ' red' : ''), text); if (id) b.id = id; b.onclick = go; return b; }
+function sure(text, sureText, go, id) {         // a red link that asks twice
+  const b = link(text, () => { if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = sureText; setTimeout(() => { b.dataset.sure = ''; b.textContent = text; }, 5000); return; } go(); }, id, true); return b;
+}
+function symbol(cls) { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('class', 'sym' + (cls ? ' ' + cls : '')); const u = document.createElementNS('http://www.w3.org/2000/svg', 'use'); u.setAttribute('href', '#vaultSym'); s.append(u); return s; }
+function chip(text, kind) { return el('span', 'chip ' + (kind || ''), text); }
+function msg(id) { const p = el('p', 'small'); p.id = id; return p; }
+const setMsg = (e, cls, text) => { if (!e) return; e.className = 'small' + (cls ? ' ' + cls : ''); e.textContent = text; };
+function field(id, placeholder, onTake, scanTitle) {
+  const w = el('div', 'field'), i = el('input'); i.id = id; i.placeholder = placeholder; i.autocomplete = 'off'; i.spellcheck = false;
+  const ib = (sym, label, go) => { const b = el('button', 'ico'); b.type = 'button'; b.setAttribute('aria-label', label); b.dataset[sym === 'icoPaste' ? 'paste' : 'scan'] = id;
+    b.innerHTML = `<svg><use href="#${sym}"/></svg>`; b.onclick = go; return b; };
+  w.append(i, ib('icoPaste', 'Paste', async () => { try { onTake(await navigator.clipboard.readText()); } catch (e) { onTake(null, 'This browser did not allow reading the clipboard: click in the box and paste (Ctrl+V).'); i.focus(); } }),
+    ib('icoScan', 'Scan', () => openScanner({ title: scanTitle, hint: 'Hold the code steady in view.', single: true, done: t => onTake(t) })));
+  return w;
+}
+
+/* ---- where each vault stands, as the app says it */
+function vaultState(k) {
+  const sp = store.spends[k], d = store.deps[k];
+  if (sp && sp.sent) return ['SPENT', ''];
+  if (sp && sp.answered) return ['NOT SENT', 'bad'];
+  if (sp) return ['OPEN', 'go'];
+  if (d && d.confirmed) return ['LOADED', 'ok'];
+  if (d) return ['ARRIVING', 'go'];
+  return ['READY', ''];
+}
+let lock = null, spend = null, screen = 'home';
+const key = () => lock ? lock.level + ':' + lock.index : '';
+function openVault(k) { lock = parseLock(unhex(store.vaults[k])); store.active = k; save(); screen = 'vault'; render(); }
+function home() { lock = null; store.active = null; save(); screen = 'home'; render(); }
+$('back').onclick = () => { if (current) return; home(); };
+
+/* ---- the pages */
+function render() {
+  const m = $('main'); m.innerHTML = ''; window.scrollTo(0, 0);
+  $('back').hidden = screen === 'home'; $('word').hidden = screen !== 'home';
+  if (screen === 'home') return pageHome(m);
+  if (screen === 'pc') return pagePc(m);
+  return pageVault(m);
+}
+function pageHome(m) {
+  m.append(el('h1', '', 'Quantum vaults'), el('p', 'sub', 'Bitcoin locked by hashes, not by a public key. Your Favilla KEY keeps the secrets; this page searches, then checks the KEY\'s answer.'));
+  const ks = Object.keys(store.vaults);
+  for (const k of ks) {
+    const L = parseLock(unhex(store.vaults[k])), [st, kind] = vaultState(k), d = store.deps[k];
+    const c = card(); c.classList.add('vcard'); c.dataset.vault = k; c.onclick = () => openVault(k);
+    const t = el('div', 't'); t.append(el('p', 'strong', `Vault ${L.index} · level ${L.level}`), small(d && st !== 'SPENT' ? btc(d.amount) : st === 'SPENT' ? 'Spent' : 'Takes one deposit'));
+    c.append(symbol(), t, chip(st, kind)); m.append(c);
+  }
+  if (!ks.length) m.append(card(symbol('big'), strong('No vault yet'), small('On the KEY: Bitcoin > Wallets > Single-sig > Quantum vault > Show a vault. Pick a vault number you have never used and its level, then add it here.')));
+  m.append(btn('Add a vault from the KEY', () => openScanner({ title: 'Add a vault', hint: 'On the KEY: Quantum vault > Show a vault. Scan its moving code, or film it for about 10 seconds and pick the video.', done: addVault }), 'addVault'));
+  m.append(link('This is my computer: search for a phone', () => { screen = 'pc'; render(); }, 'pcOpen'));
+}
+function addVault(b) {
+  let L; try { L = parseLock(b); } catch (e) { return scannerMsg('bad', e.message); }
+  const k = L.level + ':' + L.index; store.vaults[k] = hex(b); save(); closeScanner(); openVault(k);
+}
+function pageVault(m) {
+  const k = key(), sp = store.spends[k], d = store.deps[k], [st, kind] = vaultState(k), job = store.jobs[k];
+  const head = card(); head.style.textAlign = 'center';
+  head.append(symbol('big'), el('p', 'strong', `Vault ${lock.index} · level ${lock.level}`)); const ch = chip(st, kind); ch.id = 'vChip'; ch.style.marginTop = '6px'; head.append(ch);
+  if (d && st !== 'SPENT') head.append(big(btc(d.amount)));
+  m.append(head);
+  if (sp && sp.sent) return pageSent(m, sp);
+  if (sp && sp.answered) return pageReady(m, sp);
+  if (sp) return pageRequest(m, sp);
+  if (current && current.vault === k) return pageSearching(m);
+  if (job) return pageComputer(m, job);
+  if (!d) return pageReceive(m);
+  return pageSend(m, d);
+}
+
+/* receive: the address until a deposit is seen */
+function pageReceive(m) {
+  const q = qrcode(0, 'M'); q.addData('bitcoin:' + lock.address.toUpperCase()); q.make();
+  const qr = el('div', 'qr'); qr.innerHTML = q.createImgTag(5, 8); qr.onclick = () => full(qr.querySelector('img').outerHTML, 'Vault ' + lock.index);
+  const a = el('p', 'mono', lock.address); a.id = 'vAddr';
+  m.append(qr, card(caps('Pay into it once'), a, small('One payment, the whole amount at once. A vault opens once: a second coin sent here can never be spent through the KEY. Check the address against the KEY\'s screen.'), link('Copy the address', () => copy(lock.address, 'Address copied')), link('Copy the public lock (for the proof)', () => copy(store.vaults[key()], 'Public lock copied'))));
+  const msgP = msg('depMsg');
+  m.append(btn('Check for the deposit', findDeposit, 'depFind'), msgP);
+  const man = el('div'); man.hidden = true; man.id = 'depManual';
+  const ti = el('input'); ti.id = 'fTxid'; ti.placeholder = 'Deposit transaction id'; ti.spellcheck = false;
+  const tr = el('textarea'); tr.id = 'fRaw'; tr.placeholder = 'The deposit transaction, raw (hex)'; tr.spellcheck = false; tr.style.marginTop = '8px';
+  man.append(card(caps('The deposit, by hand'), ti, tr, link('Use this deposit', () => useDeposit(ti.value, tr.value, true), 'depUse'), small('Its raw transaction is on mempool.space: the transaction\'s page, then the raw hex.')));
+  m.append(link('Enter the deposit by hand', () => { man.hidden = false; }, 'depByHand'), man);
+  findDeposit(true);
+}
+async function findDeposit(quiet) {
+  const m = $('depMsg'); if (!lock) return; const k = key();
+  if (!quiet) setMsg(m, '', 'Asking mempool.space...');
+  try {
+    const txs = JSON.parse(await mp('/address/' + lock.address + '/txs'));
+    const hits = []; for (const t of txs) t.vout.forEach((o, i) => { if (o.scriptpubkey_address === lock.address) hits.push({ t, i, v: o.value }); });
+    if (!hits.length) return setMsg(m, '', 'No payment to this vault yet. Send it, then check again.');
+    hits.sort((a, b) => b.v - a.v); const h = hits[0];
+    const raw = (await mp('/tx/' + h.t.txid + '/hex')).trim();
+    if (key() !== k) return;
+    useDeposit(h.t.txid, raw, false, !!h.t.status.confirmed, hits.length);
+  } catch (e) { if (!quiet) setMsg(m, 'bad', 'mempool.space could not be reached (' + e.message + '). Enter the deposit by hand.'); }
+}
+/* The deposit, checked as the KEY checks it: its id, the output paying this vault, its amount. */
+function useDeposit(txid, rawHex, byHand, confirmed, coins) {
+  const m = $('depMsg');
+  try {
+    const raw = unhex((rawHex || '').replace(/\s+/g, '').toLowerCase()), t = readTx(raw), id = hex(t.txid.slice().reverse());
+    const want = (txid || '').trim().toLowerCase(); if (want && want !== id) throw new Error('This raw transaction is not ' + want.slice(0, 8) + '...: its id is ' + id.slice(0, 8) + '...');
+    const hits = t.outs.map(([v, s], i) => [i, v, s]).filter(([, , s]) => eq(s, lock.spk));
+    if (!hits.length) throw new Error('This transaction pays nothing to Vault ' + lock.index);
+    if (hits.length > 1) throw new Error('This transaction pays the vault twice: only one could ever be spent');
+    if (cborBstr(raw).length + 400 > UR_KEY_MAX) throw new Error('This deposit transaction is too big for the KEY to read (' + raw.length.toLocaleString() + ' bytes)');
+    store.deps[key()] = { tx: id, raw: hex(raw), vout: hits[0][0], amount: Number(hits[0][1]), confirmed: byHand ? true : !!confirmed, coins: coins || 1, byHand: !!byHand }; save(); render();
+  } catch (e) { setMsg(m, 'bad', e.message); }
+}
+
+/* send: the payment, then the search here or on a computer */
+let feeRates = null, feePick = 0;
+function pageSend(m, d) {
+  if (!d.confirmed) m.append(card(strong('Not in a block yet'), small('Wait for one confirmation before spending: if the deposit were replaced, the search and the KEY\'s openings would be wasted.'), link('Check again', () => { delete store.deps[key()]; save(); render(); })));
+  if (d.coins > 1) m.append(card(strong(`This vault holds ${d.coins} coins`), small('The KEY opens a vault once, and that spends one coin; the others can never be spent through the KEY. This spends the largest. Think before going on.')));
+  const pm = msg('addrMsg');
+  const takeAddr = (id) => (t, err) => { if (err) return setMsg(pm, 'bad', err); let s = (t || '').trim(), amt = null;
+    const u = /^bitcoin:([^?]+)(\?.*)?$/i.exec(s); if (u) { s = u[1]; const a = new URLSearchParams((u[2] || '').slice(1)).get('amount'); if (a && /^\d+(\.\d{1,8})?$/.test(a)) amt = a; }
+    if (/^(BC1|TB1)/.test(s)) s = s.toLowerCase();
+    try { addrToSpk(s); } catch (e) { return setMsg(pm, 'bad', 'Not a Bitcoin address: ' + s.slice(0, 40)); }
+    $(id).value = s; if (amt && id === 'payAddr') { $('whole').checked = false; $('payBtc').value = amt; showPart(); }
+    setMsg(pm, 'good', 'Check it against where it came from: ' + s.slice(0, 10) + '...' + s.slice(-6) + '.'); facts(); };
+  const pay = card(caps('Pay to'), field('payAddr', 'bc1q...', takeAddr('payAddr'), 'Scan the address'), pm);
+  const wh = el('label', 'switch'); wh.append(el('span', 'strong', 'Send the whole coin')); const w = el('input'); w.type = 'checkbox'; w.id = 'whole'; w.checked = true; wh.append(w);
+  const part = el('div'); part.id = 'part';
+  const amt = el('input'); amt.id = 'payBtc'; amt.placeholder = '0.00000000'; amt.inputMode = 'decimal';
+  part.append(caps('Amount in BTC'), amt, el('div', '', ''), caps('The rest goes to'), field('chgAddr', 'bc1q... (another wallet of yours)', takeAddr('chgAddr'), 'Scan the address'));
+  part.children[2].style.height = '10px';
+  const amountCard = card(wh, part);
+  const seg = el('div', 'seg'); ['Next block', 'Hour', 'Today', 'Custom'].forEach((t, i) => { const b = el('button', i === feePick ? 'on' : '', t); b.dataset.fee = i; b.onclick = () => { feePick = i; [...seg.children].forEach(x => x.classList.toggle('on', x === b)); $('feeCustom').hidden = i !== 3; facts(); }; seg.append(b); });
+  const fc = el('input'); fc.id = 'feeCustom'; fc.placeholder = 'sat/vB'; fc.inputMode = 'decimal'; fc.hidden = feePick !== 3; fc.style.marginTop = '8px';
+  const fee = card(caps('Fee'), seg, fc, el('p', 'strong'), small('The fee is final. The KEY\'s openings commit to the whole payment, so it cannot be raised later.'));
+  fee.children[3].id = 'feeSats'; fee.children[3].style.marginTop = '8px';
+  const prob = msg('sendProblem');
+  m.append(pay, amountCard, fee, prob,
+    caps('Find the spend'),
+    choices([['Local', 'On this device', () => go(false), 'findSpend'], ['Remote', 'On my computer', () => go(true), 'onComputer']]),
+    small((lock.level >= 88 ? 'Level 88 is 256 times a level 80 search: under an hour on a computer\'s graphics card, most of a day on a phone. ' : 'About four thousand million tries: minutes on a graphics card. ') + 'Either way the KEY then checks the spend and you approve it there.'));
+  const showPart = () => { part.hidden = w.checked; facts(); };
+  w.onchange = showPart; [amt, fc].forEach(x => x.oninput = facts); $('payAddr').oninput = facts; $('chgAddr').oninput = facts; showPart();
+  if (!feeRates) mp('/v1/fees/recommended').then(t => { feeRates = JSON.parse(t); facts(); }).catch(() => { if (feePick < 3) { feePick = 3; render(); } });
+  facts();
+  function go(onPc) {
+    let s; try { s = readSpend(); } catch (e) { return setMsg(prob, 'bad', e.message); }
+    if (!d.confirmed) return setMsg(prob, 'bad', 'Wait for the deposit to confirm first.');
+    spend = s;
+    if (onPc) { store.jobs[key()] = { spend: searchJob() }; save(); render(); }
+    else startSearch();
+  }
+}
+function feeRate() { if (feePick === 3) return parseFloat($('feeCustom').value); if (!feeRates) return NaN; return [feeRates.fastestFee, feeRates.hourFee, feeRates.economyFee || feeRates.minimumFee][feePick]; }
+function readSpend() {
+  const d = store.deps[key()]; if (!d) throw new Error('No deposit yet');
+  const rate = feeRate(); if (!(rate > 0)) throw new Error(feePick === 3 ? 'Enter a fee rate' : 'Fee rates not reached: pick Custom and type one');
+  const pay = addrToSpk($('payAddr').value), whole = $('whole').checked;
+  const chg = whole ? null : addrToSpk($('chgAddr').value);
+  const fee = Math.ceil(rate * (1061 + (chg ? 31 : 0) + (pay.length > 22 ? 12 : 0)));
+  let payAmt;
+  if (whole) payAmt = d.amount - fee;
+  else { const a = $('payBtc').value.trim(); if (!/^\d+(\.\d{1,8})?$/.test(a)) throw new Error('Type the amount in BTC'); const [i, f = ''] = a.split('.'); payAmt = Number(BigInt(i) * 100000000n + BigInt((f + '00000000').slice(0, 8))); }
+  const change = whole ? 0 : d.amount - fee - payAmt;
+  if (!(payAmt >= 546)) throw new Error('Too small to send after the fee');
+  if (!whole && !(change >= 546)) throw new Error('The amount and the fee leave too little for the rest');
+  const outs = [[payAmt, pay]]; if (chg) outs.push([change, chg]);
+  return { tx: d.tx, raw: d.raw, vout: d.vout, amount: d.amount, outs, fee };
+}
+function facts() {
+  const f = $('feeSats'); if (!f) return;
+  try { const s = readSpend(); f.textContent = sats(s.fee) + ` (${(100 * s.fee / s.amount).toFixed(1)}% of the vault)`; f.className = 'strong'; }
+  catch (e) { const r = feeRate(); f.textContent = r > 0 ? r + ' sat/vB' : (feePick === 3 ? '' : 'Getting today\'s rates...'); }
+}
+const searchJob = () => ({ fvpl: store.vaults[key()], tx: spend.tx, raw: spend.raw, vout: spend.vout, amount: spend.amount, outs: spend.outs.map(([v, k]) => [v, hex(k)]) });
+const spendOf = j => ({ tx: j.tx, raw: j.raw, vout: j.vout, amount: j.amount, outs: j.outs.map(([v, k]) => [v, unhex(k)]) });
+function makeSp(s) { return makeSpend(lock, unhex(s.tx).reverse(), s.vout, s.amount, s.outs.map(([v, k]) => [v, k])); }
+function summary(s) {
+  const c = card(caps(`From vault ${lock.index} · level ${lock.level}`));
+  for (const [v, k] of s.outs) { const o = el('div', 'out'); o.append(el('p', 'strong', btc(v)), el('p', 'mono', spkToAddr(k))); c.append(o); }
+  const paid = s.outs.reduce((a, [v]) => a + Number(v), 0); c.append(small('Fee ' + sats(s.amount - paid))); return c;
+}
+function spkToAddr(k) {
+  if (k.length === 22 && k[0] === 0 && k[1] === 20) return segwitAddr(0, k.subarray(2));
+  if (k.length === 34 && k[0] === 0 && k[1] === 32) return segwitAddr(0, k.subarray(2));
+  if (k.length === 34 && k[0] === 0x51 && k[1] === 32) return segwitAddr(1, k.subarray(2));
+  return 'script ' + hex(k);
+}
+
+/* ---- the search: one engine for this page's own search and for a computer searching a phone's job */
+let current = null;
+const rateText = r => r >= 1e8 ? (r / 1e9).toFixed(2) + ' billion' : r >= 1e6 ? (r / 1e6).toFixed(1) + ' million' : Math.round(r / 1000).toLocaleString() + ' thousand';
+function progressFor(level) {
+  const t0 = performance.now(); let lastSave = 0;
+  return { t0, line(t, label) { const sec = (performance.now() - t0) / 1000, f = t / EXPECT[level], r = t / Math.max(sec, 0.001);
+    if (sec > 5 && sec - lastSave > 10) { lastSave = sec; if (label.gpu) rateGpu = r; else rateCpu = r; try { localStorage.setItem(label.gpu ? RATEKEY + '-gpu' : RATEKEY, String(Math.round(r))); } catch (e) {} }
+    return { f, text: `${triesText(t)} tries, ${rateText(r)} a second ${label.text}. ` + (f < 1 ? dur((EXPECT[level] - t) / r).replace(/^a/, 'A') + ' left if it takes the usual number of tries; it can end sooner or run a few times longer.' : 'Past the usual number of tries; it can run a few times longer.') }; } };
+}
+function runSearch(L, fvpl, sp, useGpu, hooks) {
+  let stopped = false, ws = [];
+  const h = { stop() { stopped = true; ws.forEach(w => w.terminate()); ws = []; } };
+  const job = { fvpl: hex(fvpl), tx: hex(sp.prev.slice().reverse()), vout: sp.vout, amount: Number(sp.amount), outs: sp.outputs.map(([v, k]) => [Number(v), hex(k)]) };
+  const done = (d, label) => { if (stopped) return; h.stop(); hooks.found(d, label); };
+  const cpu = () => {
+    const n = workerCount(), tries = new Array(n).fill(0), label = { text: `on ${n} processor worker${n > 1 ? 's' : ''}` };
+    const progress = () => hooks.progress(tries.reduce((a, b) => a + b, 0), label);
+    let src; try { src = new Blob([$('core').textContent + '\n' + workerCode], { type: 'text/javascript' }); } catch (e) {}
+    try { for (let i = 0; i < n; i++) { const w = new Worker(URL.createObjectURL(src)); w.onmessage = e => { if (e.data.tries !== undefined) { tries[i] = e.data.tries; progress(); } if (e.data.sol) done(e.data, label); }; w.postMessage({ ...job, start: i + 1, step: n }); ws.push(w); } }
+    catch (e) { ws = []; mainThread(L, sp, tries, progress, d => done(d, label), () => stopped); }
+  };
+  const gpu = async () => {
+    let g = null;
+    const fallBack = why => { if (g) g.destroy(); hooks.note('bad', why + ' Searching on the processor instead.'); if (!stopped) cpu(); };
+    try { g = await gpuOpen(); } catch (e) { return fallBack('Graphics card not usable: ' + e.message + '.'); }
+    const s = makeSpend(L, sp.prev, sp.vout, sp.amount, sp.outputs); s.seq = (SEQBIT | 1) >>> 0;
+    try { hooks.note('good', 'Checked: ' + await gpuSelfTest(g, s) + '.'); } catch (e) { return fallBack('Not used: ' + e.message + '.'); }
+    if (stopped) { g.destroy(); return; }
+    const label = { text: 'on the graphics card', gpu: true }; let r = null;
+    try { r = await gpuSearch(g, s, { stopped: () => stopped, tries: t => hooks.progress(t, label) }); }
+    catch (e) { g.destroy(); if (!stopped) { h.stop(); hooks.failed('The graphics card stopped (' + e.message + '). Search again, or turn the graphics card off in Settings.'); } return; }
+    g.destroy(); if (r) done({ sol: r.sol, seq: r.seq, lt: r.lt }, label);
+  };
+  if (useGpu) gpu(); else cpu();
+  return h;
+}
+const workerCode = `onmessage = e => { const j = e.data; const L = parseLock(unhex(j.fvpl));
+  const sp = makeSpend(L, unhex(j.tx).reverse(), j.vout, j.amount, j.outs.map(([v, k]) => [v, unhex(k)]));
+  const r = search(sp, { start: j.start, step: j.step, tick: t => { postMessage({ tries: t }); return true; } });
+  if (r.sol) postMessage({ sol: r.sol, seq: sp.seq, lt: sp.locktime }); };`;
+function mainThread(L, sp0, tries, progress, found, stopped) {
+  const sp = makeSpend(L, sp0.prev, sp0.vout, sp0.amount, sp0.outputs), tab = filterTable(L, Math.min(...L.D)); let sq = 1, lt = LT0; const CH = 50000;
+  const step = () => { if (stopped()) return; const r = search(sp, { start: sq, seqEnd: sq, ltStart: lt, ltCount: CH, table: tab }); tries[0] += r.tries; progress();
+    if (r.sol) return found({ sol: r.sol, seq: sp.seq, lt: sp.locktime }); lt += CH; if (lt >= LT0 + LTN) { lt = LT0; sq++; } setTimeout(step, 0); };
+  step();
+}
+let searchView = { f: 0, text: 'Starting.', note: null };
+function startSearch() {
+  const k = key(), pr = progressFor(lock.level);
+  searchView = { f: 0, text: 'Starting.', note: null };
+  const h = runSearch(lock, unhex(store.vaults[k]), makeSp(spend), gpuOn(), {
+    note: (c, t) => { searchView.note = [c, t]; paint(); },
+    progress: (t, label) => { const l = pr.line(t, label); searchView.f = l.f; searchView.text = l.text; paint(); },
+    found: (d, label) => { current = null; acceptSolution(d, 'Found ' + label.text + ' after ' + took((performance.now() - pr.t0) / 1000) + '.'); },
+    failed: t => { current = null; render(); setMsg($('sendProblem'), 'bad', t); } });
+  current = { vault: k, stop: () => h.stop() }; render();
+  function paint() { if (!$('prog')) return; $('prog').style.width = Math.min(100, 100 * searchView.f) + '%'; $('progMsg').textContent = searchView.text;
+    if (searchView.note) setMsg($('progNote'), searchView.note[0], searchView.note[1]); }
+}
+function pageSearching(m) {
+  const mt = el('div', 'meter'), i = el('i'); i.id = 'prog'; mt.append(i);
+  const p = small(searchView.text); p.id = 'progMsg';
+  m.append(card(caps(`Searching · level ${lock.level}`), mt, p, msg('progNote'), small('Keep this page open and the computer awake. Nothing has been sent to the KEY yet.'),
+    link('Stop', () => { if (current) current.stop(); current = null; render(); }, 'stopSearch')), summary(spend));
+}
+/* A solution found here, or by a computer: the request, kept, and shown to the KEY. */
+function acceptSolution(d, how) {
+  const sp = makeSp(spend); sp.seq = d.seq; sp.locktime = d.lt;
+  const job = searchJob(), req = request(sp, d.sol, unhex(spend.raw));
+  store.spends[key()] = { spend: job, seq: d.seq, lt: d.lt, sol: d.sol, req: hex(req), how }; delete store.jobs[key()]; save();
+  if (screen === 'vault') render();
+}
+
+/* ---- search on my computer: the job by QR code or over Nostr, the answer checked here */
+function pageComputer(m, job) {
+  spend = spendOf(job.spend); const sp = makeSp(spend), jb = jobBytes(unhex(store.vaults[key()]), sp), k = key();
+  const via = v => { store.jobs[k].via = v; save(); render(); if (v === 'nostr' && link_.pc && !(link_.pending && link_.pending.vault === k)) sendJob(jb); };
+  const away = sure('Throw this job away', 'Tap again to throw it away', () => { delete store.jobs[k]; if (link_.pending && link_.pending.vault === k) cancelPending(); save(); render(); }, 'throwJob');
+  const here = link('Search here instead', () => { delete store.jobs[k]; save(); startSearch(); }, 'searchHere');
+  if (!job.via) {                                 // first: how the job goes to the computer
+    m.append(card(caps(`Find the spend · remote · level ${lock.level}`), small('The computer gets the vault\'s public lock and this payment, nothing secret. It never sees the openings, and this page checks its answer before the KEY sees anything.')),
+      caps('Send the job'),
+      choices([['Nostr link', NT && link_.pc ? 'To ' + shortNpub(link_.pc) : 'Link the computer first', () => via('nostr'), 'viaNostr'], ['QR code', 'The computer\'s camera reads it', () => via('qr'), 'viaQr']]),
+      summary(spend), here, away);
+    return;
+  }
+  if (job.via === 'nostr') {
+    const nm = msg('netMsg'), c = card(caps('Sent over the Nostr link'));
+    if (!NT) c.append(small('The Nostr library did not load here: send it by QR code.'));
+    else if (!link_.pc) c.append(small('Link the computer once: on it, open this page and choose "This is my computer: search for a phone", then scan its link code here or paste it.'),
+      field('linkNpub', 'npub1...', (t, err) => { if (err) return setMsg(nm, 'bad', err); takeNpub(t, nm); if (link_.pc) sendJob(jb); }, 'Scan the computer\'s link code'), nm, small('This phone is ' + shortNpub(myPub()) + '.'));
+    else {
+      const s = el('div', 'card status'); s.id = 'netCard';
+      const head = el('div', 'head'), sp_ = el('span', 'spin'); sp_.id = 'netSpin'; const ti = el('p', 'title', 'Sending the job'); ti.id = 'netTitle'; head.append(sp_, ti);
+      const eta = el('p', 'eta'); eta.id = 'netEta'; const mt = el('div', 'meter'), mi = el('i'); mi.id = 'netMeter'; mt.append(mi);
+      const de = el('p', 'detail'); de.id = 'netDetail';
+      s.append(head, eta, mt, de, nm, el('p', 'detail', 'To ' + shortNpub(link_.pc) + ' over Nostr · keep this page open'));
+      m.append(s); paintNet(); const tk = setInterval(() => { if (!$('netCard')) return clearInterval(tk); paintNet(); }, 1000);
+      m.append(summary(spend), link('Send it again', () => sendJob(jb), 'netSend'), link('Send it by QR code instead', () => via('qr'), 'toQr'),
+        link('Scan the computer\'s answer', () => openScanner({ title: 'The computer\'s answer', hint: 'Hold the camera on the small code the computer shows.', done: b => takeAnswer(b) }), 'scanPcAnswer'), here, away);
+      return;
+    }
+    m.append(c, summary(spend), msg('pcAnsMsg'), link('Send it by QR code instead', () => via('qr'), 'toQr'),
+      link('Scan the computer\'s answer', () => openScanner({ title: 'The computer\'s answer', hint: 'Hold the camera on the small code the computer shows.', done: b => takeAnswer(b) }), 'scanPcAnswer'), here, away);
+    return;
+  }
+  const qr = el('div', 'qr'); qr.id = 'jobQr'; m.append(qr); animate(qr, jb, 'Search job for Vault ' + lock.index);
+  m.append(card(caps('Sent by QR code'), stepsList([
+    'On the computer, open this page in Chrome and choose "This is my computer: search for a phone".',
+    'Tap SCAN A PHONE\'S JOB there and let its camera read this moving code.',
+    'It searches on its graphics card, then shows one small code: its answer.',
+    'Here, tap SCAN THE COMPUTER\'S ANSWER.'])),
+    summary(spend), msg('pcAnsMsg'),
+    btn('Scan the computer\'s answer', () => openScanner({ title: 'The computer\'s answer', hint: 'Hold the camera on the small code the computer shows.', done: b => takeAnswer(b) }), 'scanPcAnswer'),
+    link('Send it over Nostr instead', () => via('nostr'), 'toNostr'), here, away);
+}
+/* two big choices side by side: [title, line, go, id] */
+function choices(list) {
+  const d = el('div', 'choices');
+  for (const [t, s, go, id] of list) { const b = el('button', 'choice'); if (id) b.id = id; b.append(el('span', 't', t), el('span', 's', s)); b.onclick = go; d.append(b); }
+  return d;
+}
+function stepsList(a) { const ol = el('ol', 'steps'); for (const t of a) ol.append(el('li', '', t)); return ol; }
+function takeAnswer(b, viaNet) {
+  const out = viaNet ? $('netMsg') : scannerOpen() ? $('scMsg') : $('pcAnsMsg');
+  let d; try { d = checkSearchAnswer(makeSp(spend), b); } catch (e) { const t = 'Refused: ' + e.message + '. No request was made and nothing was shown to the KEY.'; if (scannerOpen() && !viaNet) scannerMsg('bad', t); else setMsg(out || $('pcAnsMsg'), 'bad', t); return false; }
+  closeScanner(); if (link_.pending && link_.pending.vault === key()) { if (viaNet) { link_.pending = null; saveLink(); } else cancelPending(); }
+  acceptSolution(d, viaNet ? 'Found by your computer, sent over Nostr and checked here.' : 'Found by your computer and checked here.'); return true;
+}
+
+/* ---- the request for the KEY, its answer, the broadcast */
+function pageRequest(m, sp) {
+  spend = spendOf(sp.spend); const req = unhex(sp.req);
+  const qr = el('div', 'qr'); qr.id = 'reqQr'; m.append(qr);
+  if (req[4] !== 2) qr.textContent = 'This request was made before the KEY checked deposits, and the KEY refuses it.'; else animate(qr, req, 'For the KEY');
+  if (sp.how) m.append(small(sp.how));
+  m.append(summary(spend), card(caps('On the KEY'), small(`Bitcoin > Wallets > Single-sig > Quantum vault > Sign a vault spend. Hold the KEY on this moving code. Check the KEY shows FROM VAULT ${lock.index}, LEVEL ${lock.level}, HOLDS ${Number(spend.amount).toLocaleString()} sats (proven), and the same address, amounts and fee as here. Press ENTER and give the spend PIN.`)),
+    card(caps('Have the next step ready'), small('The KEY\'s answer is what opens the vault. Scan it straight away: this page sends the payment by itself the moment the answer passes its checks. Be online before pressing ENTER on the KEY.')),
+    btn('Scan the KEY\'s answer', () => openScanner({ title: 'The KEY\'s answer', hint: 'Hold the camera on the KEY\'s moving code until it is read, or film it for about 10 seconds.', done: keyAnswer }), 'scanKeyAnswer'),
+    small('A vault opens once, for this exact request. If the KEY has already answered it, show it this same code again: it gives the same answer.'),
+    sure('Discard this request', 'Tap again: only if the KEY has NOT opened this vault', () => { delete store.spends[key()]; save(); render(); }, 'discard'));
+}
+function keyAnswer(b) {
+  const rec = store.spends[key()]; if (!rec) return;
+  const sp = makeSp(spend); sp.seq = rec.seq; sp.locktime = rec.lt;
+  let r; try { r = checkAndBuild(sp, rec.sol, b); } catch (e) { return scannerMsg('bad', 'That is not the KEY\'s answer to this request: ' + e.message); }
+  if (r.problems.length) return scannerMsg('bad', 'The answer FAILED this page\'s checks (' + r.problems.slice(0, 3).join('; ') + '). Nothing was sent. Scan it again; if it fails twice, stop and report it.');
+  rec.answer = hex(b); rec.answered = true; rec.tx = hex(r.tx); rec.txid = r.txid; rec.vsize = r.vsize; save(); closeScanner(); render(); broadcast();
+}
+function pageReady(m, sp) {
+  spend = spendOf(sp.spend);
+  const c = card(el('p', 'strong', 'The payment has not been sent yet'), small('The KEY\'s answer passed every check against the vault\'s lock and this exact payment: every opening is one of the vault\'s secrets, the pins and lengths hold, all 36 signature checks and the co-signature pass. The vault is open from the moment the KEY showed its answer, so this must reach the network now.'));
+  c.children[0].id = 'readyHead';
+  const sm = msg('sendMsg');
+  const tx = el('textarea'); tx.id = 'txHex'; tx.readOnly = true; tx.value = sp.tx || '';
+  const det = el('details'); det.append(el('summary', 'link', 'The signed transaction'), tx, link('Copy it', () => copy(tx.value, 'Copied'), 'copyTx'), link('mempool.space broadcast page', () => window.open('https://mempool.space/tx/push', '_blank')));
+  m.append(c, summary(spend), sm, btn('Send it now', broadcast, 'sendNow'), det);
+}
+let sending = false;
+async function broadcast() {
+  const rec = store.spends[key()]; if (!rec || !rec.tx || sending) return; sending = true;
+  const k = key(); const m = () => $('sendMsg'); setMsg(m(), '', 'Sending through mempool.space...'); if ($('sendNow')) $('sendNow').disabled = true;
+  try { const id = (await mp('/tx', { method: 'POST', body: rec.tx })).trim(); if (!/^[0-9a-f]{64}$/.test(id)) throw new Error(id.slice(0, 120)); rec.sent = id; save(); if (key() === k) render(); }
+  catch (e) { setMsg(m(), 'bad', 'NOT SENT: ' + e.message + '. The openings are out of the KEY now: get online and tap SEND IT NOW, or paste the signed transaction on the broadcast page.'); if ($('sendNow')) $('sendNow').disabled = false; }
+  sending = false;
+}
+function pageSent(m, sp) {
+  spend = spendOf(sp.spend);
+  const id = el('p', 'mono', sp.sent); id.id = 'sentId';
+  m.append(card(el('p', 'big', 'Sent'), id, link('See it on mempool.space', () => window.open('https://mempool.space/tx/' + sp.sent, '_blank')), link('Copy the transaction id', () => copy(sp.sent, 'Copied')), small('This vault has now been opened. Do not pay into it again.')), summary(spend));
+}
+
+/* ---- this computer, searching for a phone */
+let pcJob = null, pcRun = null, pcFrom = null, pcQueue = [], pcView = null;
+function pagePc(m) {
+  m.append(el('h1', '', 'Search for a phone'), el('p', 'sub', 'This computer searches on its graphics card for a phone\'s vault spend. The phone keeps the vault; this only searches, and the phone checks its answer.'));
+  if (NT) {
+    const pub = myPub(), q = qrcode(0, 'M'); q.addData('nostr:' + npubOf(pub)); q.make();
+    const qr = el('div', 'qr mini'); qr.id = 'pcLinkQr'; qr.innerHTML = q.createImgTag(3, 6);
+    const np = el('p', 'mono', npubOf(pub)); np.id = 'pcNpub';
+    const au = el('label', 'switch'); au.append(el('span', 'small', 'Search as soon as a job arrives from a linked phone')); const ai = el('input'); ai.type = 'checkbox'; ai.id = 'pcAuto'; ai.checked = link_.auto !== false; ai.onchange = () => { link_.auto = ai.checked; saveLink(); }; au.append(ai);
+    const an = el('label', 'switch'); an.append(el('span', 'small', 'Search jobs from any phone that has this link code, with no click (it is linked as it arrives)')); const ani = el('input'); ani.type = 'checkbox'; ani.id = 'pcAnyone'; ani.checked = link_.anyone !== false;
+    ani.onchange = () => { link_.anyone = ani.checked; saveLink(); if (ani.checked && link_.auto !== false) for (const b of pcInboxItems.slice()) b._go(true); }; an.append(ani); an.style.marginTop = '8px';
+    const phones = el('div'); phones.id = 'pcPhones';
+    for (const ph of link_.phones) { const r = el('p', 'small good', 'Linked phone ' + shortNpub(ph) + ' '); r.append(link('Remove', () => { link_.phones = link_.phones.filter(x => x !== ph); saveLink(); render(); })); phones.append(r); }
+    const c = card(caps('Link code'), small('A phone scans this once (its vault, Search on my computer, Over Nostr). Then it sends its jobs here over Nostr and gets the answers back.'), qr, np,
+      link('Copy', () => copy(npubOf(pub), 'Copied'), 'pcCopyNpub'), sure('New link code', 'Tap again: phones must link again', () => { link_.sk = null; link_.phones = []; saveLink(); render(); }, 'pcNewKey'), au, an, phones, msg('pcNetMsg'));
+    const inbox = el('div'); inbox.id = 'pcInbox';
+    m.append(c, inbox); listen(); setMsg($('pcNetMsg'), '', 'Listening on ' + link_.relays.length + ' relay' + (link_.relays.length > 1 ? 's' : '') + '.');
+    for (const it of pcInboxItems) inbox.append(it);
+  }
+  const jc = card(caps('The job'), el('div')); jc.children[1].id = 'pcFacts';
+  m.append(btn('Scan a phone\'s job', () => openScanner({ title: 'The phone\'s search job', hint: 'On the phone: the vault, Search on my computer. Hold its moving code to the camera.', done: b => { if (pcSetJob(b)) closeScanner(); } }), 'pcScanJob'), jc,
+    btn('Search', pcGo, 'pcGo'), msg('pcGpuMsg'));
+  const mt = el('div', 'meter'), i = el('i'); i.id = 'pcMeter'; mt.append(i); m.append(mt, msg('pcMsg'));
+  const ans = el('div', 'qr'); ans.id = 'pcAns'; ans.hidden = true; m.append(ans, link('Stop', pcStop, 'pcStop'));
+  pcPaint();
+}
+function pcSetJob(b) {
+  try { pcJob = readJob(b); } catch (e) { pcJob = null; scannerMsg('bad', e.message); pcPaint(); return false; }
+  pcView = { text: 'Ready to search.', f: 0, ans: null, note: null }; pcPaint(); return true;
+}
+function pcPaint() {
+  if (screen !== 'pc') return;
+  const f = $('pcFacts'); if (!f) return; f.innerHTML = '';
+  if (pcJob) { const L = pcJob.lock, sp = pcJob.sp; f.append(el('p', 'strong', `Vault ${L.index} · level ${L.level}`), small('Holds ' + sats(sp.amount)));
+    for (const [v, k] of sp.outputs) f.append(small(sats(v) + ' to ' + spkToAddr(k))); f.append(small('About ' + triesText(EXPECT[L.level]) + ' tries on average.')); }
+  else f.append(small('Scan the job the phone shows, or link the phone so it sends it here.'));
+  $('pcGo').disabled = !pcJob || !!pcRun; $('pcStop').hidden = !pcRun;
+  if (pcView) { $('pcMeter').style.width = Math.min(100, 100 * pcView.f) + '%'; setMsg($('pcMsg'), pcView.cls || '', pcView.text); if (pcView.note) setMsg($('pcGpuMsg'), pcView.note[0], pcView.note[1]);
+    const a = $('pcAns'); a.hidden = !pcView.ans; if (pcView.ans && !a.dataset.on) { a.dataset.on = '1'; animate(a, pcView.ans, 'Search answer for Vault ' + pcJob.lock.index); } }
+}
+function pcGo() {
+  if (!pcJob || pcRun) return; const L = pcJob.lock, pr = progressFor(L.level);
+  pcView = { text: 'Starting.', f: 0, ans: null, note: null }; if ($('pcAns')) delete $('pcAns').dataset.on;
+  const h = runSearch(L, pcJob.fvpl, pcJob.sp, gpuOn(), {
+    note: (c, t) => { pcView.note = [c, t]; pcPaint(); },
+    progress: (t, label) => { const l = pr.line(t, label); pcView.f = l.f; pcView.text = l.text; pcPaint();
+      if (performance.now() - pr.t0 > 3000) pcStatus({ state: 'searching', tries: t, rate: Math.round(t / ((performance.now() - pr.t0) / 1000)), expected: EXPECT[L.level], engine: label.gpu ? 'gpu' : 'cpu', text: l.text }); },
+    found: (d, label) => { pcRun = null; const sp = pcJob.sp; sp.seq = d.seq; sp.locktime = d.lt; const ans = answerBytes(sp, d.sol);
+      pcView.ans = ans; pcView.cls = 'good'; pcView.text = 'Found ' + label.text + ' after ' + took((performance.now() - pr.t0) / 1000) + '. The phone scans this answer' + (pcFrom ? ', and it is sent over Nostr too.' : '.'); pcPaint(); pcAnswered(ans); },
+    failed: t => { pcRun = null; pcView.text = t; pcView.cls = 'bad'; pcPaint(); pcStopped(t); } });
+  pcRun = { stop: () => h.stop() }; pcPaint();
+}
+function pcStop() { if (pcRun) pcRun.stop(); pcRun = null; if (pcView) { pcView.text = 'Stopped.'; pcView.cls = ''; } pcPaint(); pcStopped('The search was stopped on the computer.'); }
+
+/* ---- the Nostr link: each page its own random key (in this browser). Rumor kind 8333, sealed and gift-wrapped
+   to the other page (NIP-59, NIP-44): {type: job | status | answer | error, v: 1, id, ...}. The phone listens only
+   to the computer it linked, for the job it sent; the computer searches unasked only for phones it was told to link. */
+const NT = window.NostrTools, LINKKEY = 'favilla-vault-link-v1', RUMOR = 8333;
+let link_ = { sk: null, pc: null, phones: [], relays: ['wss://nos.lol', 'wss://relay.damus.io', 'wss://relay.primal.net'], auto: true, anyone: true, done: [], pending: null };
+try { const s = JSON.parse(localStorage.getItem(LINKKEY) || 'null'); if (s && typeof s === 'object') link_ = { ...link_, ...s }; } catch (e) {}
+const saveLink = () => { try { localStorage.setItem(LINKKEY, JSON.stringify(link_)); } catch (e) {} };
+const now = () => Math.floor(Date.now() / 1000);
+function mySk() { if (!link_.sk) { link_.sk = hex(NT.generateSecretKey()); saveLink(); } return unhex(link_.sk); }
+const myPub = () => NT.getPublicKey(mySk());
+const npubOf = h => NT.nip19.npubEncode(h), shortNpub = h => { const n = npubOf(h); return n.slice(0, 12) + '...' + n.slice(-6); };
+function parseNpub(text) { const s = (text || '').trim().replace(/^nostr:/i, '');
+  if (/^npub1/i.test(s)) { const d = NT.nip19.decode(s.toLowerCase()); if (d.type !== 'npub') throw new Error('not an npub'); return d.data; }
+  if (/^[0-9a-f]{64}$/i.test(s)) return s.toLowerCase(); throw new Error('Not a link code (an npub)'); }
+function takeNpub(t, m) { let p; try { p = parseNpub(t); } catch (e) { return setMsg(m, 'bad', e.message); }
+  if (p === myPub()) return setMsg(m, 'bad', 'That is this page\'s own code: scan the one the computer shows.');
+  link_.pc = p; saveLink(); if (!$('settings').hidden) showLinkSet(); render(); setMsg($('netMsg'), 'good', 'Linked to ' + shortNpub(p) + '.'); setMsg($('setMsg'), 'good', 'Linked to ' + shortNpub(p) + '.'); }
+let pool = null, sub = null, subKey = '';
+const getPool = () => pool || (pool = new NT.SimplePool({ enableReconnect: true, enablePing: true }));
+async function sendTo(pub, m) {
+  const ev = NT.nip59.wrapEvent({ kind: RUMOR, content: JSON.stringify(m), tags: [['t', 'favilla-vault-search']] }, mySk(), pub);
+  const res = await Promise.allSettled(getPool().publish(link_.relays, ev)); const n = res.filter(r => r.status === 'fulfilled').length;
+  if (!n) throw new Error('no relay took it'); return n;
+}
+const seen = new Set();
+function unlisten() { if (sub) { const s = sub; sub = null; subKey = ''; s.closing = true; s.close(); } }
+function listen() {
+  if (!NT) return; const k = link_.sk + '|' + link_.relays.join(','); if (sub && subKey === k) return; unlisten(); subKey = k;
+  const s = sub = getPool().subscribeMany(link_.relays, { kinds: [1059], '#p': [myPub()], since: now() - 2 * 86400 - 3600 }, {
+  onclose() { if (s.closing || sub !== s) return; sub = null; subKey = ''; setTimeout(listen, 5000); },   // every relay dropped: again in 5 s
+  onevent(ev) {
+    let r; try { r = NT.nip59.unwrapEvent(ev, mySk()); } catch (e) { return; }
+    if (r.kind !== RUMOR || seen.has(r.id)) return; seen.add(r.id);
+    let m; try { m = JSON.parse(r.content); } catch (e) { return; } if (!m || typeof m.type !== 'string' || typeof m.id !== 'string') return;
+    if (m.type === 'job') pcGotJob(m, r.pubkey, r.created_at); else if (m.type === 'cancel') pcCancel(m.id, r.pubkey); else phoneGot(m, r.pubkey); } });
+}
+/* The computer is told to drop a job the phone no longer wants (thrown away, sent again, or answered by QR). */
+function cancelPending() { const pd = link_.pending; link_.pending = null; saveLink();
+  if (pd && pd.pc && (pd.sent || pd.status)) sendTo(pd.pc, { type: 'cancel', v: 1, id: pd.id }).catch(() => {}); }
+async function sendJob(jb) {
+  if (link_.pending && link_.pending.vault === key()) cancelPending();
+  const id = hex(crypto.getRandomValues(new Uint8Array(8)));
+  link_.pending = { id, at: now(), vault: key(), pc: link_.pc }; saveLink(); listen(); setMsg($('netMsg'), '', ''); paintNet();
+  try { const n = await sendTo(link_.pc, { type: 'job', v: 1, id, job: hex(jb), t: Date.now() }); if (link_.pending && link_.pending.id === id) { link_.pending.sent = n; link_.pending.at = now(); saveLink(); } }
+  catch (e) { if (link_.pending && link_.pending.id === id) { link_.pending.sendError = 'Not sent: ' + e.message + '. Send it again, or by QR code.'; saveLink(); } }
+  paintNet();
+}
+function phoneGot(m, from) {
+  const pd = link_.pending; if (!pd || m.id !== pd.id || from !== pd.pc) return;
+  if (key() !== pd.vault) { if (!store.vaults[pd.vault]) return; openVault(pd.vault); }
+  const job = store.jobs[pd.vault]; if (!job || store.spends[pd.vault]) return;
+  spend = spendOf(job.spend); const out = $('netMsg');
+  if (m.type === 'status') { const n = x => typeof x === 'number' && isFinite(x) && x >= 0 ? x : 0;
+    pd.status = { state: m.state === 'accepted' ? 'accepted' : 'searching', tries: n(m.tries), rate: n(m.rate), expected: n(m.expected), engine: m.engine === 'gpu' || m.engine === 'cpu' ? m.engine : '', text: typeof m.text === 'string' ? m.text.slice(0, 240) : '', got: now() };
+    pd.sent = pd.sent || 1; delete pd.sendError; saveLink(); return paintNet(); }
+  if (m.type === 'error' && typeof m.text === 'string') { pd.error = m.text.slice(0, 240); saveLink(); return paintNet(); }
+  if (m.type === 'answer' && typeof m.ans === 'string') takeAnswer(unhex(m.ans), true);
+}
+const ago = s => s < 5 ? 'just now' : s < 90 ? Math.round(s) + ' s ago' : Math.round(s / 60) + ' min ago';
+function paintNet() {
+  const T = $('netTitle'); if (!T) return; const pd = link_.pending, st = pd && pd.status, t = now();
+  let title, eta = '', f = 0, detail = '', spin = true, cls = '';
+  if (!pd || pd.vault !== key()) { title = 'Not sent yet'; spin = false; }
+  else if (pd.error) { title = 'The computer stopped'; detail = pd.error; spin = false; cls = 'bad'; }
+  else if (pd.sendError) { title = 'Not sent'; detail = pd.sendError; spin = false; cls = 'bad'; }
+  else if (!pd.sent) title = 'Sending the job';
+  else if (!st) { title = 'Sent'; detail = 'Waiting for your computer to pick it up · sent ' + ago(t - pd.at);
+    if (t - pd.at > 120) { title = 'No word from the computer'; spin = false; cls = 'warn'; detail = 'Sent ' + ago(t - pd.at) + '. Is the vault page open on the computer, on This is my computer?'; } }
+  else {
+    const age = Math.max(0, t - st.got), done = st.tries + st.rate * age;
+    title = st.state === 'accepted' && !st.tries ? 'Job accepted' : 'Searching';
+    if (st.expected) f = Math.min(1, done / st.expected);
+    eta = !st.rate ? 'Starting the search' : done < st.expected ? dur((st.expected - done) / st.rate).replace(/^about/, 'About') + ' left' : 'Past the usual number of tries: it can run a few times longer';
+    detail = [st.engine === 'gpu' ? 'Graphics card' : st.engine === 'cpu' ? 'Processor' : '', st.rate ? rateText(st.rate) + ' tries a second' : '', st.tries ? triesText(st.tries) + ' tries' : '', 'updated ' + ago(age)].filter(Boolean).join(' · ');
+    if (age > 90) { title = 'No word from the computer'; spin = false; cls = 'warn'; detail = 'Last update ' + ago(age) + '. It may still be searching: keep this page open and the computer awake.'; }
+  }
+  T.textContent = title; $('netSpin').hidden = !spin; $('netEta').textContent = eta; $('netEta').hidden = !eta;
+  $('netMeter').style.width = (100 * f) + '%'; $('netMeter').parentNode.hidden = !st || !!cls; $('netDetail').textContent = detail;
+  $('netCard').className = 'card status' + (cls ? ' ' + cls : '');
+}
+const pcInboxItems = [];
+/* A job is searched once: stopped, answered, ignored, cancelled by the phone or replaced by its newer job for the
+   same vault, its id is kept, so the relays sending it again (on every reopen) start nothing. */
+function markDone(id) { if (!link_.done.includes(id)) link_.done.push(id); if (link_.done.length > 300) link_.done = link_.done.slice(-300); saveLink(); }
+function pcDrop(id, why) {
+  markDone(id);
+  for (let i = pcQueue.length - 1; i >= 0; i--) if (pcQueue[i].m.id === id) pcQueue.splice(i, 1);
+  const bi = pcInboxItems.findIndex(b => b.dataset.job === id); if (bi >= 0) { pcInboxItems[bi].remove(); pcInboxItems.splice(bi, 1); }
+  if (pcFrom && pcFrom.id === id) { if (pcRun) pcRun.stop(); pcRun = null; pcFrom = null; pcView = { text: why, f: 0, ans: null, note: null, cls: '' }; pcPaint(); setTimeout(pcNext, 500); }
+}
+function pcCancel(id, from) {
+  const mine = (pcFrom && pcFrom.id === id && pcFrom.from === from) || pcQueue.some(q => q.m.id === id && q.from === from) || pcInboxItems.some(b => b.dataset.job === id && b._from === from);
+  if (mine) pcDrop(id, 'The phone cancelled the job. Stopped.'); else if (/^[0-9a-f]{16}$/.test(id)) markDone(id);   // a cancel can come before its job
+}
+const pcLatest = new Map();
+function pcGotJob(m, from, at) {
+  if (at < now() - 7200 || link_.done.includes(m.id) || typeof m.job !== 'string') return;
+  // the newest job from a phone for a vault replaces its older ones (the relays can hand them over in any order)
+  const vk = from + ':' + m.job.slice(14, 14 + 2 * (parseInt(m.job.slice(12, 14) + m.job.slice(10, 12), 16) || 0)), cur = pcLatest.get(vk);
+  const ms = Number.isSafeInteger(m.t) && Math.abs(m.t / 1000 - at) < 600 ? m.t : at * 1000;
+  if (cur && cur.id !== m.id) { if (cur.at > ms || (cur.at === ms && cur.id > m.id)) return markDone(m.id); pcDrop(cur.id, 'A newer job for this vault came from the phone.'); }
+  pcLatest.set(vk, { id: m.id, at: ms });
+  let job; try { job = readJob(unhex(m.job)); } catch (e) { sendTo(from, { type: 'error', v: 1, id: m.id, text: 'The computer could not read the job: ' + e.message }).catch(() => {}); return; }
+  if (link_.auto !== false && (link_.phones.includes(from) || link_.anyone !== false)) {
+    if (!link_.phones.includes(from)) { link_.phones.push(from); saveLink(); if (screen === 'pc') render(); }
+    pcQueue.push({ m, from }); return pcNext(); }
+  const box = card(); box.dataset.job = m.id; box._from = from; box.style.border = '1px solid var(--brass)';
+  box.append(strong(`A phone sent a search job: Vault ${job.lock.index}, level ${job.lock.level}, ${sats(job.sp.amount)}`), small('The phone is ' + shortNpub(from) + (link_.phones.includes(from) ? '.' : '. It is not linked yet: check the phone shows the same code.')));
+  const go = trust => { const i = pcInboxItems.indexOf(box); if (i < 0) return; pcInboxItems.splice(i, 1); if (trust && !link_.phones.includes(from)) { link_.phones.push(from); saveLink(); } pcQueue.push({ m, from }); if (screen === 'pc') render(); pcNext(); };
+  box._go = go;
+  box.append(btn('Search it and link this phone', () => go(true), 'pcTrust'), link('Search it once', () => go(false)), link('Ignore', () => { markDone(m.id); const i = pcInboxItems.indexOf(box); if (i >= 0) pcInboxItems.splice(i, 1); box.remove(); }));
+  pcInboxItems.push(box); if (screen !== 'pc') { screen = 'pc'; render(); } else $('pcInbox').append(box);
+}
+function pcNext() {
+  if (pcRun || pcFrom || !pcQueue.length) return; const { m, from } = pcQueue.shift(); if (link_.done.includes(m.id)) return pcNext();
+  if (screen !== 'pc') { screen = 'pc'; render(); }
+  try { pcJob = readJob(unhex(m.job)); } catch (e) { return pcNext(); }
+  pcFrom = { from, id: m.id, sent: 0 }; pcView = { text: 'Job from ' + shortNpub(from) + ' arrived over Nostr.', f: 0, ans: null, note: null }; pcPaint();
+  pcStatus({ state: 'accepted', expected: EXPECT[pcJob.lock.level], text: 'Job accepted. Starting the search.' }, true); pcGo();
+}
+/* to the phone: accepted at once, then where the search is every 30 seconds (tries, speed, the usual number of tries; text for older builds) */
+function pcStatus(s, now_) { if (!pcFrom) return; const t = Date.now(); if (!now_ && t - pcFrom.sent < 30000) return; pcFrom.sent = t; sendTo(pcFrom.from, { type: 'status', v: 1, id: pcFrom.id, ...s }).catch(() => {}); }
+function pcAnswered(ans) {
+  if (!pcFrom) return; const f = pcFrom; pcFrom = null; markDone(f.id);
+  sendTo(f.from, { type: 'answer', v: 1, id: f.id, ans: hex(ans) }).then(n => setMsg($('pcNetMsg'), 'good', 'Answer sent to ' + shortNpub(f.from) + ' over Nostr.')).catch(e => setMsg($('pcNetMsg'), 'bad', 'The answer could not be sent (' + e.message + '): the phone can scan it.'));
+  setTimeout(pcNext, 500);
+}
+function pcStopped(text) { if (!pcFrom) return; const f = pcFrom; pcFrom = null; markDone(f.id); sendTo(f.from, { type: 'error', v: 1, id: f.id, text }).catch(() => {}); setTimeout(pcNext, 500); }
+
+/* ---- the scanner sheet: camera, a video or photos, or pasted text. A moving code's parts collect into the text box. */
+let scan_ = null;
+const scannerOpen = () => !$('scanner').hidden;
+function openScanner(o) {
+  scan_ = { ...o, stream: null, live: false, rd: o.single ? null : reader() };
+  $('scTitle').textContent = o.title; $('scHint').textContent = o.hint || ''; setMsg($('scMsg'), '', ''); $('scMeter').style.width = '0';
+  $('scBox').hidden = true; $('scBox').innerHTML = ''; $('scText').value = ''; $('scPasteBox').hidden = true; $('scMeterBox').hidden = !!o.single;
+  $('scanner').hidden = false;
+}
+function closeScanner() { if (!scan_) { $('scanner').hidden = true; return; } scan_.live = false; if (scan_.stream) scan_.stream.getTracks().forEach(t => t.stop()); scan_ = null; $('scanner').hidden = true; $('scBox').innerHTML = ''; }
+const scannerMsg = (c, t) => setMsg($('scMsg'), c, t);
+$('scClose').onclick = closeScanner;
+$('scPasteShow').onclick = () => { $('scPasteBox').hidden = false; $('scText').focus(); };
+function reader() {
+  const col = new URCollector(), parts = new Map(); let err = '', lastCk = null;
+  const partNo = t => { const m = /^ur:bytes\/(\d+)-\d+\//i.exec(t.trim()); return m ? +m[1] : 0; };
+  return { col, get err() { return err; },
+    feed(t) { const s = t.trim(); if (!/^ur:bytes\//i.test(s)) return !!col.done;
+      try { const before = col.seen.size; col.add(s); if (col.meta && col.meta.ck !== lastCk) { lastCk = col.meta.ck; parts.clear(); }
+        if (col.seen.size !== before || !parts.size) { parts.set(partNo(s) || parts.size + 1, s.toUpperCase()); $('scText').value = [...parts.entries()].sort((a, b) => a[0] - b[0]).map(e => e[1]).join('\n'); } } catch (e) { err = e.message; }
+      const [g, n] = col.progress(); if (n) { $('scMeter').style.width = (100 * g / n) + '%'; scannerMsg('', `${g} of ${n} parts`); } return !!col.done; },
+    progress: () => col.progress() };
+}
+function got(text) {                           // a text from any source: a part of a moving code, or a single code
+  if (!scan_) return true;
+  if (scan_.single) { const o = scan_; o.live = false; if (o.stream) o.stream.getTracks().forEach(t => t.stop()); closeScanner(); o.done(text); return true; }
+  if (scan_.rd.feed(text)) { const o = scan_, b = o.rd.col.done; o.live = false; if (o.stream) o.stream.getTracks().forEach(t => t.stop()); $('scMeter').style.width = '100%'; o.done(b);
+    if (scan_ === o) o.rd = reader();          // refused: still open, ready for another try
+    return true; }
+  return false;
+}
+$('scRead').onclick = () => { if (!scan_) return; const t = $('scText').value; if (scan_.single) return got(t.trim());
+  scan_.rd = reader(); for (const line of t.split(/\s+/)) if (line && scan_ && got(line)) return;
+  if (scan_) { const [g, n] = scan_.rd.progress(); scannerMsg('bad', n ? `${g} of ${n} parts: the rest are missing.` : (scan_.rd.err || 'No Favilla code in that text.')); } };
+$('scCam').onclick = async () => {
+  if (!scan_) return; const box = $('scBox');
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return scannerMsg('bad', 'No camera here: pick a video or photo.');
+  let stream; try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 960 } }, audio: false }); }
+  catch (e) { return scannerMsg('bad', 'The camera was not allowed (' + e.name + '): pick a video or photo instead.'); }
+  scan_.stream = stream; scan_.live = true; box.hidden = false; box.innerHTML = '<video playsinline muted></video><div class="cap">Hold it steady, the whole code in view.</div>';
+  const v = box.firstChild; v.srcObject = stream; try { await v.play(); } catch (e) {}
+  const st = {}, me = scan_;
+  const tick = () => { if (!me.live || scan_ !== me) return; if (v.videoWidth) scanFrame(v, v.videoWidth, v.videoHeight, got, st); if (me.live) requestAnimationFrame(tick); };
+  requestAnimationFrame(tick);
+};
+$('scFile').onchange = async e => {
+  const files = [...e.target.files]; e.target.value = ''; if (!scan_ || !files.length) return; const me = scan_, box = $('scBox');
+  if (me.rd) for (const line of $('scText').value.split(/\s+/)) if (line) me.rd.feed(line);     // parts read before are kept
+  try {
+    for (const f of files) {
+      if (scan_ !== me) return;
+      if (f.type.startsWith('image/')) { box.hidden = false; box.innerHTML = '<img alt=""><div class="cap"></div>'; const img = box.firstChild; img.src = URL.createObjectURL(f); await img.decode(); box.lastChild.textContent = f.name;
+        if (scanFrame(img, img.naturalWidth, img.naturalHeight, got, {})) return; continue; }
+      box.hidden = false; box.innerHTML = '<video playsinline muted></video><div class="cap"></div>'; const v = box.firstChild, cap = box.lastChild;
+      v.muted = true; v.src = URL.createObjectURL(f);
+      await new Promise((ok, no) => { v.onloadeddata = ok; v.onerror = () => no(new Error(f.name + ': this video cannot be read here')); });
+      const d = v.duration || 0, st = {}; let over = false;
+      const say = (t, rate) => { const [g, n] = me.rd ? me.rd.progress() : [0, 0]; cap.textContent = (n ? `${g} of ${n} parts` : 'Looking for the code') + ` (${t.toFixed(1)} of ${d.toFixed(1)} s${rate < 1 ? ', at ' + rate + 'x' : ''})`; };
+      if ('requestVideoFrameCallback' in v) {
+        for (const rate of [0.5, 0.25]) {
+          if (over || scan_ !== me) break; v.currentTime = 0; v.playbackRate = rate;
+          await new Promise(ok => { let end = false; const fin = () => { if (!end) { end = true; v.pause(); ok(); } };
+            const fr = (n2, meta) => { if (end) return; if (scanFrame(v, v.videoWidth, v.videoHeight, got, st)) { over = true; return fin(); } say(meta && meta.mediaTime || v.currentTime, rate); if (scan_ !== me) return fin(); v.requestVideoFrameCallback(fr); };
+            v.onended = fin; v.onerror = fin; v.requestVideoFrameCallback(fr); v.play().catch(fin); });
+        }
+      } else for (let t = 0; t < d && !over; t += 0.07) { await new Promise(ok => { v.onseeked = ok; v.currentTime = t; }); say(t, 1); if (scanFrame(v, v.videoWidth, v.videoHeight, got, st)) over = true; if (st.hit) t += 0.17; }
+      if (over || scan_ !== me) return;
+    }
+    if (scan_ === me) { const [g, n] = me.rd ? me.rd.progress() : [0, 0]; scannerMsg('bad', n ? `${g} of ${n} parts. The parts read are kept: film it again (about 10 seconds, closer, steady) and pick that video too.` : 'No Favilla code found. Film closer, so the code fills at least a third of the picture.'); }
+  } catch (err) { scannerMsg('bad', err.message); }
+};
+const cv = document.createElement('canvas'), cx = cv.getContext('2d', { willReadFrequently: true });
+function tryRegion(src, w, h, x, y, rw, rh, max, inv) {
+  x = Math.max(0, Math.floor(x)); y = Math.max(0, Math.floor(y)); rw = Math.min(w - x, Math.ceil(rw)); rh = Math.min(h - y, Math.ceil(rh)); if (rw < 40 || rh < 40) return null;
+  const s = Math.min(1, max / Math.max(rw, rh)); cv.width = Math.round(rw * s); cv.height = Math.round(rh * s); cx.drawImage(src, x, y, rw, rh, 0, 0, cv.width, cv.height);
+  const r = jsQR(cx.getImageData(0, 0, cv.width, cv.height).data, cv.width, cv.height, { inversionAttempts: inv }); if (!r || !r.data) return null;
+  const L = r.location, xs = [L.topLeftCorner, L.topRightCorner, L.bottomLeftCorner, L.bottomRightCorner];
+  return { data: r.data, box: [x + Math.min(...xs.map(c => c.x)) / s, y + Math.min(...xs.map(c => c.y)) / s, x + Math.max(...xs.map(c => c.x)) / s, y + Math.max(...xs.map(c => c.y)) / s] };
+}
+/* a frame: around where the last code was, then the middle at full size, then the whole frame, inverted now and then */
+function scanFrame(src, w, h, onText, st) {
+  st.hit = false; if (!window.jsQR || !w || !h) return false; const tries = [];
+  if (st.roi) { const [x0, y0, x1, y1] = st.roi, m = Math.max(x1 - x0, y1 - y0) * 0.6; tries.push([x0 - m, y0 - m, x1 - x0 + 2 * m, y1 - y0 + 2 * m, 900, 'dontInvert']); }
+  const c = Math.min(w, h) * 0.62; tries.push([(w - c) / 2, (h - c) / 2, c, c, 1000, 'dontInvert']);
+  if (!st.roi || st.miss > 2) tries.push([0, 0, w, h, 1280, 'dontInvert']);
+  st.n = (st.n || 0) + 1; if (st.n % 6 === 1 && !st.roi) tries.push([0, 0, w, h, 1000, 'onlyInvert']);
+  for (const [x, y, rw, rh, max, inv] of tries) { const r = tryRegion(src, w, h, x, y, rw, rh, max, inv); if (r) { st.roi = r.box; st.miss = 0; st.hit = true; return onText(r.data); } }
+  st.miss = (st.miss || 0) + 1; if (st.miss > 12) st.roi = null; return false;
+}
+
+/* ---- moving codes, full screen, copy, mempool.space */
+let fullDraw = null;
+function animate(box, payload, cap) {
+  const parts = urParts(payload), imgs = parts.map(p => { const q = qrcode(0, 'L'); q.addData(p, 'Alphanumeric'); q.make(); return q.createImgTag(5, 8); });
+  let i = 0; const me = {};
+  const draw = () => { if (!box.isConnected) return clearInterval(me.t); const c = parts.length > 1 ? `${cap}: part ${i + 1} of ${imgs.length}` : cap;
+    box.innerHTML = imgs[i] + `<div class="cap"></div>`; box.lastChild.textContent = c; if (fullDraw === me) { $('fullImg').innerHTML = imgs[i]; $('fullCap').textContent = c; } i = (i + 1) % imgs.length; };
+  draw(); if (imgs.length > 1) me.t = setInterval(draw, 300);
+  box.onclick = () => { fullDraw = me; $('full').hidden = false; draw(); };
+}
+function full(html, cap) { fullDraw = null; $('fullImg').innerHTML = html; $('fullCap').textContent = cap; $('full').hidden = false; }
+$('full').onclick = () => { $('full').hidden = true; fullDraw = null; };
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { $('full').hidden = true; fullDraw = null; } });
+async function copy(t, ok) { try { await navigator.clipboard.writeText(t); toast(ok); } catch (e) { toast('Copy failed: select it and copy'); } }
+function toast(t) { const d = el('div', 'card', t); d.style.cssText = 'position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:40;margin:0;box-shadow:0 6px 24px #000'; document.body.append(d); setTimeout(() => d.remove(), 1800); }
+async function mp(path, opts) { const r = await fetch(MP + path, opts); const t = await r.text(); if (!r.ok) throw new Error(t.trim().slice(0, 200) || ('mempool.space: ' + r.status)); return t; }
+
+/* ---- settings */
+function showLinkSet() {
+  const c = $('linkSet'); c.innerHTML = ''; c.append(caps('Your computer'));
+  if (!NT) return c.append(small('The Nostr library did not load here.'));
+  const m = msg('setMsg');
+  if (link_.pc) c.append(small('Linked to ' + shortNpub(link_.pc) + '. Search on my computer sends its jobs there over Nostr.'), link('Unlink', () => { link_.pc = null; saveLink(); showLinkSet(); if (screen === 'vault') render(); }, 'setUnlink'));
+  else c.append(small('Link the computer once: on it, open this page and choose "This is my computer: search for a phone", then scan its link code here or paste it.'), field('setNpub', 'npub1...', (t, err) => err ? setMsg(m, 'bad', err) : takeNpub(t, m), 'Scan the computer\'s link code'));
+  c.append(m, small('This phone is ' + shortNpub(myPub()) + '.'));
+}
+$('settingsBtn').onclick = () => { $('relayList').value = link_.relays.join('\n'); setMsg($('relayMsg'), '', ''); showLinkSet(); $('settings').hidden = false; };
+$('settingsClose').onclick = () => { $('settings').hidden = true; };
+if (!navigator.gpu) { $('useGpu').checked = false; $('useGpu').disabled = true; setMsg($('gpuNote'), '', 'This browser offers no graphics card to pages (Chrome or Edge on Windows or a Mac do).'); }
+$('relaySave').onclick = () => { const l = [...new Set($('relayList').value.split(/\s+/).map(s => s.trim()).filter(Boolean))];
+  if (!l.length || l.some(u => !/^wss?:\/\/[^\s/]+/.test(u))) return setMsg($('relayMsg'), 'bad', 'Each line is a relay address, wss://...');
+  link_.relays = l; saveLink(); unlisten(); if (link_.pending || link_.phones.length || screen === 'pc') listen(); setMsg($('relayMsg'), 'good', 'Saved.'); };
+
+/* ---- start */
+if (store.active && store.vaults[store.active]) { try { lock = parseLock(unhex(store.vaults[store.active])); screen = 'vault'; } catch (e) {} }
+render();
+if (NT && (link_.pending || link_.phones.length)) listen();
+/* A relay that could not be reached when listening began (or that dropped) is tried again: every 20 s, while
+   listening, any relay not connected means the listening starts again (what was seen is not taken twice). */
+setInterval(() => { if (!sub || !pool) return; const up = [...pool.listConnectionStatus().values()].filter(Boolean).length;
+  if (up < link_.relays.length) { unlisten(); listen(); } }, 20000);
+window.__vault = { store: () => store, link: () => link_, pc: () => ({ run: !!pcRun, id: pcFrom && pcFrom.id, queue: pcQueue.length }) };   // for the tests
+}
+</script>

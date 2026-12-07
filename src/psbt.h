@@ -121,6 +121,18 @@ typedef struct {
   const uint8_t *nwu_ptr;   // into the caller's buffer, valid during psbt_parse only (cleared before it returns)
   uint32_t nwu_len;
   bool     nwu_verified;
+
+  // 5 Dec 2026, address-only wallet (FVAB, docs/ADDRESS_ONLY_WALLET.md): a
+  // wallet that holds only addresses has no pubkeys to put in BIP32_DERIVATION,
+  // so it names the address instead, in a proprietary key:
+  //   key   0xFC 0x07 "FAVILLA" 0x01
+  //   value fingerprint(4) || chain u32 LE || index u32 LE   (12 bytes)
+  // It is only a pointer. psbt_resolve_fv_hints (psbt_sign.h) derives the
+  // pubkey from our own account key and the ordinary checks then require
+  // HASH160(that pubkey) to be this input's script, as for any input.
+  bool     fv_hint;
+  uint8_t  fv_fp[4];
+  uint32_t fv_chain, fv_index;
 } psbt_input_t;
 
 typedef struct {
@@ -135,6 +147,11 @@ typedef struct {
   uint8_t  witness_script[PSBT_MAX_WITNESS_SCRIPT];
   uint16_t witness_script_len;
   bool     witness_script_present;
+
+  // 5 Dec 2026: the address-only wallet's change hint (see psbt_input_t)
+  bool     fv_hint;
+  uint8_t  fv_fp[4];
+  uint32_t fv_chain, fv_index;
 } psbt_output_t;
 
 typedef struct {
@@ -403,6 +420,23 @@ static bool psbt_read_map(psbt_reader_t *r, psbt_map_cb cb, void *user_data) {
 
 // ── Per-map callbacks ────────────────────────────────────────────────
 
+// 5 Dec 2026: the Favilla address hint (proprietary key 0xFC, identifier
+// "FAVILLA", subtype 1). Returns 1 = it was ours and is stored, 0 = some other
+// proprietary key (ignored, as BIP-174 says), -1 = ours but malformed or twice
+// (the PSBT is refused: a wallet that sends a broken hint is not trusted).
+static int psbt_fv_hint(const uint8_t *keydata, size_t keylen, const uint8_t *value, size_t vallen,
+                        bool *present, uint8_t fp[4], uint32_t *chain, uint32_t *index) {
+  static const uint8_t id[9] = { 0x07, 'F', 'A', 'V', 'I', 'L', 'L', 'A', 0x01 };
+  if (keylen < 8 || memcmp(keydata, id, 8) != 0) return 0;        // not the FAVILLA identifier
+  if (keylen != 9 || keydata[8] != 0x01) return 0;                // another FAVILLA subtype: not this one
+  if (vallen != 12 || *present) return -1;
+  memcpy(fp, value, 4);
+  *chain = (uint32_t)value[4] | ((uint32_t)value[5] << 8) | ((uint32_t)value[6] << 16) | ((uint32_t)value[7] << 24);
+  *index = (uint32_t)value[8] | ((uint32_t)value[9] << 8) | ((uint32_t)value[10] << 16) | ((uint32_t)value[11] << 24);
+  *present = true;
+  return 1;
+}
+
 typedef struct {
   psbt_t *psbt;
   const uint8_t *unsigned_tx_buf;
@@ -523,6 +557,9 @@ static bool psbt_input_cb(uint8_t keytype,
       ctx->txin->n_sequence = (uint32_t)value[0] | ((uint32_t)value[1] << 8) |
                               ((uint32_t)value[2] << 16) | ((uint32_t)value[3] << 24);
       return true;
+    case 0xFC:  // PSBT_IN_PROPRIETARY: the address-only wallet's hint (5 Dec 2026)
+      return psbt_fv_hint(keydata, keylen, value, vallen, &ctx->input->fv_hint, ctx->input->fv_fp,
+                          &ctx->input->fv_chain, &ctx->input->fv_index) >= 0;
     default:
       // Unknown input keys: ignored (signer is required to ignore unknown
       // keys per BIP-174, though must pass them through on serialization).
@@ -562,6 +599,9 @@ static bool psbt_output_cb(uint8_t keytype,
       memcpy(ctx->txout->script_pubkey, value, vallen);
       ctx->txout->script_pubkey_len = (uint8_t)vallen;
       return true;
+    case 0xFC:  // PSBT_OUT_PROPRIETARY: the address-only wallet's change hint (5 Dec 2026)
+      return psbt_fv_hint(keydata, keylen, value, vallen, &ctx->output->fv_hint, ctx->output->fv_fp,
+                          &ctx->output->fv_chain, &ctx->output->fv_index) >= 0;
     default:
       return true;
   }

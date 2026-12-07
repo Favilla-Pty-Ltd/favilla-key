@@ -35,5 +35,5 @@ void host_write(const uint8_t *b, size_t n) { if (n > sizeof(s_rx)) n = sizeof(s
 void host_reset_pending(void) { }
 '''
 src = src.replace('for (;;) __BKPT(0);', 'abort();')
-src += '\n#include <stdlib.h>\n#include "harness.inc"\n#include "scenarios.inc"\n#include "extra.inc"\n#include "hostmain.inc"\n'
+src += '\n#include <stdlib.h>\n#include "harness.inc"\n#include "scenarios.inc"\n#include "extra.inc"\n#include "rdp.inc"\n#include "hostmain.inc"\n'
 open(sys.argv[2], 'w').write(src)

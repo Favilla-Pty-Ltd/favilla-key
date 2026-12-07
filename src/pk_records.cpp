@@ -13,18 +13,27 @@
 #include "mbedtls/platform_util.h"
 #include "mbedtls/gcm.h"
 #include "mbedtls/md.h"
+#include "mbedtls/md.h"
 #include "mbedtls/sha1.h"
 #include "g0_signer.h"
 #include "pk_records.h"
+#include "site_also.h"   // 11hs
 #ifdef ARDUINO
 #include "esp_heap_caps.h"
 #endif
+
+// 11gt (#88 N6): GCM nonces from the SE051 TRNG mixed with the ESP32 RNG
+// (main.cpp, 11as), not esp_fill_random alone, whose entropy is reduced with
+// the radios off. Fails closed: no SE randomness, nothing is sealed.
+bool favillaRandom(uint8_t* out, size_t n);
 
 namespace favilla {
 
 static const char* RK_PART = "nvs_vault";
 static const char* RK_NS   = "pkrec";
 static constexpr size_t HDR = 13, TAGOFF = 13, CLEAR = 21;   // id8 upd4 kind1 | tag8
+static constexpr uint8_t PW_ALSO_MARK = 0xA1;   // 11hs: a password record's trailing "other websites" field
+static_assert(RK_ALSO_MAX == sitealso::ALSO_MAX, "RK_ALSO_MAX follows site_also.h");
 
 struct Idx { uint8_t used; uint8_t clear[CLEAR]; };
 struct Tag { uint8_t used; char site[RK_SITE_MAX + 1]; uint8_t tag[8]; };
@@ -34,7 +43,8 @@ struct Tag { uint8_t used; char site[RK_SITE_MAX + 1]; uint8_t tag[8]; };
 // 3 Nov 2026 (P4-1): RK_MAX 200, so the cache pointers moved in here too (800 B
 // would otherwise sit in internal RAM).
 // P4-10 (3 Nov 2026): one site-index entry, PSRAM, valid while slot id and updated match.
-struct SiteE { uint8_t id8[8]; uint32_t upd; uint8_t tag8[8]; uint8_t flags; char site[RK_IDX_SITE + 1]; };
+struct SiteE { uint8_t id8[8]; uint32_t upd; uint8_t tag8[8]; uint8_t flags; char site[RK_IDX_SITE + 1]; uint8_t uKnown; char user[RK_IDX_USER + 1]; uint8_t aKnown; char also[RK_ALSO_MAX + 1];
+               uint8_t pkKnown; uint8_t pkId[32]; uint8_t pkHN; uint8_t pkH[RK_HANDLE_MAX]; };   // 11ib: a passkey's credential id and user handle (not secret), so the shared list needs no OPEN   // 11hs: the other websites too (aKnown 0 = learn them at the next OPEN)   // 11ey: the username too (uKnown 0 = read it by LABEL)
 struct RkRam { Idx idx[RK_MAX]; Tag tags[4]; uint8_t blob[G0_VAULT_DATA_MAX], buf[G0_VAULT_DATA_MAX]; uint8_t tomb[512 * 12]; RkAcct* cache[RK_MAX]; RkLabel* labels[RK_MAX]; struct SiteE* sites[RK_MAX];
                // 11dr (RK_MAX 400): the per-slot tables below were static, in internal RAM (7.4 KB at 200, 14.8 KB at 400)
                uint8_t hlth[RK_MAX]; uint8_t hlthId[RK_MAX][8]; bool bucketHit[RK_MAX]; uint8_t tlnk[RK_MAX][16]; uint8_t rcnt[RK_MAX][11];
@@ -50,7 +60,11 @@ static const int RK_SITTING = 32;       // the G0's VLT_PER_SITTING before v24
 static int      s_limit = -1;           // 25 Nov 2026: the G0's vault limit now (0 none; -1 not read yet)
 static int      s_labelLeft = -1;
 static std::mutex s_mx;
-static void siteSetLocked(int s, const char* site, size_t n);   // P4-10 (3 Nov 2026), below
+static void siteSetLocked(int s, const char* site, size_t n, const char* user, size_t un);   // P4-10 (3 Nov 2026), below; 11ey: user (nullptr = not known)
+static bool siteValidLocked(int s);   // 11ey: labelLocked asks the index first
+// 11fc: the kinds the site index carries: passwords and codes (site, account), passkeys (site, name/display)
+static bool ixKind(uint8_t k) { return k == RK_KIND_PASSWORD || k == RK_KIND_TOTP || k == RK_KIND_PASSKEY; }
+static void pkIxSetLocked(int s, const RkAcct* a);   // below
 static void siteDropLocked(int s);
 static void labelDropLocked(int s);
 static uint32_t s_lockEpoch = 0;   // P4-10 review (3): bumped by every lock
@@ -271,6 +285,17 @@ int rk_limit_set(uint8_t lim, RkLimit* o) {
   if (r) return r;
   if (on < 6) return RK_E_G0;
   limitApply(R->buf, o);
+  return RK_OK;
+}
+int rk_rdp_lock(uint8_t level, uint8_t out[3]) {
+  if (!rk_ready() || !g0_rdp_present()) return RK_E_NOVAULT;
+  std::lock_guard<std::mutex> g(s_mx);
+  if (!R) return RK_E_NVS;
+  size_t on = 0;
+  int r = vault(G0_VAULT_RDPLOCK, &level, 1, R->buf, &on);
+  if (r) return r;
+  if (on < 3) return RK_E_G0;
+  if (out) memcpy(out, R->buf, 3);
   return RK_OK;
 }
 bool rk_save_room(int saves, int opens) {
@@ -540,6 +565,7 @@ static int openLocked(int i, RkAcct* a) {
   a->slot = i;
   RkAcct* c = (RkAcct*)rkAlloc(sizeof(RkAcct));
   if (c) { *c = *a; s_cache[i] = c; }
+  pkIxSetLocked(i, a);   // 11fc: the Passkeys page reads it from the index after the next unlock
   return RK_OK;
 }
 
@@ -639,6 +665,7 @@ int rk_save(const char* site, size_t siteN, const uint8_t* handle, size_t handle
     if (dispN) memcpy(c->disp, disp, dispN);
     c->id34[0] = 0x01; c->id34[1] = 0x01; memcpy(c->id34 + 2, id34 + 2, 32);
   }
+  if (s_cache[slot]) { pkIxSetLocked(slot, s_cache[slot]); ixFlushLocked(false); }   // 11fc: the index follows every save
   Serial.printf("[RK] record saved in slot %d (%d of %d used)\n", slot, countLocked(), RK_MAX);
   return RK_OK;
 }
@@ -652,6 +679,76 @@ int rk_room(const char* site, size_t siteN, const uint8_t* handle, size_t handle
   if (m < -1) return m;
   if (m >= 0 || countLocked() < RK_MAX) return RK_OK;
   return RK_E_FULL;
+}
+// 11fc (26 Nov 2026, Josh: "is it possible to do the same for passkeys"): a
+// passkey's site and its name (and display name when it differs, after a 0x1F)
+// ride in the site index, so the Passkeys page shows them after an unlock with
+// no OPEN (a passkey window and one of the sitting's opens, each time).
+static void pkIxSetLocked(int s, const RkAcct* a) {
+  if (!a) return;
+  char u[RK_IDX_USER + 2]; size_t un;
+  const bool both = a->disp[0] && strcmp(a->disp, a->name);
+  int w = both ? snprintf(u, sizeof u, "%s\x1f%s", a->name, a->disp) : snprintf(u, sizeof u, "%s", a->name);
+  un = (w < 0 || (size_t)w > RK_IDX_USER) ? RK_IDX_USER + 1 : (size_t)w;   // too long for the index: the page opens the record
+  siteSetLocked(s, a->site, strnlen(a->site, sizeof a->site), un <= RK_IDX_USER ? u : nullptr, un <= RK_IDX_USER ? un : 0);
+  mbedtls_platform_zeroize(u, sizeof u);
+  // 11ib (3 Dec 2026, Josh: "things that aren't secret need to be fast"): the
+  // credential id and user handle ride in the index too. The app's list sends
+  // them for every passkey; with them here it needs no OPEN (a G0 door latch,
+  // about 1.5 s each, per sitting). Neither is secret: the site holds both.
+  if (siteValidLocked(s) && a->handleN <= RK_HANDLE_MAX) {
+    SiteE* e = R->sites[s];
+    if (!e->pkKnown || e->pkHN != a->handleN || memcmp(e->pkId, a->id34 + 2, 32) || memcmp(e->pkH, a->handle, a->handleN)) {
+      memcpy(e->pkId, a->id34 + 2, 32); e->pkHN = a->handleN; memset(e->pkH, 0, sizeof e->pkH); memcpy(e->pkH, a->handle, a->handleN); e->pkKnown = 1; s_ixDirty++;
+    }
+  }
+}
+// 11ib: one passkey for the shared list: from the index when it has all of it
+// (site, name, display name, id, handle), else by OPEN (which teaches the index).
+int rk_pk_row(int i, RkAcct* out) {
+  if (!out) return RK_E_FORMAT;
+  memset(out, 0, sizeof *out); out->slot = -1;
+  if (!rk_ready()) return RK_E_NOVAULT;
+  std::lock_guard<std::mutex> g(s_mx);
+  loadLocked();
+  int s = slotOfKind(RK_KIND_PASSKEY, i);
+  if (s < 0) return RK_E_FORMAT;
+  if (!s_cache[s] && siteValidLocked(s) && R->sites[s]->uKnown && R->sites[s]->pkKnown && !(R->sites[s]->flags & 2)) {
+    const SiteE* e = R->sites[s];
+    out->slot = s;
+    snprintf(out->site, sizeof out->site, "%s", e->site);
+    const char* sep = strchr(e->user, 0x1f);
+    snprintf(out->name, sizeof out->name, "%.*s", sep ? (int)(sep - e->user) : (int)strlen(e->user), e->user);
+    if (sep) snprintf(out->disp, sizeof out->disp, "%s", sep + 1);
+    out->id34[0] = 0x01; out->id34[1] = 0x01; memcpy(out->id34 + 2, e->pkId, 32);
+    out->handleN = e->pkHN; memcpy(out->handle, e->pkH, e->pkHN);
+    out->updated = e->upd;
+    return RK_OK;
+  }
+  int r = openLocked(s, out);
+  if (s_ixDirty) ixFlushLocked(true);   // what the OPEN taught the index reaches flash now
+  return r;
+}
+int rk_pk_label(int i, char* site, size_t siteCap, char* name, size_t nameCap, char* disp, size_t dispCap, int* slotOut) {
+  if (site && siteCap) site[0] = 0; if (name && nameCap) name[0] = 0; if (disp && dispCap) disp[0] = 0; if (slotOut) *slotOut = -1;
+  if (!rk_ready()) return RK_E_NOVAULT;
+  std::lock_guard<std::mutex> g(s_mx);
+  loadLocked();
+  int s = slotOfKind(RK_KIND_PASSKEY, i);
+  if (s < 0) return RK_E_FORMAT;
+  if (slotOut) *slotOut = s;
+  if (!s_cache[s] && siteValidLocked(s) && R->sites[s]->uKnown && !(R->sites[s]->flags & 2)) {   // the index answers: no OPEN
+    if (site) snprintf(site, siteCap, "%s", R->sites[s]->site);
+    const char* u = R->sites[s]->user; const char* sep = strchr(u, 0x1f);
+    if (name) snprintf(name, nameCap, "%.*s", sep ? (int)(sep - u) : (int)strlen(u), u);
+    if (disp && sep) snprintf(disp, dispCap, "%s", sep + 1);
+    return RK_OK;
+  }
+  RkAcct a; int r = openLocked(s, &a);
+  if (r == RK_OK) { if (site) snprintf(site, siteCap, "%s", a.site); if (name) snprintf(name, nameCap, "%s", a.name); if (disp) snprintf(disp, dispCap, "%s", a.disp); }
+  mbedtls_platform_zeroize(&a, sizeof a);
+  if (s_ixDirty) ixFlushLocked(true);   // what the OPEN taught the index reaches flash now (a KEY holds few passkeys: heals of ten would never come)
+  return r;
 }
 int rk_slot_at(int i) {
   if (!rk_ready()) return RK_E_NOVAULT;
@@ -881,12 +978,14 @@ int rk_import(const uint8_t* in, size_t n, RkImport* st) {
 }
 
 // ---- Phase 4 (3 Nov 2026, Vault spec 7f): password entries (kind 2) ----------
-int rk_pw_check(size_t siteN, size_t userN, size_t passN, size_t noteN) {
-  if (siteN == 0 || siteN > RK_SITE_MAX || passN == 0 || userN > RK_PW_FIELD_MAX || passN > RK_PW_FIELD_MAX || noteN > RK_PW_FIELD_MAX) return RK_E_SIZE;
-  if (1 + siteN + 1 + userN + 1 + passN + 1 + noteN + 12 > RK_PT_MAX) return RK_E_SIZE;
+int rk_pw_check(size_t siteN, size_t userN, size_t passN, size_t noteN, size_t alsoN) {
+  if (siteN == 0 || siteN > RK_SITE_MAX || passN == 0 || userN > RK_PW_FIELD_MAX || passN > RK_PW_FIELD_MAX || noteN > RK_PW_FIELD_MAX || alsoN > RK_ALSO_MAX) return RK_E_SIZE;
+  if (1 + siteN + 1 + userN + 1 + passN + 1 + noteN + 12 + (alsoN ? 2 + alsoN : 0) > RK_PT_MAX) return RK_E_SIZE;
   return RK_OK;
 }
 void rk_pw_wipe(RkPass* p) { if (p) mbedtls_platform_zeroize(p, sizeof *p); }
+static bool alsoSetLocked(int s, const char* also);   // 11hs, with the site index below
+static void ixFlushLocked(bool force);
 // Parse an opened kind-2 record (hdr13 || plaintext) into a.
 static bool parsePw(const uint8_t* b, size_t n, RkPass* a) {
   if (n < HDR + 1 || b[12] != RK_KIND_PASSWORD) return false;
@@ -901,8 +1000,16 @@ static bool parsePw(const uint8_t* b, size_t n, RkPass* a) {
   if (!field(RK_PW_FIELD_MAX, a->user)) return false;
   if (!field(RK_PW_FIELD_MAX, a->pass) || l == 0) return false;
   if (!field(RK_PW_FIELD_MAX, a->note)) return false;
-  if (p + 12 != n) return false;
+  if (p + 12 > n) return false;
   a->policy = rd32(b + p); a->created = rd32(b + p + 4); a->updated = rd32(b + 8);   // the header's time is the one merges trust
+  p += 12;
+  if (p == n) return true;
+  // 11hs: [0xA1][aLen][also], the login's other websites (older records end at the dates)
+  if (p + 2 > n || b[p] != PW_ALSO_MARK) return false;
+  const size_t al = b[p + 1]; p += 2;
+  if (al > RK_ALSO_MAX || p + al != n) return false;
+  memcpy(a->also, b + p, al); a->also[al] = 0;
+  if (!sitealso::valid(a->also)) a->also[0] = 0;   // never a reason to lose the login: drop what does not read
   return true;
 }
 static int pwOpenLocked(int s, RkPass* out) {
@@ -914,6 +1021,7 @@ static int pwOpenLocked(int s, RkPass* out) {
   mbedtls_platform_zeroize(R->buf, sizeof R->buf);
   if (!ok) { rk_pw_wipe(out); return RK_E_FORMAT; }
   out->slot = s;
+  if (alsoSetLocked(s, out->also)) ixFlushLocked(false);   // 11hs: an OPEN teaches the index the login's other websites
   { // 11s: an OPEN is a free look at the password: strength if unknown, the hash for reuse and the breach check
     const size_t pn = strnlen(out->pass, sizeof out->pass);
     uint8_t h = hlthGetLocked(s);
@@ -985,9 +1093,11 @@ int rk_pw_save(const RkPass* in, int* slotOut) {
   if (!rk_ready()) return RK_E_NOVAULT;
   if (!in) return RK_E_SIZE;
   size_t siteN = strnlen(in->site, sizeof in->site), userN = strnlen(in->user, sizeof in->user),
-         passN = strnlen(in->pass, sizeof in->pass), noteN = strnlen(in->note, sizeof in->note);
+         passN = strnlen(in->pass, sizeof in->pass), noteN = strnlen(in->note, sizeof in->note),
+         alsoN = strnlen(in->also, sizeof in->also);   // 11hs
+  if (alsoN > RK_ALSO_MAX || !sitealso::valid(in->also)) return RK_E_SIZE;
   if (siteN > RK_SITE_MAX || userN > RK_PW_FIELD_MAX || passN > RK_PW_FIELD_MAX || noteN > RK_PW_FIELD_MAX) return RK_E_SIZE;   // not NUL-terminated
-  if (rk_pw_check(siteN, userN, passN, noteN)) return RK_E_SIZE;
+  if (rk_pw_check(siteN, userN, passN, noteN, alsoN)) return RK_E_SIZE;
   std::lock_guard<std::mutex> g(s_mx);
   loadLocked();
   int slot = -1; uint32_t oldCreated = 0;
@@ -1020,6 +1130,7 @@ int rk_pw_save(const RkPass* in, int* slotOut) {
   b[p++] = (uint8_t)passN; memcpy(b + p, in->pass, passN); p += passN;
   b[p++] = (uint8_t)noteN; if (noteN) memcpy(b + p, in->note, noteN); p += noteN;
   wr32(b + p, in->policy); wr32(b + p + 4, created); wr32(b + p + 8, upd); p += 12;
+  if (alsoN) { b[p++] = PW_ALSO_MARK; b[p++] = (uint8_t)alsoN; memcpy(b + p, in->also, alsoN); p += alsoN; }   // 11hs
   size_t on = 0;
   int r = vault(G0_VAULT_SEAL, b, p, R->blob, &on);
   mbedtls_platform_zeroize(R->buf, sizeof R->buf);
@@ -1039,7 +1150,8 @@ int rk_pw_save(const RkPass* in, int* slotOut) {
     hashNoteLocked(slot, in->pass, passN);
     hlthFlushLocked();
   }
-  siteSetLocked(slot, in->site, siteN);   // P4-10: the index follows every save
+  siteSetLocked(slot, in->site, siteN, in->user, userN);   // P4-10: the index follows every save (11ey: with the username)
+  alsoSetLocked(slot, in->also);                            // 11hs: and its other websites
   ixFlushLocked(false);
   Serial.printf("[RK] password entry saved in slot %d (%d passwords, %d of %d records used)\n", slot, countKind(RK_KIND_PASSWORD), countLocked(), RK_MAX);
   return RK_OK;
@@ -1073,6 +1185,7 @@ bool rk_pw_label_cached(int i) {
   int s = slotOfKind(RK_KIND_PASSWORD, i);
   if (s < 0) return false;
   RkLabel* c = R->labels[s];
+  if (siteValidLocked(s) && R->sites[s]->uKnown && !(R->sites[s]->flags & 2)) return true;   // 11ey: the index answers it
   return c && c->slot == s && c->updated == rd32(R->idx[s].clear + 8) && !memcmp(c->id8, R->idx[s].clear, 8);
 }
 // One LABEL of slot s (cache first). Caller holds the mutex and loaded the index.
@@ -1080,6 +1193,20 @@ static int labelLocked(int s, RkLabel* out) {
   uint32_t upd = rd32(R->idx[s].clear + 8);
   RkLabel* c = R->labels[s];
   if (c && c->slot == s && c->updated == upd && !memcmp(c->id8, R->idx[s].clear, 8)) { *out = *c; return RK_OK; }   // the same id and time: the same record
+  // 11ey (26 Nov 2026, Josh: "a lot of loading in the background" after a VAULT
+  // boot): the site index (sealed under K_IDX, opened with the vault PIN) now
+  // keeps the username too, so a whole site name plus its username answer here,
+  // with no G0 LABEL (~0.47 s holding the bus) after every boot.
+  if (siteValidLocked(s) && R->idx[s].clear[12] != RK_KIND_PASSKEY && R->sites[s]->uKnown && !(R->sites[s]->flags & 2)) {
+    RkLabel L; memset(&L, 0, sizeof L);
+    L.slot = s; L.updated = upd; memcpy(L.id8, R->idx[s].clear, 8);
+    snprintf(L.site, sizeof L.site, "%s", R->sites[s]->site); snprintf(L.user, sizeof L.user, "%s", R->sites[s]->user);
+    *out = L;
+    if (!c) c = R->labels[s] = (RkLabel*)rkAlloc(sizeof(RkLabel));
+    if (c) *c = L;
+    mbedtls_platform_zeroize(&L, sizeof L);
+    return RK_OK;
+  }
   Preferences p; char k[5]; key(s, k); size_t n = 0;
   if (p.begin(RK_NS, true, RK_PART)) { n = p.isKey(k) ? p.getBytesLength(k) : 0; if (n && n <= sizeof R->blob) n = p.getBytes(k, R->blob, n); else n = 0; p.end(); }
   if (!n) return RK_E_NVS;
@@ -1103,7 +1230,7 @@ static int labelLocked(int s, RkLabel* out) {
   *out = L;
   if (!c) c = R->labels[s] = (RkLabel*)rkAlloc(sizeof(RkLabel));
   if (c) *c = L;
-  siteSetLocked(s, L.site, strlen(L.site));   // P4-10: a label heals the index
+  siteSetLocked(s, L.site, strlen(L.site), L.user, strlen(L.user));   // P4-10: a label heals the index (11ey: with the username)
   if (s_ixDirty >= 10) ixFlushLocked(false);   // heals are written ten at a time
   return RK_OK;
 }
@@ -1189,23 +1316,41 @@ void rk_wipe_all() {
 // hand it in at unlock; the lock wipes it with the names.
 static const char* IX_KEY = "six";
 static const uint8_t IX_AAD[] = "FAVILLA-SIDX-v1";
-static constexpr size_t IX_ENT = 2 + 8 + 4 + 8 + 1 + 1 + RK_IDX_SITE, IX_PT_MAX = 3 + RK_MAX * IX_ENT, IX_BLOB_MAX = 12 + IX_PT_MAX + 16;   // 11dr: v3, slot u16
+static constexpr size_t IX_ENT = 2 + 8 + 4 + 8 + 1 + 1 + RK_IDX_SITE + 1 + RK_IDX_USER + 1 + RK_ALSO_MAX + 1 + 32 + RK_HANDLE_MAX,   // 11ib: v6, a passkey's id and handle
+                        IX_PT_MAX = 3 + RK_MAX * IX_ENT, IX_BLOB_MAX = 12 + IX_PT_MAX + 16;   // 11dr: v3, slot u16
 
 static bool siteValidLocked(int s) {
   SiteE* e = R ? R->sites[s] : nullptr;
-  return e && R->idx[s].used && R->idx[s].clear[12] == RK_KIND_PASSWORD && !memcmp(e->id8, R->idx[s].clear, 8) && e->upd == rd32(R->idx[s].clear + 8)
+  return e && R->idx[s].used && ixKind(R->idx[s].clear[12]) && !memcmp(e->id8, R->idx[s].clear, 8) && e->upd == rd32(R->idx[s].clear + 8)
            && !memcmp(e->tag8, R->idx[s].clear + TAGOFF, 8);   // review (2): the site tag in the clear header must agree too
 }
-static void siteSetLocked(int s, const char* site, size_t n) {
-  if (!R || s < 0 || s >= RK_MAX || !R->idx[s].used || R->idx[s].clear[12] != RK_KIND_PASSWORD) return;
+static void siteSetLocked(int s, const char* site, size_t n, const char* user, size_t un) {
+  if (!R || s < 0 || s >= RK_MAX || !R->idx[s].used || !ixKind(R->idx[s].clear[12])) return;   // 11fa: one-time codes (site, account) are indexed too; 11fc: passkeys
   size_t m = rk_utf8_cut(site, n, RK_IDX_SITE);
   uint8_t flags = (n > m ? 2 : 0) | (n >= 10 && !memcmp(site, "New entry ", 10) ? 1 : 0);
+  const bool uk = user && un <= RK_IDX_USER;   // 11ey: a username longer than the index keeps is read by LABEL
   SiteE* e = R->sites[s];
-  if (siteValidLocked(s) && e->flags == flags && strlen(e->site) == m && !memcmp(e->site, site, m)) return;   // no change
+  if (siteValidLocked(s) && e->flags == flags && strlen(e->site) == m && !memcmp(e->site, site, m)) {
+    if (!uk || (e->uKnown && strlen(e->user) == un && !memcmp(e->user, user, un))) return;   // no change (or nothing new about the user)
+    memset(e->user, 0, sizeof e->user); memcpy(e->user, user, un); e->uKnown = 1; s_ixDirty++;   // 11ey: the user joins a name already indexed
+    return;
+  }
   if (!e) e = R->sites[s] = (SiteE*)rkAlloc(sizeof(SiteE));
   if (!e) return;
   memset(e, 0, sizeof *e); memcpy(e->id8, R->idx[s].clear, 8); e->upd = rd32(R->idx[s].clear + 8); memcpy(e->tag8, R->idx[s].clear + TAGOFF, 8); e->flags = flags; memcpy(e->site, site, m);
+  if (uk) { memcpy(e->user, user, un); e->uKnown = 1; }
   s_ixDirty++;
+}
+// 11hs: the login's other websites into its index entry (true when that changed
+// anything). Only while the entry matches the record (siteValidLocked).
+static bool alsoSetLocked(int s, const char* also) {
+  if (!R || s < 0 || s >= RK_MAX || !siteValidLocked(s) || !also) return false;
+  SiteE* e = R->sites[s];
+  const size_t n = strnlen(also, RK_ALSO_MAX + 1);
+  if (n > RK_ALSO_MAX) return false;
+  if (e->aKnown && strlen(e->also) == n && !memcmp(e->also, also, n)) return false;
+  memset(e->also, 0, sizeof e->also); memcpy(e->also, also, n); e->aKnown = 1; s_ixDirty++;
+  return true;
 }
 static void labelDropLocked(int s) {
   if (!R || s < 0 || s >= RK_MAX || !R->labels[s]) return;
@@ -1273,12 +1418,17 @@ static void ixFlushLocked(bool force) {
     if (!siteValidLocked(s)) continue;
     SiteE* e = R->sites[s]; size_t l = strlen(e->site);
     pt[p++] = (uint8_t)(s >> 8); pt[p++] = (uint8_t)s; memcpy(pt + p, e->id8, 8);   // 11dr: v3, slot u16 (slots past 255)
-    p += 8; wr32(pt + p, e->upd); p += 4; memcpy(pt + p, e->tag8, 8); p += 8; pt[p++] = e->flags; pt[p++] = (uint8_t)l; memcpy(pt + p, e->site, l); p += l; n++;
+    p += 8; wr32(pt + p, e->upd); p += 4; memcpy(pt + p, e->tag8, 8); p += 8; pt[p++] = e->flags; pt[p++] = (uint8_t)l; memcpy(pt + p, e->site, l); p += l;
+    if (e->uKnown) { size_t ul = strlen(e->user); pt[p++] = (uint8_t)ul; memcpy(pt + p, e->user, ul); p += ul; } else pt[p++] = 0xFF;   // 11ey: v4, 0xFF = user not known
+    if (e->aKnown) { size_t al = strlen(e->also); pt[p++] = (uint8_t)al; memcpy(pt + p, e->also, al); p += al; } else pt[p++] = 0xFF;   // 11hs: v5, 0xFF = websites not known
+    if (e->pkKnown && e->pkHN <= RK_HANDLE_MAX) { pt[p++] = e->pkHN; memcpy(pt + p, e->pkId, 32); p += 32; memcpy(pt + p, e->pkH, e->pkHN); p += e->pkHN; } else pt[p++] = 0xFF;   // 11ib: v6, [hLen][id 32][handle], 0xFF = not known
+    n++;
   }
-  pt[0] = 3; pt[1] = (uint8_t)(n >> 8); pt[2] = (uint8_t)n;   // 11dr: v3 (v2 had a one-byte slot)
-  esp_fill_random(blob, 12);
+  pt[0] = 6; pt[1] = (uint8_t)(n >> 8); pt[2] = (uint8_t)n;   // 11dr: v3 (v2 had a one-byte slot); 11ey: v4 adds the username; 11hs: v5 the other websites
+  const bool rnd = favillaRandom(blob, 12);   // 11gt (#88 N6)
+  if (!rnd) Serial.println("[RK] site index: no nonce (SE randomness failed) - not saved this time");
   uint8_t aad[16]; ixAad(aad);
-  int grc = ixGcm(true, blob, aad, pt, p, blob + 12, blob + 12 + p);
+  int grc = rnd ? ixGcm(true, blob, aad, pt, p, blob + 12, blob + 12 + p) : -1;
   bool ok = grc == 0;
   mbedtls_platform_zeroize(pt, IX_PT_MAX); free(pt);
   size_t w = 0, bn = 12 + p + 16;
@@ -1328,17 +1478,30 @@ int rk_idx_open(const uint8_t k[32], uint8_t gen, uint32_t epoch) {
     if (grc == IX_TAG_BAD) Serial.println("[RK] site index: did not open (another key or setup, or altered) - rebuilt from labels");
     else Serial.printf("[RK] site index: could not be opened here (mbedtls %d, %u bytes, internal heap %u) - names read again by label\n", grc, (unsigned)cl, ixIntHeap());
     return 0; }
-  size_t q = 3; const uint8_t ver = cl >= 3 ? pt[0] : 0; int cnt = (ver == 2 || ver == 3) ? ((pt[1] << 8) | pt[2]) : -1;
-  const size_t sb = ver == 3 ? 2 : 1;   // 11dr: v3 writes the slot in two bytes; v2 (written before) in one
+  size_t q = 3; const uint8_t ver = cl >= 3 ? pt[0] : 0; int cnt = (ver >= 2 && ver <= 6) ? ((pt[1] << 8) | pt[2]) : -1;
+  const size_t sb = ver >= 3 ? 2 : 1;   // 11dr: v3 writes the slot in two bytes; v2 (written before) in one
   for (int i = 0; i < cnt && q + 22 + sb <= cl; i++) {
     int s = sb == 2 ? ((pt[q] << 8) | pt[q + 1]) : pt[q]; q += sb - 1;
     const uint8_t* id = pt + q + 1; uint32_t upd = rd32(pt + q + 9); const uint8_t* tg = pt + q + 13; uint8_t fl = pt[q + 21]; size_t l = pt[q + 22]; q += 23;
     if (l > RK_IDX_SITE || q + l > cl) { cnt = -1; break; }
-    if (s < RK_MAX && R->idx[s].used && R->idx[s].clear[12] == RK_KIND_PASSWORD && !memcmp(R->idx[s].clear, id, 8) && rd32(R->idx[s].clear + 8) == upd && !memcmp(R->idx[s].clear + TAGOFF, tg, 8)) {
+    const uint8_t* us = nullptr; size_t ul = 0xFF;   // 11ey: v4 carries the username after the site
+    if (ver >= 4) { if (q + l + 1 > cl) { cnt = -1; break; } ul = pt[q + l]; if (ul != 0xFF) { if (ul > RK_IDX_USER || q + l + 1 + ul > cl) { cnt = -1; break; } us = pt + q + l + 1; } }
+    const uint8_t* as = nullptr; size_t al = 0xFF; size_t aq = q + l + (ver >= 4 ? 1 + (ul == 0xFF ? 0 : ul) : 0);   // 11hs: v5 carries the other websites after the username
+    if (ver >= 5) { if (aq + 1 > cl) { cnt = -1; break; } al = pt[aq]; if (al != 0xFF) { if (al > RK_ALSO_MAX || aq + 1 + al > cl) { cnt = -1; break; } as = pt + aq + 1; } }
+    const uint8_t* pk = nullptr; size_t hl = 0xFF; size_t kq = aq + (ver >= 5 ? 1 + (al == 0xFF ? 0 : al) : 0);   // 11ib: v6, a passkey's id and handle
+    if (ver >= 6) { if (kq + 1 > cl) { cnt = -1; break; } hl = pt[kq]; if (hl != 0xFF) { if (hl > RK_HANDLE_MAX || kq + 1 + 32 + hl > cl) { cnt = -1; break; } pk = pt + kq + 1; } }
+    if (s < RK_MAX && R->idx[s].used && ixKind(R->idx[s].clear[12]) && !memcmp(R->idx[s].clear, id, 8) && rd32(R->idx[s].clear + 8) == upd && !memcmp(R->idx[s].clear + TAGOFF, tg, 8)) {
       SiteE* e = R->sites[s] ? R->sites[s] : (R->sites[s] = (SiteE*)rkAlloc(sizeof(SiteE)));
-      if (e) { memset(e, 0, sizeof *e); memcpy(e->id8, id, 8); e->upd = upd; memcpy(e->tag8, tg, 8); e->flags = fl; memcpy(e->site, pt + q, l); got++; }
+      if (e) { memset(e, 0, sizeof *e); memcpy(e->id8, id, 8); e->upd = upd; memcpy(e->tag8, tg, 8); e->flags = fl; memcpy(e->site, pt + q, l);
+               if (us) { memcpy(e->user, us, ul); e->uKnown = 1; }
+               if (as) { memcpy(e->also, as, al); e->also[al] = 0; e->aKnown = sitealso::valid(e->also) ? 1 : 0; if (!e->aKnown) e->also[0] = 0; }   // 11hs
+               if (pk) { memcpy(e->pkId, pk, 32); e->pkHN = (uint8_t)hl; memcpy(e->pkH, pk + 32, hl); e->pkKnown = 1; }   // 11ib
+               got++; }
     } else stale++;
     q += l;
+    if (ver >= 4) q += 1 + (ul == 0xFF ? 0 : ul);
+    if (ver >= 5) q += 1 + (al == 0xFF ? 0 : al);   // 11hs
+    if (ver >= 6) q += 1 + (hl == 0xFF ? 0 : 32 + hl);   // 11ib
   }
   mbedtls_platform_zeroize(pt, IX_PT_MAX); free(pt);
   if (cnt < 0) { ixCloseLocked(); memcpy(s_ixKey, k, 32); s_ixHave = true; s_ixDirty = 1; Serial.println("[RK] site index: malformed - rebuilt from labels"); return 0; }
@@ -1347,6 +1510,47 @@ int rk_idx_open(const uint8_t k[32], uint8_t gen, uint32_t epoch) {
   return got;
 }
 bool rk_idx_have_key() { std::lock_guard<std::mutex> g(s_mx); return s_ixHave; }
+// 11gm (issue #92): the list state and the list answer, keyed by K_IDX. One-shot
+// HMAC over a buffer (label with its NUL, then the data), as the host stub has it.
+static bool ixHmacLocked(const char* label, const uint8_t* d, size_t n, uint8_t out[32]) {
+  const mbedtls_md_info_t* md = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
+  if (!md || !s_ixHave) return false;
+  const size_t ll = strlen(label) + 1;
+  uint8_t* m = (uint8_t*)rkAlloc(ll + n);
+  if (!m) return false;
+  memcpy(m, label, ll); if (n) memcpy(m + ll, d, n);
+  const bool ok = mbedtls_md_hmac(md, s_ixKey, 32, m, ll + n, out) == 0;
+  mbedtls_platform_zeroize(m, ll + n); free(m);
+  return ok;
+}
+bool rk_list_state(uint8_t out[32]) {
+  if (!rk_ready()) return false;
+  std::lock_guard<std::mutex> g(s_mx);
+  loadLocked();
+  if (!R || !s_ixHave) return false;
+  constexpr size_t E = 2 + CLEAR + 2;
+  uint8_t* buf = (uint8_t*)rkAlloc(E * RK_MAX);
+  if (!buf) return false;
+  size_t n = 0;
+  for (int s = 0; s < RK_MAX; s++) {
+    if (!R->idx[s].used) continue;
+    uint8_t* e = buf + n; n += E;
+    e[0] = (uint8_t)(s >> 8); e[1] = (uint8_t)s; memcpy(e + 2, R->idx[s].clear, CLEAR);
+    e[2 + CLEAR] = hlthGetLocked(s);
+    RkLabel* l = R->labels[s];
+    const bool lab = l && l->slot == s && l->updated == rd32(R->idx[s].clear + 8) && !memcmp(l->id8, R->idx[s].clear, 8);
+    const bool site = siteValidLocked(s);
+    e[2 + CLEAR + 1] = (uint8_t)((lab || site ? 1 : 0) | (lab || (site && R->sites[s]->uKnown) ? 2 : 0));
+  }
+  const bool ok = ixHmacLocked("FAVILLA-LIST-STATE-v1", buf, n, out);
+  free(buf);
+  if (!ok) mbedtls_platform_zeroize(out, 32);
+  return ok;
+}
+bool rk_list_answer(const uint8_t challenge[32], uint8_t out[32]) {
+  std::lock_guard<std::mutex> g(s_mx);
+  return ixHmacLocked("FAVILLA-LIST-ANSWER-v1", challenge, 32, out);
+}
 bool rk_idx_get_key(uint8_t out[32]) { std::lock_guard<std::mutex> g(s_mx); if (!s_ixHave) return false; memcpy(out, s_ixKey, 32); return true; }
 void rk_idx_batch(bool on) { std::lock_guard<std::mutex> g(s_mx); s_ixBatch = on; if (!on) ixFlushLocked(true); }
 void rk_idx_flush() { if (!rk_ready()) return; std::lock_guard<std::mutex> g(s_mx); ixFlushLocked(true); }
@@ -1417,8 +1621,8 @@ static bool ubSaveLocked(char (*in)[RK_PW_FIELD_MAX + 1], int n) {
   if (!blob || !pt) { free(blob); free(pt); return false; }
   size_t p = 2; pt[0] = 1; pt[1] = (uint8_t)n;
   for (int i = 0; i < n; i++) { size_t l = strnlen(in[i], RK_PW_FIELD_MAX); pt[p++] = (uint8_t)l; memcpy(pt + p, in[i], l); p += l; }
-  esp_fill_random(blob, 12); uint8_t aad[16]; ubAad(aad);
-  bool ok = ixGcm(true, blob, aad, pt, p, blob + 12, blob + 12 + p) == 0;
+  uint8_t aad[16]; ubAad(aad);
+  bool ok = favillaRandom(blob, 12) && ixGcm(true, blob, aad, pt, p, blob + 12, blob + 12 + p) == 0;   // 11gt (#88 N6)
   mbedtls_platform_zeroize(pt, UB_PT_MAX); free(pt);
   if (ok) { Preferences pr; ok = false; if (pr.begin(RK_NS, false, RK_PART)) { ok = pr.putBytes(UB_KEY, blob, 12 + p + 16) == 12 + p + 16; pr.end(); } }
   free(blob);
@@ -1492,7 +1696,8 @@ bool rk_pw_row(int i, RkRow* out) {
   int s = slotOfKind(RK_KIND_PASSWORD, i);
   if (s < 0) return false;
   memset(out, 0, sizeof *out);
-  out->slot = s; memcpy(out->id8, R->idx[s].clear, 8); out->health = hlthGetLocked(s);
+  out->slot = s; memcpy(out->id8, R->idx[s].clear, 8); out->health = hlthGetLocked(s); out->updated = rd32(R->idx[s].clear + 8);   // 11hq
+  if (siteValidLocked(s) && R->sites[s]->aKnown) { snprintf(out->also, sizeof out->also, "%s", R->sites[s]->also); out->alsoKnown = true; }   // 11hs
   RkLabel* c = R->labels[s];
   if (c && c->slot == s && c->updated == rd32(R->idx[s].clear + 8) && !memcmp(c->id8, R->idx[s].clear, 8)) {
     snprintf(out->site, sizeof out->site, "%s", c->site); snprintf(out->user, sizeof out->user, "%s", c->user);
@@ -1502,6 +1707,7 @@ bool rk_pw_row(int i, RkRow* out) {
   if (!siteValidLocked(s)) return true;   // bench 3 Nov: the record is listed even before its name is read, never left out
   snprintf(out->site, sizeof out->site, "%s", R->sites[s]->site);
   out->nameKnown = true; out->pending = R->sites[s]->flags & 1; out->cut = (R->sites[s]->flags & 2) != 0;
+  if (R->sites[s]->uKnown) { snprintf(out->user, sizeof out->user, "%s", R->sites[s]->user); out->userKnown = true; }   // 11ey
   return true;
 }
 // Bench 3 Nov 2026: the phone's list in ONE lock. Row by row, each call waited for
@@ -1522,7 +1728,8 @@ int rk_pw_rows(RkRow* out, int max) {
   bool* linked = R->linkedS; tlnkMarkLocked(linked);   // 11v; 11dr: PSRAM scratch
   for (int k = 0; k < n; k++) {
     int s = sl[k]; RkRow* o = &out[k]; memset(o, 0, sizeof *o);
-    o->slot = s; memcpy(o->id8, R->idx[s].clear, 8); o->health = hlthGetLocked(s);
+    o->slot = s; memcpy(o->id8, R->idx[s].clear, 8); o->health = hlthGetLocked(s); o->updated = t[k];   // 11hq
+    if (siteValidLocked(s) && R->sites[s]->aKnown) { snprintf(o->also, sizeof o->also, "%s", R->sites[s]->also); o->alsoKnown = true; }   // 11hs
     if (linked[s]) o->health |= RK_H_TOTP;
     RkLabel* c = R->labels[s];
     if (c && c->slot == s && c->updated == rd32(R->idx[s].clear + 8) && !memcmp(c->id8, R->idx[s].clear, 8)) {
@@ -1531,10 +1738,42 @@ int rk_pw_rows(RkRow* out, int max) {
     } else if (siteValidLocked(s)) {
       snprintf(o->site, sizeof o->site, "%s", R->sites[s]->site);
       o->nameKnown = true; o->pending = R->sites[s]->flags & 1; o->cut = (R->sites[s]->flags & 2) != 0;
+      if (R->sites[s]->uKnown) { snprintf(o->user, sizeof o->user, "%s", R->sites[s]->user); o->userKnown = true; }   // 11ey
     }
   }
   free(t); free(sl);
   return n;
+}
+// 11hl (issue #107): which entries have identical passwords, from the SHA-1s
+// kept in RAM for the reuse check. cls[k] is the first k' <= k whose slot has the
+// same hash, -1 when slots[k] has no hash in RAM. Nothing leaves this file but
+// those numbers; no G0 call.
+void rk_pw_hash_classes(const int* slots, int n, int* cls) {
+  if (!slots || !cls || n <= 0) return;
+  for (int k = 0; k < n; k++) cls[k] = -1;
+  if (!rk_ready()) return;
+  std::lock_guard<std::mutex> g(s_mx);
+  loadLocked();
+  for (int k = 0; k < n; k++) {
+    const int s = slots[k];
+    if (s < 0 || s >= RK_MAX || !hashOnLocked(s)) continue;
+    cls[k] = k;
+    for (int j = 0; j < k; j++) {
+      const int t = slots[j];
+      if (cls[j] == j && hashOnLocked(t) && !memcmp(s_pwHash[t].sha, s_pwHash[s].sha, 20)) { cls[k] = j; break; }
+    }
+  }
+}
+bool rk_pw_also(int i, char* out, size_t cap) {   // 11hs
+  if (!out || !cap) return false;
+  out[0] = 0;
+  if (!rk_ready()) return false;
+  std::lock_guard<std::mutex> g(s_mx);
+  loadLocked();
+  const int s = slotOfKind(RK_KIND_PASSWORD, i);
+  if (s < 0 || !siteValidLocked(s) || !R->sites[s]->aKnown) return false;
+  snprintf(out, cap, "%s", R->sites[s]->also);
+  return true;
 }
 bool rk_pw_site_known(int i) { char t[2]; return rk_pw_site(i, t, sizeof t, nullptr, nullptr); }
 
@@ -1621,6 +1860,11 @@ int rk_totp_rows(RkTotp* out, int max) {
     if (labelLocked(s, &L) == RK_OK) { snprintf(o.site, sizeof o.site, "%s", L.site); snprintf(o.acct, sizeof o.acct, "%s", L.user); o.known = true; }
     mbedtls_platform_zeroize(&L, sizeof L);
   }
+  // 11fb (bench 26 Nov 2026, Josh: codes still slow the first time after a
+  // power cycle): the names just read only reached the index in RAM. Heals are
+  // written ten at a time and a KEY has fewer codes than that, so they were
+  // never saved. Write them now (only when something changed).
+  if (s_ixDirty) ixFlushLocked(true);
   return n;
 }
 int rk_totp_find(const char* site, size_t n, int* slots, int max) {
@@ -1654,6 +1898,20 @@ int rk_totp_code(int slot, uint64_t t, uint32_t* code, uint8_t* digits, uint8_t*
   return r;
 }
 
+int rk_folder_answer(uint8_t n, const uint8_t* ch, uint8_t* out) {   // #111
+  if (n < 1 || n > 2 || !ch || !out) return RK_E_FORMAT;
+  if (!rk_ready() || !g0_folder_present()) return RK_E_NOVAULT;
+  std::lock_guard<std::mutex> g(s_mx);
+  if (!R) return RK_E_NVS;
+  R->buf[0] = n; memcpy(R->buf + 1, ch, 32u * n);
+  size_t on = 0;
+  int r = vault(G0_VAULT_FOLDER, R->buf, 1u + 32u * n, R->blob, &on);
+  mbedtls_platform_zeroize(R->buf, 1u + 32u * n);
+  if (r == RK_OK && on == 32u * n) memcpy(out, R->blob, on);
+  else if (r == RK_OK) r = RK_E_G0;
+  mbedtls_platform_zeroize(R->blob, 32u * 2);
+  return r;
+}
 
 // ---- 11s: health, public -----------------------------------------------------------
 // ---- 11aa: site recovery codes (kind 4) ------------------------------------------

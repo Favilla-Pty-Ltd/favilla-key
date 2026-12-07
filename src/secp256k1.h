@@ -8,6 +8,7 @@
 // ============================================================
 
 #include <stdint.h>
+#include "fav_wipe.h"
 #include <string.h>
 #include <Arduino.h>
 #include <mbedtls/sha256.h>
@@ -545,7 +546,7 @@ static bool ecdh_ct(const uint8_t priv32[32], const uint8_t xpub32[32], uint8_t 
     }
     mbedtls_mpi_free(&d); mbedtls_ecp_point_free(&R); mbedtls_ecp_point_free(&Q); mbedtls_ecp_group_free(&grp);
     memset(q65, 0, sizeof q65);
-    if (!ok) memset(shared, 0, 32);
+    if (!ok) fav_wipe(shared, 32);
     return ok;
 }
 
@@ -608,9 +609,11 @@ static inline bool nostr_ecdh(const uint8_t * /*priv_unused*/,
     return g_nostr_ecdh_hook(xpub32, shared);
 }
 
-inline String nip04_encrypt_raw(const uint8_t *priv, const uint8_t *xpub,
-                                 const char *pt, const uint8_t *iv16) {
-    uint8_t sh[32]; if (!nostr_ecdh(priv,xpub,sh)) return "";
+// 11hf (#91): the NIP-04 / NIP-44 cores take the shared X (or the NIP-44
+// conversation key) from the caller: the identity-key wrappers below get it
+// from the G0 as before; a pairing's own bunker key (bunker_key.h) computes it
+// on the ESP32 with ecdh_ct.
+inline String nip04_encrypt_sh(const uint8_t sh[32], const char *pt, const uint8_t *iv16) {
     size_t pl=strlen(pt), pad=((pl/16)+1)*16;
     uint8_t *buf=(uint8_t*)malloc(pad); if (!buf) return "";
     memcpy(buf,pt,pl); uint8_t p=(uint8_t)(pad-pl); memset(buf+pl,p,p);
@@ -623,7 +626,12 @@ inline String nip04_encrypt_raw(const uint8_t *priv, const uint8_t *xpub,
     String r=b64_enc(ct,pad)+"?iv="+b64_enc(iv16,16);
     free(ct); return r;
 }
-inline String nip04_decrypt_raw(const uint8_t *priv, const uint8_t *xpub, const char *ciphertext) {
+inline String nip04_encrypt_raw(const uint8_t *priv, const uint8_t *xpub,
+                                 const char *pt, const uint8_t *iv16) {
+    uint8_t sh[32]; if (!nostr_ecdh(priv,xpub,sh)) return "";
+    String r = nip04_encrypt_sh(sh, pt, iv16); memset(sh, 0, 32); return r;
+}
+inline String nip04_decrypt_sh(const uint8_t sh[32], const char *ciphertext) {
     String s=ciphertext; int idx=s.indexOf("?iv="); if (idx<0) return "";
     String b64ct=s.substring(0,idx), b64iv=s.substring(idx+4);
     uint8_t iv[16]; if (b64_dec(b64iv,iv,16)<16) return "";
@@ -631,7 +639,6 @@ inline String nip04_decrypt_raw(const uint8_t *priv, const uint8_t *xpub, const 
     uint8_t *c=(uint8_t*)malloc(cap); if (!c) return "";
     size_t cl=b64_dec(b64ct,c,cap);
     if (!cl||cl%16) { free(c); return ""; }
-    uint8_t sh[32]; if (!nostr_ecdh(priv,xpub,sh)){free(c);return"";}
     uint8_t *pl=(uint8_t*)malloc(cl+1); if (!pl){free(c);return"";}
     mbedtls_aes_context aes; mbedtls_aes_init(&aes);
     mbedtls_aes_setkey_dec(&aes,sh,256);
@@ -641,6 +648,11 @@ inline String nip04_decrypt_raw(const uint8_t *priv, const uint8_t *xpub, const 
     uint8_t pad=pl[cl-1]; if (pad>16) pad=0;
     pl[cl-pad]=0;
     String res=(char*)pl; free(pl); return res;
+}
+inline String nip04_decrypt_raw(const uint8_t *priv, const uint8_t *xpub, const char *ciphertext) {
+    if (!strstr(ciphertext, "?iv=")) return "";   // as before: no ECDH for a malformed payload
+    uint8_t sh[32]; if (!nostr_ecdh(priv,xpub,sh)) return "";
+    String r = nip04_decrypt_sh(sh, ciphertext); memset(sh, 0, 32); return r;
 }
 
 #define ROTL32(v,n) (((v)<<(n))|((v)>>(32-(n))))
@@ -724,9 +736,12 @@ static size_t nip44_padded_spec(size_t msglen) {
     uint32_t np=1u<<(32-lz); size_t chunk=(np<=256)?32:(size_t)(np/8);
     return chunk*((msglen-1)/chunk+1) + 2;
 }
+static void nip44_ck_from_shared(const uint8_t sh[32], uint8_t ck[32]){
+    const uint8_t salt[]="nip44-v2"; hkdf_extract(salt,8,sh,32,ck);
+}
 static bool nip44_conv_key(const uint8_t *op,const uint8_t *tp,uint8_t *ck){
     uint8_t sh[32]; if (!nostr_ecdh(op,tp,sh)) return false;
-    const uint8_t salt[]="nip44-v2"; hkdf_extract(salt,8,sh,32,ck); return true;
+    nip44_ck_from_shared(sh, ck); memset(sh, 0, 32); return true;
 }
 // Set by nip44_decrypt when the last payload carried MORE than the NIP-44
 // maximum of 65535 plaintext bytes (the 2-byte length prefix had wrapped).
@@ -734,14 +749,13 @@ static bool nip44_conv_key(const uint8_t *op,const uint8_t *tp,uint8_t *ck){
 // enforce the limit; the true length is recovered from the ciphertext size.
 // The NIP-46 responder reads this to answer such a client in the same dialect.
 static bool g_nip44_oversize_rx = false;
-inline String nip44_decrypt(const uint8_t *op,const uint8_t *tp,const char *cb64){
+inline String nip44_decrypt_ck(const uint8_t ck[32],const char *cb64){
     size_t md=((strlen(cb64)/4)+1)*3;
     uint8_t *blob=(uint8_t*)malloc(md); if (!blob) return "";
     size_t bl=b64_dec(String(cb64),blob,md);
     if (bl<99||blob[0]!=0x02){Serial.printf("NIP-44: bad blob len=%d\n",(int)bl);free(blob);return"";}
     uint8_t *nonce=blob+1, *ct=blob+33;
     size_t cl=bl-33-32; uint8_t *mr=blob+bl-32;
-    uint8_t ck[32]; if (!nip44_conv_key(op,tp,ck)){free(blob);return"";}
     uint8_t keys[76]; hkdf_expand(ck,32,nonce,32,keys,76);
     uint8_t *ckey=keys, *cnonce=keys+32, *hkey=keys+44;
     uint8_t *mi=(uint8_t*)malloc(32+cl); if (!mi){free(blob);return"";}
@@ -792,6 +806,13 @@ inline String nip44_decrypt(const uint8_t *op,const uint8_t *tp,const char *cb64
     if (L>cl-2){Serial.printf("NIP-44: bad len %u\n",(unsigned)L);free(plain);return"";}
     plain[2+L]=0; String res=(char*)(plain+2); free(plain); return res;
 }
+inline String nip44_decrypt(const uint8_t *op,const uint8_t *tp,const char *cb64){
+    // As before, no ECDH for a payload that cannot be a NIP-44 v2 blob (at
+    // least 99 bytes, version 0x02: base64 of 132+ characters starting 'A').
+    if (!cb64 || strlen(cb64) < 132 || cb64[0] != 'A') { Serial.printf("NIP-44: bad blob len=%d\n", cb64 ? (int)(strlen(cb64)*3/4) : 0); return ""; }
+    uint8_t ck[32]; if (!nip44_conv_key(op,tp,ck)) return "";
+    String r = nip44_decrypt_ck(ck, cb64); memset(ck, 0, 32); return r;
+}
 inline String nip44_encrypt(const uint8_t *op,const uint8_t *tp,const char *pt,const uint8_t *n32){
     uint8_t ck[32]; if (!nip44_conv_key(op,tp,ck)) return "";
     uint8_t keys[76]; hkdf_expand(ck,32,n32,32,keys,76);
@@ -814,8 +835,7 @@ inline String nip44_encrypt(const uint8_t *op,const uint8_t *tp,const char *pt,c
 // nip44_encrypt_bunker: spec-compliant NIP-44 v2 for interop with standard clients.
 // Uses nip44_padded_spec (+2 for length prefix) instead of nip44_padded.
 // Use this for NIP-46 bunker responses. Use nip44_encrypt/nip_encrypt for PWA.
-inline String nip44_encrypt_bunker(const uint8_t *op,const uint8_t *tp,const char *pt,const uint8_t *n32){
-    uint8_t ck[32]; if (!nip44_conv_key(op,tp,ck)) return "";
+inline String nip44_encrypt_bunker_ck(const uint8_t ck[32],const char *pt,const uint8_t *n32){
     uint8_t keys[76]; hkdf_expand(ck,32,n32,32,keys,76);
     uint8_t *ckey=keys, *cnonce=keys+32, *hkey=keys+44;
     size_t plen=strlen(pt), padded=nip44_padded_spec(plen);
@@ -840,6 +860,10 @@ inline String nip44_encrypt_bunker(const uint8_t *op,const uint8_t *tp,const cha
     blob[0]=0x02; memcpy(blob+1,n32,32); memcpy(blob+33,cipher,padded);
     memcpy(blob+33+padded,mac,32); free(cipher);
     String res=b64_enc(blob,total); free(blob); return res;
+}
+inline String nip44_encrypt_bunker(const uint8_t *op,const uint8_t *tp,const char *pt,const uint8_t *n32){
+    uint8_t ck[32]; if (!nip44_conv_key(op,tp,ck)) return "";
+    String r = nip44_encrypt_bunker_ck(ck, pt, n32); memset(ck, 0, 32); return r;
 }
 
 inline String nip_decrypt(const uint8_t *op,const uint8_t *tp,const char *content){

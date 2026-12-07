@@ -505,7 +505,7 @@ static bool btc_load_seed(uint8_t seed_out[64]) {
 // reloaded from NVS on boot anyway. It is destroyed only on Delete Key (the
 // btc-namespace clear on the wallet-erase path).
 void btc_invalidate_cache() {
-  memset(&g_btc_account_xprv, 0, sizeof(g_btc_account_xprv));
+  fav_wipe(&g_btc_account_xprv, sizeof(g_btc_account_xprv));
   memset(g_btc_zpub, 0, sizeof(g_btc_zpub));
   g_btc_cache_valid = false;
   // g_btc_master_fp and g_btc_account_xpub intentionally preserved (public).
@@ -572,7 +572,7 @@ static bool btc_ensure_cache() {
     }
   }
 
-  memset(seed, 0, sizeof(seed));
+  fav_wipe(seed, sizeof(seed));
   g_btc_cache_valid = ok;
   return ok;
 }
@@ -754,7 +754,7 @@ static void btc_draw_receive(const char* addr, uint32_t index, const char* fp) {
     for (int y = 0; y < dim; y++) {
       for (int x = 0; x < dim; x++) {
         if (qrcode_getModule(&qr, x, y)) {
-          spr.fillRect(ox + x * sc, oy + y * sc, sc, sc, C_BG);
+          spr.fillRect(ox + x * sc, oy + y * sc, sc, sc, C_QR_DARK);
         }
       }
     }
@@ -969,7 +969,7 @@ static void ab_show_entry(int i){
         spr.fillRoundRect(ox - 6, oy - 6, px + 12, px + 12, 6, C_QR_WHITE);
         for(int yy=0; yy<dim; yy++) for(int xx=0; xx<dim; xx++)
           if(qrcode_getModule(&qr, xx, yy))
-            spr.fillRect(ox + xx*sc, oy + yy*sc, sc, sc, C_BG);
+            spr.fillRect(ox + xx*sc, oy + yy*sc, sc, sc, C_QR_DARK);
       }
       fSet(F_BODY); spr.setTextColor(C_MUTED);
       fDrawCentre("BACK to return", 120, 224); fEnd();
@@ -1238,7 +1238,28 @@ static bool psbtSpkToAddr(const uint8_t *spk, uint8_t spk_len, char *addr) {
     return segwit_addr_encode("bc", 0, spk + 2, 32, addr);   // P2WSH
   if (spk_len == 34 && spk[0] == 0x51 && spk[1] == 0x20)
     return segwit_addr_encode("bc", 1, spk + 2, 32, addr);   // P2TR
+  // 11gt (#86, audit 27 Nov): the legacy kinds, so a payee swapped to a 1... or
+  // 3... address is shown and can be checked. Anything else has no address and
+  // turns the screen red (psbtUnknownRecipients).
+  if (spk_len == 25 && spk[0] == 0x76 && spk[1] == 0xA9 && spk[2] == 0x14 && spk[23] == 0x88 && spk[24] == 0xAC) {
+    uint8_t p[21]; p[0] = 0x00; memcpy(p + 1, spk + 3, 20);   // P2PKH
+    return base58check_encode(p, 21, addr, 100) > 0;
+  }
+  if (spk_len == 23 && spk[0] == 0xA9 && spk[1] == 0x14 && spk[22] == 0x87) {
+    uint8_t p[21]; p[0] = 0x05; memcpy(p + 1, spk + 2, 20);   // P2SH
+    return base58check_encode(p, 21, addr, 100) > 0;
+  }
   return false;
+}
+// 11gt (#86): recipients with no address to show (witness v2 to v16 outputs,
+// which anyone can spend today, bare scripts, OP_RETURN). The owner cannot
+// check where these go, so the screen says CHECK TX and the hold reads
+// HOLD ENTER IF SURE, as for unverified change.
+static int psbtUnknownRecipients(const psbt_summary_t *sum) {
+  int n = 0; char a[100];
+  for (int r = 0; r < sum->n_recipients; r++)
+    if (!psbtSpkToAddr(sum->recipients[r].script_pubkey, sum->recipients[r].script_pubkey_len, a)) n++;
+  return n;
 }
 
 // Draw an address across wrapped monospace lines at (x, y) in the given
@@ -1335,6 +1356,11 @@ static void psbtDrawConfirm(const psbt_summary_t *sum, int scroll) {
         spr.drawString(piece, 120 - spr.textWidth(piece) / 2, y + i * 14);
       }
       y += lines * 14 + 8;
+    } else {   // 11gt (#86): say so on the first screen, not only further down
+      fEndHard(); spr.loadFont(FONT_Archivo_Regular_13); spr.setTextColor(C_RED);
+      const char* u1 = "Unknown script type:"; const char* u2 = "no address to check";
+      spr.drawString(u1, 120 - spr.textWidth(u1) / 2, y); spr.drawString(u2, 120 - spr.textWidth(u2) / 2, y + 16);
+      fEndHard(); y += 40;
     }
   } else if (sum->n_recipients > 1) {
     char l[32]; snprintf(l, sizeof(l), "to %d recipients", sum->n_recipients);
@@ -1398,8 +1424,9 @@ static void psbtDrawConfirm(const psbt_summary_t *sum, int scroll) {
         }
       } else {
         fSet(F_BODY); spr.setTextColor(C_RED);
-        spr.drawString("(unsupported script)", x, y); fEnd();
-        y += 15;
+        spr.drawString("Unknown script type:", x, y);
+        spr.drawString("no address to check", x, y + 15); fEnd();   // 11gt (#86)
+        y += 30;
       }
       y += 4;
     }
@@ -1484,7 +1511,7 @@ static void psbtDrawConfirm(const psbt_summary_t *sum, int scroll) {
   g_psbt_content_h = (y + scroll) - PSBT_VIEW_TOP;
 
   // ── Fixed bands drawn on top (mask any content that scrolled under them) ──
-  bool danger = (sum->n_changes_unverified > 0) || (sum->n_recipients == 0);
+  bool danger = (sum->n_changes_unverified > 0) || (sum->n_recipients == 0) || psbtUnknownRecipients(sum) > 0;   // 11gt (#86)
   spr.fillRect(0, 0, 240, PSBT_HEADER_H, C_BG);
   if (danger) {
     uiHeader("CHECK TX", C_RED);
@@ -1520,7 +1547,7 @@ static void psbtDrawConfirm(const psbt_summary_t *sum, int scroll) {
   // pill (a tap). Now one rule for every serious action on the KEY: hold ENTER
   // to act, BACK to decline. Unverified change keeps its red danger prompt.
   {
-    bool needHold = (sum->n_changes_unverified > 0);
+    bool needHold = (sum->n_changes_unverified > 0) || psbtUnknownRecipients(sum) > 0;   // 11gt (#86)
     uiHoldFooter(needHold ? "HOLD ENTER IF SURE" : "HOLD ENTER TO SIGN",
                  overflow ? "BACK declines   DOWN for more" : "BACK declines",
                  0.0f, needHold ? C_RED : C_EB_BRASS);
@@ -1574,6 +1601,7 @@ static char             g_psbt_error[64] = {0};
 static char  g_psbt_pin[9]      = {0};   // entered spend PIN (PIN_NEW_LEN digits)
 static int   g_psbt_pin_digit   = 0;     // cursor 0..PIN_NEW_LEN-1
 static bool  g_psbt_pin_confirm = false; // armed-to-submit (all digits entered)
+static uint32_t g_psbt_pin_auto = 0;     // 11gv (#96): the sixth digit's 0.5 s wait (pinAutoStart)
 static bool  g_psbt_pin_drawn   = false; // screen painted this entry?
 
 // Whether main loop should yield/draw the PSBT confirmation. Sub-menus
@@ -1917,6 +1945,7 @@ static void psbtClearSpendPin() {
   mbedtls_platform_zeroize(g_psbt_pin, sizeof(g_psbt_pin));
   g_psbt_pin_digit = 0;
   g_psbt_pin_confirm = false;
+  g_psbt_pin_auto = 0;   // 11gv
   g_psbt_pin_drawn = false;
 }
 
@@ -2092,22 +2121,25 @@ static bool psbtPollSpendPin() {
   // ENTER+BACK together: verify the device before typing the PIN.
   if (pinVerifyChord()) { g_psbt_pin_drawn = false; g_psbt_start_ms = millis(); return false; }
   const bool chDefer = pinChordDefer();
+  if (pinAutoDue(g_psbt_pin_auto)) g_psbt_pin_confirm = true;   // 11gv (#96): the queued ENTER below submits
   if (btn3.isPressed()) {                 // scroll digit up
-    if (!g_psbt_pin_confirm) {
+    if (!g_psbt_pin_confirm && !g_psbt_pin_auto) {
       g_psbt_pin[g_psbt_pin_digit] = ((g_psbt_pin[g_psbt_pin_digit]-'0'+1)%10)+'0';
       psbtDrawSpendPin();
     }
     return false;
   }
   if (btn1.isPressed()) {                 // scroll digit down (short press)
-    if (!g_psbt_pin_confirm) {
+    if (!g_psbt_pin_confirm && !g_psbt_pin_auto) {
       g_psbt_pin[g_psbt_pin_digit] = ((g_psbt_pin[g_psbt_pin_digit]-'0'+9)%10)+'0';
       psbtDrawSpendPin();
     }
     return false;
   }
   if (!chDefer && btn4.isPressed()) {     // back / un-arm
-    if (g_psbt_pin_confirm) {
+    if (g_psbt_pin_auto) {
+      g_psbt_pin_auto = 0; psbtDrawSpendPin();   // 11gv: BACK stops the wait
+    } else if (g_psbt_pin_confirm) {
       g_psbt_pin_confirm = false; g_psbt_pin_digit = PIN_NEW_LEN-1; psbtDrawSpendPin();
     } else if (g_psbt_pin_digit > 0) {
       g_psbt_pin_digit--; psbtDrawSpendPin();
@@ -2115,8 +2147,9 @@ static bool psbtPollSpendPin() {
     return false;
   }
   if (!chDefer && btn2.isPressed()) {     // enter / advance / submit
+    if (g_psbt_pin_auto) { g_psbt_pin_auto = 0; g_psbt_pin_confirm = true; }   // 11gv: a second ENTER in the wait submits at once
     if (!g_psbt_pin_confirm) {
-      if (++g_psbt_pin_digit == PIN_NEW_LEN) { g_psbt_pin_digit = PIN_NEW_LEN-1; g_psbt_pin_confirm = true; }
+      if (++g_psbt_pin_digit == PIN_NEW_LEN) { g_psbt_pin_digit = PIN_NEW_LEN-1; g_psbt_pin_auto = pinAutoStart(); }
       psbtDrawSpendPin();
       return false;
     }
@@ -2406,6 +2439,11 @@ static int beginPsbtConfirm(const uint8_t *psbt_bytes, size_t psbt_len, char *er
   }
   // Keep the raw bytes for the return leg (see g_psbt_raw).
   g_psbt_raw = psbt_bytes; g_psbt_raw_len = psbt_len;
+  // 5 Dec 2026: an address-only wallet names its inputs and change by address
+  // (chain, index) instead of BIP32 records; derive them here, before anything
+  // classifies the PSBT. The usual checks below still prove every one.
+  { const int nh = psbt_resolve_fv_hints(&g_pending_psbt, g_btc_master_fp, psbt_derive_pub_adapter);
+    if (nh) LOG_BOOT("[psbt] address-only wallet: %d address hint(s) resolved\n", nh); }
 
   // ── Which wallet is this? Decided BEFORE anything is drawn. ─────────────
   g_psbt_ms_wallet = -1;
@@ -2612,16 +2650,19 @@ int airgapPsbtConfirmAndSign(const uint8_t *psbt_bytes, size_t psbt_len,
       if (millis() - pstart > 90000UL) { if (errmsg) snprintf(errmsg,48,"Timeout"); pin_abort = true; break; }
       if (pinVerifyChord()) { g_psbt_pin_drawn = false; pstart = millis(); continue; }   // ENTER+BACK: verify the device first
       const bool chDefer = pinChordDefer();
-      if (btn3.isPressed()) { if(!g_psbt_pin_confirm){ g_psbt_pin[g_psbt_pin_digit]=((g_psbt_pin[g_psbt_pin_digit]-'0'+1)%10)+'0'; psbtDrawSpendPin(); } }
-      else if (btn1.isPressed()) { if(!g_psbt_pin_confirm){ g_psbt_pin[g_psbt_pin_digit]=((g_psbt_pin[g_psbt_pin_digit]-'0'+9)%10)+'0'; psbtDrawSpendPin(); } }
+      if (pinAutoDue(g_psbt_pin_auto)) g_psbt_pin_confirm = true;   // 11gv (#96)
+      if (btn3.isPressed()) { if(!g_psbt_pin_confirm && !g_psbt_pin_auto){ g_psbt_pin[g_psbt_pin_digit]=((g_psbt_pin[g_psbt_pin_digit]-'0'+1)%10)+'0'; psbtDrawSpendPin(); } }
+      else if (btn1.isPressed()) { if(!g_psbt_pin_confirm && !g_psbt_pin_auto){ g_psbt_pin[g_psbt_pin_digit]=((g_psbt_pin[g_psbt_pin_digit]-'0'+9)%10)+'0'; psbtDrawSpendPin(); } }
       else if (!chDefer && btn4.isPressed()) {
-        if (g_psbt_pin_confirm){ g_psbt_pin_confirm=false; g_psbt_pin_digit=PIN_NEW_LEN-1; psbtDrawSpendPin(); }
+        if (g_psbt_pin_auto){ g_psbt_pin_auto=0; psbtDrawSpendPin(); }   // 11gv: BACK stops the wait
+        else if (g_psbt_pin_confirm){ g_psbt_pin_confirm=false; g_psbt_pin_digit=PIN_NEW_LEN-1; psbtDrawSpendPin(); }
         else if (g_psbt_pin_digit>0){ g_psbt_pin_digit--; psbtDrawSpendPin(); }
         else { if (errmsg) snprintf(errmsg,48,"Cancelled"); pin_abort = true; break; }   // BACK on the first digit cancels
       }
       else if (!chDefer && btn2.isPressed()) {
+        if (g_psbt_pin_auto) { g_psbt_pin_auto = 0; g_psbt_pin_confirm = true; }   // 11gv: a second ENTER in the wait submits at once
         if (!g_psbt_pin_confirm) {
-          if (++g_psbt_pin_digit==PIN_NEW_LEN){ g_psbt_pin_digit=PIN_NEW_LEN-1; g_psbt_pin_confirm=true; }
+          if (++g_psbt_pin_digit==PIN_NEW_LEN){ g_psbt_pin_digit=PIN_NEW_LEN-1; g_psbt_pin_auto=pinAutoStart(); }
           psbtDrawSpendPin();
         } else {
           pinAnimSetup("BTC PIN", PIN_NEW_LEN, "SIGNING", "SIGNED", false);
@@ -2854,6 +2895,7 @@ static bool btcCollectSpendPin() {
       memcpy(g_psbt_pin, pp, PIN_NEW_LEN); g_psbt_pin[PIN_NEW_LEN] = 0; g_psbt_pin_digit = pd; g_psbt_pin_confirm = pa;
       mbedtls_platform_zeroize(pp, sizeof pp);
       if (ps) return true;   // entered and submitted in the gap
+      if (pa) { g_psbt_pin_confirm = false; g_psbt_pin_digit = PIN_NEW_LEN-1; g_psbt_pin_auto = pinAutoStart(); }   // 11gv: still in the sixth digit's wait
     }
   }
   g_psbt_pin_drawn = false;
@@ -2866,16 +2908,19 @@ static bool btcCollectSpendPin() {
     if (millis() - pstart > 90000UL) { psbtClearSpendPin(); return false; }
     if (pinVerifyChord()) { g_psbt_pin_drawn = false; pstart = millis(); continue; }   // ENTER+BACK: verify the device first
     const bool chDefer = pinChordDefer();
-    if (btn3.isPressed()) { if(!g_psbt_pin_confirm){ g_psbt_pin[g_psbt_pin_digit]=((g_psbt_pin[g_psbt_pin_digit]-'0'+1)%10)+'0'; psbtDrawSpendPin(); } }
-    else if (btn1.isPressed()) { if(!g_psbt_pin_confirm){ g_psbt_pin[g_psbt_pin_digit]=((g_psbt_pin[g_psbt_pin_digit]-'0'+9)%10)+'0'; psbtDrawSpendPin(); } }
+    if (pinAutoDue(g_psbt_pin_auto)) g_psbt_pin_confirm = true;   // 11gv (#96)
+    if (btn3.isPressed()) { if(!g_psbt_pin_confirm && !g_psbt_pin_auto){ g_psbt_pin[g_psbt_pin_digit]=((g_psbt_pin[g_psbt_pin_digit]-'0'+1)%10)+'0'; psbtDrawSpendPin(); } }
+    else if (btn1.isPressed()) { if(!g_psbt_pin_confirm && !g_psbt_pin_auto){ g_psbt_pin[g_psbt_pin_digit]=((g_psbt_pin[g_psbt_pin_digit]-'0'+9)%10)+'0'; psbtDrawSpendPin(); } }
     else if (!chDefer && btn4.isPressed()) {
-      if (g_psbt_pin_confirm){ g_psbt_pin_confirm=false; g_psbt_pin_digit=PIN_NEW_LEN-1; psbtDrawSpendPin(); }
+      if (g_psbt_pin_auto){ g_psbt_pin_auto=0; psbtDrawSpendPin(); }   // 11gv: BACK stops the wait
+        else if (g_psbt_pin_confirm){ g_psbt_pin_confirm=false; g_psbt_pin_digit=PIN_NEW_LEN-1; psbtDrawSpendPin(); }
       else if (g_psbt_pin_digit>0){ g_psbt_pin_digit--; psbtDrawSpendPin(); }
       else { psbtClearSpendPin(); return false; }   // 29 Oct 2026: BACK on the first digit cancels (was a hidden hold of DOWN)
     }
     else if (!chDefer && btn2.isPressed()) {
+      if (g_psbt_pin_auto) { g_psbt_pin_auto = 0; g_psbt_pin_confirm = true; }   // 11gv: a second ENTER in the wait submits at once
       if (!g_psbt_pin_confirm) {
-        if (++g_psbt_pin_digit==PIN_NEW_LEN){ g_psbt_pin_digit=PIN_NEW_LEN-1; g_psbt_pin_confirm=true; }
+        if (++g_psbt_pin_digit==PIN_NEW_LEN){ g_psbt_pin_digit=PIN_NEW_LEN-1; g_psbt_pin_auto=pinAutoStart(); }
         psbtDrawSpendPin();
       } else {
         return true;
@@ -3151,6 +3196,7 @@ static void btcSignMessageCore(uint32_t change, uint32_t index, const char* msg)
   // Confirm: the same scrollable sign screen as a Nostr event, so the whole
   // message can be read before anything is signed.
   snprintf(approvalLine1, sizeof approvalLine1, "Bitcoin message");
+  approvalExtrasClear();
   approvalBody[0] = 0;
   strncat(approvalBody, msg, APPROVAL_BODY_SZ - 1);
   {

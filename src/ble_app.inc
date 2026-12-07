@@ -27,6 +27,7 @@ bool chanc_ecdh(const uint8_t peer[65], uint8_t z[32]);
 bool chanc_mypub(uint8_t mine[65]);
 bool chanc_ready();
 #include "chan_key.h"
+#include "dup_tidy.h"   // 11hl (#107)
 static bool vaImportUsed();   // 11bf: vault_api.inc (included after this file): this life's import window was opened
 namespace ag {
 static chan::Key g_key;
@@ -38,6 +39,7 @@ static volatile uint32_t g_winUntil = 0;
 static volatile uint8_t g_ask = 0; static uint32_t g_askCode = 0; static uint8_t g_askId[chan::ID];
 // the request in progress per kind: its client and counter (the answer echoes them)
 static int g_fillCi = -1; static uint32_t g_fillCtr = 0;
+static int g_fillNextCi = -1; static uint32_t g_fillNextCtr = 0;   // 11fe: a FILL parked behind the running one
 static int g_ctapCi = -1; static uint32_t g_ctapCtr = 0;
 // item 4 LIST: one ask waiting for the life's loop (it reads the vault and asks
 // the owner); a yes lets the same app page on for 30 s without asking again.
@@ -106,14 +108,18 @@ static void err(int ci, uint32_t ctr, chan::Status s){ const uint8_t b = (uint8_
 // Check a request of any size (under the lock). Returns the client, or -1 after
 // answering why not. Same rules as chan::Key::process (mac, counter, ceiling).
 static int verify(const uint8_t* m, size_t n, chan::Req* r){
-  if(!chan::splitReq(m, n, r)){ g_key.sendErr(m[0], chan::S_NOT_PAIRED); return -1; }
+  // 11fg (bench 26 Nov: "request 0x39 refused (not paired, bad mac or replay)", and the
+  // app then said "This iPhone isn't paired"): which of the four it was. The first
+  // three answer "not paired" (the app forgets its key); a replay answers the floor.
+  if(!chan::splitReq(m, n, r)){ LOG_BOOT("[APP] request 0x%02X: not a request the KEY can read (%u bytes): answered not paired\n", m[0], (unsigned)n); g_key.sendErr(m[0], chan::S_NOT_PAIRED); return -1; }
   const int ci = g_key.find(r->id);
-  if(ci < 0){ g_key.sendErr(r->cmd, chan::S_NOT_PAIRED); return -1; }
+  if(ci < 0){ LOG_BOOT("[APP] request 0x%02X: from an app id the KEY does not know: answered not paired\n", r->cmd); g_key.sendErr(r->cmd, chan::S_NOT_PAIRED); return -1; }
   uint8_t mac[32];
   if(!chanc_hmac2(g_key.cl[ci].k, chan::KEYLEN, (const uint8_t*)"REQ", 3, m, n - chan::MAC, mac) || !chan::ctEq(mac, m + n - chan::MAC, chan::MAC)){
-    mbedtls_platform_zeroize(mac, sizeof mac); g_key.sendErr(r->cmd, chan::S_NOT_PAIRED); return -1; }
+    mbedtls_platform_zeroize(mac, sizeof mac); LOG_BOOT("[APP] request 0x%02X: a known app id, but the mac is wrong (%u bytes): answered not paired\n", r->cmd, (unsigned)n); g_key.sendErr(r->cmd, chan::S_NOT_PAIRED); return -1; }
   mbedtls_platform_zeroize(mac, sizeof mac);
-  if(r->ctr <= g_key.cl[ci].ctr){ uint8_t b[5] = { chan::S_REPLAY }; chan::put32(b + 1, g_key.cl[ci].ctr); g_key.reply(ci, chan::R_ERR, r->ctr, b, 5); return -1; }   // the floor: the app resyncs
+  if(r->ctr <= g_key.cl[ci].ctr){ LOG_BOOT("[APP] request 0x%02X: counter %lu not above the floor %lu (a replay, or the app's two parts out of step): answered the floor\n", r->cmd, (unsigned long)r->ctr, (unsigned long)g_key.cl[ci].ctr);
+    uint8_t b[5] = { chan::S_REPLAY }; chan::put32(b + 1, g_key.cl[ci].ctr); g_key.reply(ci, chan::R_ERR, r->ctr, b, 5); return -1; }   // the floor: the app resyncs
   if(r->ctr > g_key.cl[ci].hi){
     const uint32_t oldHi = g_key.cl[ci].hi; g_key.cl[ci].hi = r->ctr + chan::CTR_BLOCK;
     if(!save(g_key.cl, chan::MAX_CLIENTS)){ g_key.cl[ci].hi = oldHi; const uint8_t b = chan::S_STORAGE; g_key.reply(ci, chan::R_ERR, r->ctr, &b, 1); return -1; }
@@ -151,6 +157,13 @@ static void apiRequest(int ci, const chan::Req& r){
   int code = 500; String type, out;
   const uint32_t t0 = millis();
   uint8_t appId[chan::ID]; lock(); memcpy(appId, g_key.cl[ci].id, chan::ID); unlock();
+  // 11gu (#52 log, 11gl: the app's sign path ran at 80 MHz, host check 197 ms
+  // and verify 388 ms): the heavy calls (signing, NIP-04/44 encrypt and
+  // decrypt) get 240 MHz for 1.5 s. Polls and small reads stay at 80 MHz, so
+  // an open client does not hold the clock up all the time.
+  { const char* pp = path.c_str(); const size_t pl = strlen(pp);
+    const bool poll = pl >= 7 && !strcmp(pp + pl - 7, "/result");   // the result polls stay slow
+    if(!poll && (strstr(pp, "/api/sig") || strstr(pp, "sign") || strstr(pp, "crypt") || strstr(pp, "/api/nip") || !strcmp(pp, "/api/session"))) pwrHoldAtLeast(1500); }
   apiTunnelRun(meth == 0x02 ? HTTP_POST : HTTP_GET, path, query, hs, ha, hc, body, bn, &code, &type, &out, appId);   // 9l: which app client (issue #8)
   if(out.length() > chan::API_BODY_MAX){ code = 500; type = "application/json"; out = "{\"error\":\"answer_too_large\"}"; }
   const size_t on = out.length();
@@ -253,7 +266,10 @@ static void nudgeTick(){
   { const int8_t un = btbOn() ? 1 : 0;   // 11bx
     if(g_lockPrev >= 0 && un != g_lockPrev){
       g_lockPrev = un; g_lockChanged = true;
-      if(g_nudgeSec && g_nudgeCi >= 0 && blek::s_aSub){ LOG_BOOT("[APP] %s: nudging the app now\n", un ? "unlocked" : "locked"); nudgeNow(); }
+      // 11fx (bench 26 Nov: DMs took 1 to 10 s to hide after a lock): sent whether
+      // or not the app turned periodic nudges on (NUDGE_SET); a client that has
+      // spoken on this connection gets it, as nudgeNow's other callers do.
+      if(g_nudgeCi >= 0 && blek::s_aSub){ LOG_BOOT("[APP] %s: nudging the app now\n", un ? "unlocked" : "locked"); nudgeNow(); }
       return;
     }
     g_lockPrev = un; }
@@ -384,6 +400,8 @@ static void vaultRequest(int ci, uint8_t cmd, const chan::Req& r){
   answer(ci, chan::R_VAULT_PUT, r.ctr, b, 6, false);   // state 0: next chunk
 }
 static bool g_listHealth = false;   // 11s: LIST with health and ids
+static bool g_listDates = false;    // 11hq: and when each password entry was last updated (type 0x03)
+static bool g_listWebs = false;     // 11ht: and its other websites too (type 0x04, flags bit2)
 static int g_showIdx = -1; static uint32_t g_showAt = 0;   // 11s: SHOW: the entry index the life's loop should open
 // 11s: the breach check. No body: the prefixes still to check. With a body
 // [prefix 3][n u16][suffix 18 x n]: the bucket's suffixes, matched here.
@@ -443,20 +461,32 @@ static int showTake(){
 // so screens, limits and record handling are the same as /api/vault/pw/*.
 // One job at a time across all app installs; PW_RESULT answers only the install
 // that asked.
+// 11gx (issue #100): SHA-256 digests of the passwords GEN_PW handed out, RAM
+// only, so a PW_SAVE carrying one of them is stored as made on this KEY
+// (RK_ORIGIN_KEY) rather than the owner's own. The KEY decides by itself: no
+// flag from the app. Ten at most (the 10-a-minute limit), each good for 30
+// minutes and used once, and all forgotten on every lock (listForget).
+static uint8_t g_genDig[10][32]; static uint32_t g_genDigAt[10] = {0};
+static void genDigForget(){ mbedtls_platform_zeroize(g_genDig, sizeof g_genDig); memset(g_genDigAt, 0, sizeof g_genDigAt); }
+static void genDigOf(const char* pw, size_t n, uint8_t out[32]){ mbedtls_sha256((const unsigned char*)pw, n, out, 0); }
 struct PwJob {
-  uint8_t kind;                  // 1 save, 2 delete
+  uint8_t kind;                  // 1 save, 2 delete, 3 tidy duplicates (11hl, #107; n = extras when asked), 4 a website (11hs), 5 join two entries (11hs)
   bool edit;                     // save: an existing entry (id from LIST)
   int slot; uint8_t id8[8];      // save: the edited entry
   int n; int slots[chan::PW_DELETE_MAX]; uint8_t ids[chan::PW_DELETE_MAX][8];   // delete
   favilla::RkPass* e;            // save: PSRAM, wiped when taken or dropped
   bool keepPass, keepNote;
   bool keepOld;                  // 11bi: PW_SAVE flags bit0, a changed password keeps the old one as "<site> (old)"
+  bool keyMade;                  // 11gx (#100): the password matched a GEN_PW digest
   char site[favilla::RK_SITE_MAX + 1], user[favilla::RK_PW_FIELD_MAX + 1];      // what the screen shows
+  uint8_t op; char web[sitealso::HOST_MAX + 1];  // 11hs: kind 4, PW_ALSO (op, the website)
+  int slot2; uint8_t id2[8]; char site2[favilla::RK_SITE_MAX + 1];   // 11hs: kind 5, PW_MERGE (the other entry)
 };
 static volatile uint8_t g_pwqOn = 0;          // 1 queued for the loop, 2 the loop has it
 static PwJob g_pwq;                            // under the lock while queued
 static int g_pwqCi = -1; static uint32_t g_pwqAt = 0;
 static int g_pwResCi = -1; static uint8_t g_pwResState = chan::PW_NONE, g_pwResReason = 0; static uint8_t g_pwResId[8] = {0};
+static uint16_t g_pwResDeleted = 0;   // 11hl (#107): PW_RESULT's trailing count
 static void pwJobDrop(PwJob& j){ if(j.e){ favilla::rk_pw_wipe(j.e); free(j.e); j.e = nullptr; } mbedtls_platform_zeroize(&j, sizeof j); }
 // The loop takes the queued job (a copy; the queue is cleared). False: none.
 static bool pwJobTake(PwJob* out){
@@ -468,8 +498,8 @@ static bool pwJobTake(PwJob* out){
   return ok;
 }
 // The loop's verdict: state is a chan::PwState, reason a chan::Status for PW_FAILED.
-static void pwJobDone(uint8_t state, const uint8_t id8[8], uint8_t reason){
-  lock(); g_pwResState = state; g_pwResReason = reason; if(id8) memcpy(g_pwResId, id8, 8); else memset(g_pwResId, 0, 8); g_pwqOn = 0; unlock();
+static void pwJobDone(uint8_t state, const uint8_t id8[8], uint8_t reason, uint16_t deleted = 0){
+  lock(); g_pwResState = state; g_pwResReason = reason; if(id8) memcpy(g_pwResId, id8, 8); else memset(g_pwResId, 0, 8); g_pwResDeleted = deleted; g_pwqOn = 0; unlock();
 }
 static void pwAck(int ci, uint32_t ctr, uint8_t s){ answer(ci, chan::R_ACK, ctr, &s, 1, false); }
 // ---- 11bf (16 Nov 2026): import from another manager's export, VAULT mode -------
@@ -539,6 +569,80 @@ static uint8_t pwGate(){
   unlock();
   return busy ? chan::S_BUSY : chan::S_OK;
 }
+// 11ic (3 Dec 2026, #111): the sealed folder. The app sends one or two
+// challenges; the owner presses ENTER on the KEY; the G0 answers each under
+// K_folder (seed-derived, VAULT op FOLDER, v28); the app collects the answers
+// once with FOLDER_RESULT. g_foldOn: 0 nothing, 1 asked (the loop shows it),
+// 2 on the screen, 3 answers held for the app.
+static volatile uint8_t g_foldOn = 0; static uint8_t g_foldState = chan::FOLD_NONE, g_foldN = 0;
+static int g_foldCi = -1; static uint32_t g_foldAt = 0;
+static uint8_t g_foldCh[64], g_foldAns[64];
+static void foldWipeLocked(uint8_t st){ g_foldOn = 0; g_foldN = 0; g_foldState = st; mbedtls_platform_zeroize(g_foldCh, sizeof g_foldCh); mbedtls_platform_zeroize(g_foldAns, sizeof g_foldAns); }
+static void folderForget(){ lock(); if(g_foldOn != 2) foldWipeLocked(chan::FOLD_NONE); unlock(); }   // on lock; the screen ends on its own (it watches the PIN)
+static void folderOpenRequest(int ci, const chan::Req& r){
+  const uint8_t n = r.bodyLen ? r.body[0] : 0;
+  if((n != 1 && n != 2) || r.bodyLen != 1u + 32u * n){ pwAck(ci, r.ctr, chan::S_BAD_REQUEST); return; }
+  if(!g_pkPinHeld){ pwAck(ci, r.ctr, chan::S_LOCKED); return; }
+  if(!favilla::rk_ready() || !g0_folder_present()){ pwAck(ci, r.ctr, chan::S_NOT_HERE); LOG_BOOT("[FOLDER] refused: the G0 has no FOLDER (needs v28)\n"); return; }
+  if(impActive()){ pwAck(ci, r.ctr, chan::S_BUSY); return; }
+  lock();
+  const bool busy = g_foldOn == 1 || g_foldOn == 2;
+  if(!busy){ foldWipeLocked(chan::FOLD_ASKING); memcpy(g_foldCh, r.body + 1, 32u * n); g_foldN = n; g_foldCi = ci; g_foldAt = millis(); g_foldOn = 1; }
+  unlock();
+  pwAck(ci, r.ctr, busy ? chan::S_BUSY : chan::S_OK);
+  LOG_BOOT("[FOLDER] the app asks to open its sealed folder (%u challenge%s)%s\n", (unsigned)n, n == 1 ? "" : "s", busy ? ": BUSY, a folder question is up" : "");
+}
+static void folderResultRequest(int ci, const chan::Req& r){
+  if(r.bodyLen != 0){ pwAck(ci, r.ctr, chan::S_BAD_REQUEST); return; }
+  uint8_t b[2 + 64]; size_t bl = 1;
+  lock();
+  if(g_foldOn == 1 && millis() - g_foldAt > 90000UL) foldWipeLocked(chan::FOLD_TIMEOUT);   // never shown (the KEY sat in a menu)
+  if(g_foldOn == 3 && millis() - g_foldAt > 60000UL) foldWipeLocked(chan::FOLD_NONE);      // not collected in time
+  if(g_foldCi != ci && g_foldState != chan::FOLD_NONE){ b[0] = chan::FOLD_NONE; }           // another install's question
+  else {
+    b[0] = g_foldState;
+    if(g_foldState == chan::FOLD_DONE){ b[1] = g_foldN; memcpy(b + 2, g_foldAns, 32u * g_foldN); bl = 2 + 32u * g_foldN; foldWipeLocked(chan::FOLD_NONE); }   // given once
+    else if(g_foldState == chan::FOLD_REFUSED || g_foldState == chan::FOLD_TIMEOUT) foldWipeLocked(chan::FOLD_NONE);   // reported once
+  }
+  unlock();
+  const bool ok = answer(ci, chan::R_FOLDER, r.ctr, b, bl, true);
+  if(b[0] != chan::FOLD_ASKING) LOG_BOOT("[FOLDER] result to the app: %s%s\n", b[0] == chan::FOLD_DONE ? "answers (then wiped)" : b[0] == chan::FOLD_REFUSED ? "refused" : b[0] == chan::FOLD_TIMEOUT ? "timed out" : "nothing asked", ok ? "" : " (NOT sent)");
+  mbedtls_platform_zeroize(b, sizeof b);
+}
+// The life's loop: the question, on the home screen.
+static bool folderTick(uint32_t& lp){
+  if(g_foldOn == 3){   // held answers leave at a disconnect, a lock, or 60 s
+    bool drop = false; lock();
+    // 11if: the link, not the keyboard (blek::ready() needs a subscribed keyboard, off in App only)
+    if(g_foldOn == 3 && (millis() - g_foldAt > 60000UL || !g_pkPinHeld || !blek::s_conn)){ foldWipeLocked(chan::FOLD_NONE); drop = true; }
+    unlock(); if(drop) LOG_BOOT("[FOLDER] answers not collected: wiped\n");
+    return false;
+  }
+  if(g_foldOn != 1) return false;
+  uint8_t ch[64]; lock(); const uint8_t n = g_foldN; memcpy(ch, g_foldCh, sizeof ch); g_foldOn = 2; unlock();
+  if(!g_pkPinHeld){ lock(); foldWipeLocked(chan::FOLD_REFUSED); unlock(); mbedtls_platform_zeroize(ch, sizeof ch); return false; }
+  if(dimActive) idleDimWake();
+  pkAsk("SEALED FOLDER", "Open it?", "Your phone asks to open", "its sealed folder.", "DECLINE", "OPEN");
+  clearButtonPending();
+  bool yes = false, timedOut = false; const uint32_t t0 = millis();
+  for(;;){ pumpInputs(); btn3.poll(); btn4.poll(); pkSerialTick(); pkTripwire();
+    if(tickSleepGesture() || btn4.isPressed() || !g_pkPinHeld) break;
+    if(millis() - t0 > 60000UL){ timedOut = true; break; }
+    if(btn2.isPressed()){ yes = true; break; }   // a press (the owner's ruling, #111)
+    delay(10); }
+  uint8_t ans[64] = {0}; int rr = -100;
+  if(yes){ pkWorking("SEALED FOLDER", "Opening", "The signer answers.", nullptr);
+    rr = rkWithPin([&]()->int{ return favilla::rk_folder_answer(n, ch, ans); }, nullptr); }
+  lock();
+  if(yes && rr == 0 && g_pkPinHeld){ memcpy(g_foldAns, ans, 32u * n); g_foldState = chan::FOLD_DONE; g_foldOn = 3; g_foldAt = millis(); mbedtls_platform_zeroize(g_foldCh, sizeof g_foldCh); }
+  else foldWipeLocked(timedOut ? chan::FOLD_TIMEOUT : chan::FOLD_REFUSED);
+  unlock();
+  LOG_BOOT("[FOLDER] %s\n", yes ? (rr == 0 ? "opened: answers held for the app" : favilla::rk_err_name(rr)) : timedOut ? "nobody answered in 60 s" : "refused on the KEY");
+  mbedtls_platform_zeroize(ans, sizeof ans); mbedtls_platform_zeroize(ch, sizeof ch);
+  lp = millis();
+  return true;
+}
+static bool loginOf(const char* site, const char* user, int* slot, uint8_t id8[8], char* siteOut, size_t sCap, char* userOut, size_t uCap);   // 11hq, after DupScan
 static void pwSaveRequest(int ci, const chan::Req& r){
   uint8_t s = pwGate();
   if(s != chan::S_OK){ pwAck(ci, r.ctr, s); return; }
@@ -555,6 +659,23 @@ static void pwSaveRequest(int ci, const chan::Req& r){
             chan::parsePwSave(b, r.bodyLen, id8, e->site, e->user, e->pass, e->note, &flags);
   mbedtls_platform_zeroize(k, sizeof k); mbedtls_platform_zeroize(b, r.bodyLen); free(b);
   bool zero = true; for(int i = 0; i < 8; i++) if(id8[i]) zero = false;
+  // 11hq (2 Dec 2026, owner's ruling): one login per site and username. A new
+  // entry for a login the KEY already holds (the same site, any of its addresses,
+  // and the same username) changes that login instead: the newest password wins
+  // and the one before is kept as its old copy. The name stays unless the save
+  // brings the site's plain name; an empty username takes the login's.
+  bool same = false; char was[favilla::RK_SITE_MAX + 1] = "";
+  if(ok && zero && e->pass[0]){
+    int ms = -1; uint8_t mid[8]; char es[favilla::RK_SITE_MAX + 1], eu[favilla::RK_PW_FIELD_MAX + 1];
+    if(loginOf(e->site, e->user, &ms, mid, es, sizeof es, eu, sizeof eu)){
+      same = true; zero = false; memcpy(id8, mid, 8); flags |= chan::PW_KEEP_OLD;
+      snprintf(was, sizeof was, "%s", es);
+      char nm[loginqr::LQ_NAME_MAX]; loginqr::loginName(e->site, nm, sizeof nm);   // 11hr: the company's first name
+      if(strcmp(nm, e->site)) snprintf(e->site, sizeof e->site, "%s", es);
+      if(!e->user[0]) snprintf(e->user, sizeof e->user, "%s", eu);
+      mbedtls_platform_zeroize(eu, sizeof eu);
+    }
+  }
   const size_t sn = strlen(e->site), un = strlen(e->user), pn = strlen(e->pass), nn = strlen(e->note);
   int slot = -1;
   if(!ok) s = chan::S_BAD_REQUEST;
@@ -567,20 +688,30 @@ static void pwSaveRequest(int ci, const chan::Req& r){
   // new password; the save runs on the KEY (vaDoSave), which asks for the PIN if
   // the vault limit stops it, and only then fails.
   if(s != chan::S_OK){ favilla::rk_pw_wipe(e); free(e); pwAck(ci, r.ctr, s); LOG_BOOT("[APP] PW_SAVE refused: status %u\n", (unsigned)s); return; }
+  uint8_t pd[32] = {0}; if(pn) genDigOf(e->pass, pn, pd);   // 11gx (#100)
+  bool keyMade = false;
   lock();
-  if(g_pwqOn){ unlock(); favilla::rk_pw_wipe(e); free(e); pwAck(ci, r.ctr, chan::S_BUSY); return; }
+  if(g_pwqOn){ unlock(); mbedtls_platform_zeroize(pd, sizeof pd); favilla::rk_pw_wipe(e); free(e); pwAck(ci, r.ctr, chan::S_BUSY); return; }
+  if(pn) for(int i = 0; i < 10; i++){   // 11gx (#100): a password this KEY made with GEN_PW (used once, 30 minutes)
+    if(!g_genDigAt[i]) continue;
+    if(millis() - g_genDigAt[i] > 30UL * 60UL * 1000UL){ mbedtls_platform_zeroize(g_genDig[i], 32); g_genDigAt[i] = 0; continue; }
+    if(!memcmp(g_genDig[i], pd, 32)){ keyMade = true; mbedtls_platform_zeroize(g_genDig[i], 32); g_genDigAt[i] = 0; break; }
+  }
+  mbedtls_platform_zeroize(pd, sizeof pd);
   mbedtls_platform_zeroize(&g_pwq, sizeof g_pwq);
   g_pwq.kind = 1; g_pwq.edit = !zero; g_pwq.slot = slot; memcpy(g_pwq.id8, id8, 8); g_pwq.e = e;
-  g_pwq.keepPass = !zero && pn == 0; g_pwq.keepNote = !zero && nn == 0; g_pwq.keepOld = keepOld;
+  g_pwq.keepPass = !zero && pn == 0; g_pwq.keepNote = !zero && nn == 0; g_pwq.keepOld = keepOld; g_pwq.keyMade = keyMade;
   e->slot = -1;
   snprintf(g_pwq.site, sizeof g_pwq.site, "%s", e->site); snprintf(g_pwq.user, sizeof g_pwq.user, "%s", e->user);
-  g_pwqCi = ci; g_pwqAt = millis(); g_pwResCi = ci; g_pwResState = chan::PW_ASKING; g_pwResReason = 0; memset(g_pwResId, 0, 8);
+  g_pwqCi = ci; g_pwqAt = millis(); g_pwResCi = ci; g_pwResState = chan::PW_ASKING; g_pwResReason = 0; memset(g_pwResId, 0, 8); g_pwResDeleted = 0;
   g_pwqOn = 1;
   unlock();
   pwAck(ci, r.ctr, chan::S_OK);
   LOG_BOOT("[APP] PW_SAVE from the app: %s, %u + %u characters, password %s, note %s\n", zero ? "new entry" : "edit", (unsigned)sn, (unsigned)un,
            pn ? "new" : "kept", nn ? "new" : (zero ? "none" : "kept"));
+  if(same) LOG_BOOT("[APP] PW_SAVE: this login is already saved (as %s): changing it, not adding a copy\n", was);
   if(keepOld) LOG_BOOT("[APP] PW_SAVE: a change of password, the old one is kept as (old)\n");
+  if(keyMade) LOG_BOOT("[APP] PW_SAVE: the password is one GEN_PW made on this KEY: saved as made here\n");
 }
 static void pwDeleteRequest(int ci, const chan::Req& r){
   uint8_t s = pwGate();
@@ -600,7 +731,7 @@ static void pwDeleteRequest(int ci, const chan::Req& r){
   lock();
   if(g_pwqOn){ unlock(); pwAck(ci, r.ctr, chan::S_BUSY); return; }
   memcpy(&g_pwq, &j, sizeof j);
-  g_pwqCi = ci; g_pwqAt = millis(); g_pwResCi = ci; g_pwResState = chan::PW_ASKING; g_pwResReason = 0; memset(g_pwResId, 0, 8);
+  g_pwqCi = ci; g_pwqAt = millis(); g_pwResCi = ci; g_pwResState = chan::PW_ASKING; g_pwResReason = 0; memset(g_pwResId, 0, 8); g_pwResDeleted = 0;
   g_pwqOn = 1;
   unlock();
   pwAck(ci, r.ctr, chan::S_OK);
@@ -608,12 +739,166 @@ static void pwDeleteRequest(int ci, const chan::Req& r){
 }
 static void pwResultRequest(int ci, const chan::Req& r){
   if(r.bodyLen){ err(ci, r.ctr, chan::S_BAD_REQUEST); return; }
-  uint8_t b[10];
+  uint8_t b[12];
   lock();
-  if(g_pwResCi != ci){ b[0] = chan::PW_NONE; memset(b + 1, 0, 9); }
-  else { b[0] = g_pwResState; memcpy(b + 1, g_pwResId, 8); b[9] = g_pwResReason; }
+  if(g_pwResCi != ci){ b[0] = chan::PW_NONE; memset(b + 1, 0, 11); }
+  else { b[0] = g_pwResState; memcpy(b + 1, g_pwResId, 8); b[9] = g_pwResReason; b[10] = (uint8_t)g_pwResDeleted; b[11] = (uint8_t)(g_pwResDeleted >> 8); }   // 11hl: + deleted
   unlock();
   answer(ci, chan::R_ACK, r.ctr, b, sizeof b, false);
+}
+// ---- 11hl (1 Dec 2026, issue #107): tidy duplicates ------------------------------
+// 11hq (2 Dec 2026, owner's ruling): one login per site and username. One scan of
+// the password list (names and usernames the KEY already holds: no G0 call, no
+// password), planned by dup_tidy.h; the newest entry of a login wins. PSRAM,
+// freed by the destructor. Used by DUP_COUNT, DUP_GROUPS, DUP_TIDY, the loop's
+// tidy and PW_SAVE (findLogin).
+struct DupScan {
+  favilla::RkRow* rows = nullptr;
+  duptidy::Row* r = nullptr; duptidy::Plan* p = nullptr; int n = 0;
+  // rows only (no plan): enough for findLogin at a save
+  bool load(){
+    rows = (favilla::RkRow*)heap_caps_malloc(sizeof(favilla::RkRow) * favilla::RK_MAX, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    r = (duptidy::Row*)heap_caps_malloc(sizeof(duptidy::Row) * favilla::RK_MAX, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if(!rows || !r) return false;
+    n = favilla::rk_pw_rows(rows, favilla::RK_MAX);   // newest first
+    for(int i = 0; i < n; i++){
+      const favilla::RkRow& w = rows[i];
+      r[i].site = w.nameKnown ? w.site : nullptr; r[i].user = w.userKnown ? w.user : nullptr;
+      r[i].known = w.nameKnown && w.userKnown && !w.cut && !w.pending;
+      if(w.nameKnown && w.pending) r[i].known = true;   // "New entry N": the plan leaves it alone, not counted unknown
+      r[i].also = w.alsoKnown ? w.also : nullptr;       // 11hs: the login's other websites
+    }
+    return true;
+  }
+  bool run(){
+    if(!load()) return false;
+    p = (duptidy::Plan*)heap_caps_malloc(sizeof(duptidy::Plan), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if(!p) return false;
+    duptidy::plan(r, n, *p);
+    return true;
+  }
+  ~DupScan(){
+    if(rows){ mbedtls_platform_zeroize(rows, sizeof(favilla::RkRow) * favilla::RK_MAX); free(rows); }
+    if(p){ mbedtls_platform_zeroize(p, sizeof *p); free(p); }
+    free(r);
+  }
+};
+static bool loginOf(const char* site, const char* user, int* slot, uint8_t id8[8], char* siteOut, size_t sCap, char* userOut, size_t uCap){
+  DupScan d; if(!d.load()) return false;
+  const int i = duptidy::findLogin(d.r, d.n, site, user);
+  if(i < 0) return false;
+  *slot = d.rows[i].slot; memcpy(id8, d.rows[i].id8, 8);
+  snprintf(siteOut, sCap, "%s", d.rows[i].site); snprintf(userOut, uCap, "%s", d.rows[i].userKnown ? d.rows[i].user : "");
+  return true;
+}
+static void dupCountRequest(int ci, const chan::Req& r){
+  auto one = [&](uint8_t st){ uint8_t b[7] = { st, 0, 0, 0, 0, 0, 0 }; answer(ci, chan::R_DUP_COUNT, r.ctr, b, sizeof b, true); LOG_BOOT("[APP] DUP_COUNT from the app: status %u\n", (unsigned)st); };
+  if(!g_pkPinHeld){ one(chan::S_LOCKED); return; }
+  if(r.bodyLen){ one(chan::S_BAD_REQUEST); return; }
+  if(!favilla::rk_ready()){ one(chan::S_NOT_HERE); return; }
+  DupScan d; if(!d.run()){ one(chan::S_BUSY); return; }
+  const uint16_t e = (uint16_t)d.p->extras, c = (uint16_t)d.p->choices, u = (uint16_t)d.p->unknown;
+  uint8_t b[7] = { chan::S_OK, (uint8_t)e, (uint8_t)(e >> 8), (uint8_t)c, (uint8_t)(c >> 8), (uint8_t)u, (uint8_t)(u >> 8) };
+  answer(ci, chan::R_DUP_COUNT, r.ctr, b, sizeof b, true);
+  LOG_BOOT("[APP] DUP_COUNT from the app: %u extra copies of %d logins, %u names not read yet (of %d)\n", (unsigned)e, d.p->nGroups, (unsigned)u, d.n);
+}
+static void dupGroupsRequest(int ci, const chan::Req& r){
+  auto one = [&](uint8_t st){ uint8_t b[2] = { st, 0 }; answer(ci, chan::R_DUP_GROUPS, r.ctr, b, sizeof b, true); LOG_BOOT("[APP] DUP_GROUPS from the app: status %u\n", (unsigned)st); };
+  if(!g_pkPinHeld){ one(chan::S_LOCKED); return; }
+  if(r.bodyLen){ one(chan::S_BAD_REQUEST); return; }
+  if(!favilla::rk_ready()){ one(chan::S_NOT_HERE); return; }
+  // 11hq: no choices any more (the newest entry of a login wins): always no groups.
+  uint8_t b[2] = { chan::S_OK, 0 };
+  answer(ci, chan::R_DUP_GROUPS, r.ctr, b, sizeof b, true);
+  LOG_BOOT("[APP] DUP_GROUPS from the app: none (the newest entry of each login wins)\n");
+}
+static void dupTidyRequest(int ci, const chan::Req& r){
+  uint8_t s = pwGate();
+  if(s != chan::S_OK){ pwAck(ci, r.ctr, s); return; }
+  if(r.bodyLen){ pwAck(ci, r.ctr, chan::S_BAD_REQUEST); return; }
+  int extras = 0;
+  { DupScan d; if(!d.run()){ pwAck(ci, r.ctr, chan::S_BUSY); return; } extras = d.p->extras; }
+  if(!extras){ pwAck(ci, r.ctr, chan::S_NO_MATCH); LOG_BOOT("[APP] DUP_TIDY from the app: nothing to tidy\n"); return; }
+  PwJob j; memset(&j, 0, sizeof j); j.kind = 3; j.n = extras;
+  snprintf(j.site, sizeof j.site, extras == 1 ? "Delete 1 extra copy" : "Delete %d extra copies", extras);
+  snprintf(j.user, sizeof j.user, "%s", "Newest of each login stays");
+  lock();
+  if(g_pwqOn){ unlock(); pwAck(ci, r.ctr, chan::S_BUSY); return; }
+  memcpy(&g_pwq, &j, sizeof j);
+  g_pwqCi = ci; g_pwqAt = millis(); g_pwResCi = ci; g_pwResState = chan::PW_ASKING; g_pwResReason = 0; memset(g_pwResId, 0, 8); g_pwResDeleted = 0;
+  g_pwqOn = 1;
+  unlock();
+  pwAck(ci, r.ctr, chan::S_OK);
+  LOG_BOOT("[APP] DUP_TIDY from the app: %d extra copies, asking on the KEY\n", extras);
+}
+// ---- 11hs (2 Dec 2026, owner's ruling): one login, several websites ---------------
+// The row of the entry with this id (one locked read), or false.
+static bool rowOfId(const uint8_t id8[8], int* idxOut, favilla::RkRow* w){
+  const int i = favilla::rk_pw_index_of_id(id8);
+  if(i < 0 || !favilla::rk_pw_row(i, w) || memcmp(w->id8, id8, 8)) return false;
+  *idxOut = i; return true;
+}
+static void pwQueue(int ci, uint32_t ctr, PwJob& j, const char* what){
+  lock();
+  if(g_pwqOn){ unlock(); pwAck(ci, ctr, chan::S_BUSY); return; }
+  memcpy(&g_pwq, &j, sizeof j);
+  g_pwqCi = ci; g_pwqAt = millis(); g_pwResCi = ci; g_pwResState = chan::PW_ASKING; g_pwResReason = 0; memset(g_pwResId, 0, 8); g_pwResDeleted = 0;
+  g_pwqOn = 1;
+  unlock();
+  pwAck(ci, ctr, chan::S_OK);
+  LOG_BOOT("[APP] %s from the app: asking on the KEY\n", what);
+}
+// PW_ALSO, encrypted [op][id 8][wLen][website].
+static void pwAlsoRequest(int ci, const chan::Req& r){
+  uint8_t s = pwGate();
+  if(s != chan::S_OK){ pwAck(ci, r.ctr, s); return; }
+  if(r.bodyLen < 1 + 8 + 1 + 3 || r.bodyLen > 1 + 8 + 1 + sitealso::HOST_MAX){ pwAck(ci, r.ctr, chan::S_BAD_REQUEST); return; }
+  uint8_t b[1 + 8 + 1 + sitealso::HOST_MAX], k[chan::KEYLEN];
+  lock(); const bool known = ci >= 0 && ci < chan::MAX_CLIENTS && g_key.cl[ci].used; if(known) memcpy(k, g_key.cl[ci].k, sizeof k); unlock();
+  memcpy(b, r.body, r.bodyLen);
+  const bool dec = known && chan::encBody(chanc_hmac, k, chan::C_PW_ALSO, r.id, r.ctr, b, r.bodyLen);
+  mbedtls_platform_zeroize(k, sizeof k);
+  const uint8_t op = b[0]; const size_t wl = b[9];
+  if(!dec || (op != chan::ALSO_ADD && op != chan::ALSO_REMOVE) || 10 + wl != r.bodyLen){ mbedtls_platform_zeroize(b, sizeof b); pwAck(ci, r.ctr, chan::S_BAD_REQUEST); return; }
+  char raw[sitealso::HOST_MAX + 1]; memcpy(raw, b + 10, wl); raw[wl] = 0;
+  PwJob j; memset(&j, 0, sizeof j); j.kind = 4; j.op = op; memcpy(j.id8, b + 1, 8);
+  mbedtls_platform_zeroize(b, sizeof b);
+  char h[sitealso::HOST_MAX + 2];
+  if(!sitealso::host(raw, h, sizeof h)){ pwAck(ci, r.ctr, chan::S_BAD_REQUEST); LOG_BOOT("[APP] PW_ALSO refused: not a website\n"); return; }
+  snprintf(j.web, sizeof j.web, "%s", h);
+  favilla::RkRow* w = (favilla::RkRow*)heap_caps_malloc(sizeof(favilla::RkRow), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if(!w){ pwAck(ci, r.ctr, chan::S_BUSY); return; }
+  int idx = -1;
+  if(!rowOfId(j.id8, &idx, w) || !w->nameKnown || w->pending || duptidy::isOld(w->site)){ free(w); pwAck(ci, r.ctr, chan::S_NO_MATCH); return; }
+  uint8_t st = chan::S_OK;
+  if(w->alsoKnown){
+    if(op == chan::ALSO_ADD && sitealso::ownsName(w->site, w->also, h)) st = chan::S_EXISTS;
+    else if(op == chan::ALSO_ADD){ char t[favilla::RK_ALSO_MAX + 1]; snprintf(t, sizeof t, "%s", w->also); if(sitealso::add(w->site, t, sizeof t, h) == -2) st = chan::S_TOO_LONG; }
+    else if(!sitealso::has(nullptr, w->also, h)) st = chan::S_NO_MATCH;
+  }
+  j.slot = w->slot;
+  snprintf(j.site, sizeof j.site, "%s", w->site); snprintf(j.user, sizeof j.user, "%s", w->userKnown ? w->user : "");
+  mbedtls_platform_zeroize(w, sizeof *w); free(w);
+  if(st != chan::S_OK){ pwAck(ci, r.ctr, st); LOG_BOOT("[APP] PW_ALSO refused: status %u\n", (unsigned)st); return; }
+  pwQueue(ci, r.ctr, j, op == chan::ALSO_ADD ? "PW_ALSO (add a website)" : "PW_ALSO (remove a website)");
+}
+// PW_MERGE [id keep 8][id other 8].
+static void pwMergeRequest(int ci, const chan::Req& r){
+  uint8_t s = pwGate();
+  if(s != chan::S_OK){ pwAck(ci, r.ctr, s); return; }
+  if(r.bodyLen != 16 || !memcmp(r.body, r.body + 8, 8)){ pwAck(ci, r.ctr, chan::S_BAD_REQUEST); return; }
+  favilla::RkRow* w = (favilla::RkRow*)heap_caps_malloc(2 * sizeof(favilla::RkRow), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if(!w){ pwAck(ci, r.ctr, chan::S_BUSY); return; }
+  struct FreeW { favilla::RkRow* w; ~FreeW(){ mbedtls_platform_zeroize(w, 2 * sizeof(favilla::RkRow)); free(w); } } fw{w};
+  int ia = -1, ib = -1;
+  if(!rowOfId(r.body, &ia, &w[0]) || !rowOfId(r.body + 8, &ib, &w[1])){ pwAck(ci, r.ctr, chan::S_NO_MATCH); return; }
+  for(int k = 0; k < 2; k++) if(!w[k].nameKnown || w[k].pending || duptidy::isOld(w[k].site)){ pwAck(ci, r.ctr, chan::S_BAD_REQUEST); return; }
+  if(w[0].userKnown && w[1].userKnown && w[0].user[0] && w[1].user[0] && strcasecmp(w[0].user, w[1].user)){ pwAck(ci, r.ctr, chan::S_NOT_SAME); LOG_BOOT("[APP] PW_MERGE refused: two usernames, two accounts\n"); return; }
+  PwJob j; memset(&j, 0, sizeof j); j.kind = 5;
+  memcpy(j.id8, r.body, 8); j.slot = w[0].slot; memcpy(j.id2, r.body + 8, 8); j.slot2 = w[1].slot;
+  snprintf(j.site, sizeof j.site, "%s", w[0].site); snprintf(j.site2, sizeof j.site2, "%s", w[1].site);
+  snprintf(j.user, sizeof j.user, "%s", w[0].userKnown && w[0].user[0] ? w[0].user : w[1].userKnown ? w[1].user : "");
+  pwQueue(ci, r.ctr, j, "PW_MERGE (join two entries)");
 }
 // 11bi (issue #38): GEN_PW, iPhone AutoFill's "suggest a strong password". A
 // password to the site's rules from the KEY's generator (SE TRNG and ESP32 RNG,
@@ -650,6 +935,17 @@ static void genPwRequest(int ci, const chan::Req& r){
     mbedtls_platform_zeroize(seed, sizeof seed);
   }
   out[0] = s; out[1] = s == chan::S_OK ? (uint8_t)len : 0;
+  if(s == chan::S_OK){   // 11gx (#100): remember it was made here
+    uint8_t d[32]; genDigOf((const char*)out + 2, (size_t)len, d);
+    lock();
+    const uint32_t now = millis();
+    int at = -1; uint32_t oldestAge = 0;
+    for(int i = 0; i < 10 && at < 0; i++) if(!g_genDigAt[i]) at = i;   // an empty place first
+    if(at < 0) for(int i = 0; i < 10; i++){ const uint32_t age = now - g_genDigAt[i]; if(at < 0 || age > oldestAge){ at = i; oldestAge = age; } }   // else the oldest
+    memcpy(g_genDig[at], d, 32); g_genDigAt[at] = now ? now : 1;
+    unlock();
+    mbedtls_platform_zeroize(d, sizeof d);
+  }
   const bool sent = answer(ci, chan::R_GEN_PW, r.ctr, out, 2 + out[1], true);
   mbedtls_platform_zeroize(out, sizeof out); mbedtls_platform_zeroize(&R, sizeof R);
   LOG_BOOT("[APP] GEN_PW from the app: %s%s\n", s == chan::S_OK ? "made (not stored)" : s == chan::S_LOCKED ? "locked" : s == chan::S_BUSY ? "more than 10 a minute" :
@@ -752,6 +1048,64 @@ static void assessOneRequest(int ci, const chan::Req& r){
   LOG_BOOT("[APP] ASSESS_ONE from the app: %s%s\n", b[1] == 2 ? "prefix ready" : b[1] == 3 ? "verdict already known" : b[1] == 1 ? "opening it" :
            b[0] == chan::S_LOCKED ? "locked" : b[0] == chan::S_NO_MATCH ? "no such entry" : b[0] == chan::S_BUDGET ? "no record opens left" : "busy", sent ? "" : " (NOT sent)");
 }
+// ---- 11gm (issue #92): the app's account list cache -----------------------------
+// All three run on the app task: they read the record table and the site index
+// (RAM, under the records' lock) and never call the G0, so no screen and no wait
+// for the home screen.
+static constexpr size_t FIND_BODY = 1024;
+static void listCacheRequest(int ci, uint8_t cmd, const chan::Req& r){
+  const char* nm = cmd == chan::C_LIST_STATE ? "LIST_STATE" : cmd == chan::C_FIND ? "FIND" : "LIST_ANSWER";
+  const uint8_t rsp = cmd == chan::C_LIST_STATE ? chan::R_LIST_STATE : cmd == chan::C_FIND ? chan::R_FIND : chan::R_LIST_ANSWER;
+  auto one = [&](uint8_t st){ answer(ci, rsp, r.ctr, &st, 1, true); LOG_BOOT("[APP] %s from the app: status %u\n", nm, (unsigned)st); };
+  if(!g_pkPinHeld){ one(chan::S_LOCKED); return; }
+  if(cmd == chan::C_LIST_STATE){
+    if(r.bodyLen != 0){ one(chan::S_BAD_REQUEST); return; }
+    uint8_t st[32], b[17];
+    if(!favilla::rk_list_state(st)){ one(chan::S_BUSY); return; }   // the index key is not open yet
+    b[0] = chan::S_OK; memcpy(b + 1, st, 16);
+    const bool ok = answer(ci, rsp, r.ctr, b, sizeof b, true);
+    LOG_BOOT("[APP] LIST_STATE from the app: %02x%02x%02x%02x..., %s\n", st[0], st[1], st[2], st[3], ok ? "sent" : "NOT sent");
+    mbedtls_platform_zeroize(st, sizeof st); mbedtls_platform_zeroize(b, sizeof b);
+    return;
+  }
+  if(cmd == chan::C_LIST_ANSWER){
+    if(r.bodyLen != 32){ one(chan::S_BAD_REQUEST); return; }
+    uint8_t b[33];
+    if(!favilla::rk_list_answer(r.body, b + 1)){ one(chan::S_BUSY); return; }
+    b[0] = chan::S_OK;
+    const bool ok = answer(ci, rsp, r.ctr, b, sizeof b, true);
+    mbedtls_platform_zeroize(b, sizeof b);
+    LOG_BOOT("[APP] LIST_ANSWER from the app: %s\n", ok ? "sent" : "NOT sent");
+    return;
+  }
+  // FIND [sLen][site]
+  const size_t sl = r.bodyLen ? r.body[0] : 0;
+  bool okb = r.bodyLen == 1 + sl && sl >= 1 && sl <= chan::FIELD_MAX;
+  for(size_t i = 0; okb && i < sl; i++){ const uint8_t c = r.body[1 + i]; if(c < 0x20 || c > 0x7E) okb = false; }
+  if(!okb){ one(chan::S_BAD_REQUEST); return; }
+  char want[chan::FIELD_MAX + 1]; memcpy(want, r.body + 1, sl); want[sl] = 0;
+  favilla::RkRow* rows = (favilla::RkRow*)heap_caps_malloc(sizeof(favilla::RkRow) * favilla::RK_MAX, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  uint8_t* b = (uint8_t*)heap_caps_malloc(FIND_BODY, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if(!rows || !b){ free(rows); free(b); mbedtls_platform_zeroize(want, sizeof want); one(chan::S_BUSY); return; }
+  const int nr = favilla::rk_pw_rows(rows, favilla::RK_MAX);
+  size_t o = 3; int cnt = 0; bool loading = false, more = false;
+  for(int i = 0; i < nr; i++){
+    const favilla::RkRow& w = rows[i];
+    if(!w.nameKnown || w.pending){ if(!w.nameKnown) loading = true; continue; }
+    const int sc = sitealso::bestMatch(w.site, w.alsoKnown ? w.also : nullptr, want);   // 11hs: the name or one of its websites
+    if(sc < 1) continue;
+    const size_t a = strnlen(w.site, 255), u = w.userKnown ? strnlen(w.user, 255) : 0, n = 1 + 1 + a + 1 + u + 1 + 8 + 1;
+    if(o + n > FIND_BODY || cnt == 255){ more = true; break; }
+    b[o++] = 0x02; b[o++] = (uint8_t)a; memcpy(b + o, w.site, a); o += a; b[o++] = (uint8_t)u; memcpy(b + o, w.user, u); o += u;
+    b[o++] = w.health; memcpy(b + o, w.id8, 8); o += 8; b[o++] = (uint8_t)sc;
+    cnt++;
+  }
+  b[0] = chan::S_OK; b[1] = (uint8_t)((loading ? 0x01 : 0) | (more ? 0x02 : 0)); b[2] = (uint8_t)cnt;
+  const bool ok = answer(ci, rsp, r.ctr, b, o, true);
+  LOG_BOOT("[APP] FIND from the app (%u characters): %d match%s%s%s, %s\n", (unsigned)sl, cnt, cnt == 1 ? "" : "es", loading ? ", some names still loading" : "", more ? ", more than fit" : "", ok ? "sent" : "NOT sent");
+  mbedtls_platform_zeroize(rows, sizeof(favilla::RkRow) * favilla::RK_MAX); mbedtls_platform_zeroize(b, FIND_BODY); mbedtls_platform_zeroize(want, sizeof want);
+  free(rows); free(b);
+}
 // On the app task (blek::appTask): one whole message from the app.
 static void onMsg(const uint8_t* m, size_t n){
   if(n < 1) return;
@@ -769,7 +1123,10 @@ static void onMsg(const uint8_t* m, size_t n){
      cmd != chan::C_VAULT_INFO && cmd != chan::C_VAULT_GET && cmd != chan::C_VAULT_DONE && cmd != chan::C_VAULT_PUT &&
      cmd != chan::C_SHOW && cmd != chan::C_HEALTH && cmd != chan::C_ASSESS &&
      cmd != chan::C_PW_SAVE && cmd != chan::C_PW_DELETE && cmd != chan::C_PW_RESULT && cmd != chan::C_ASSESS_ONE &&
-     cmd != chan::C_IMPORT_BEGIN && cmd != chan::C_IMPORT_ITEM && cmd != chan::C_IMPORT_STATUS && cmd != chan::C_IMPORT_END && cmd != chan::C_GEN_PW && cmd != chan::C_CIPHER_DAY){ g_key.sendErr(cmd, chan::S_BAD_REQUEST); unlock(); return; }
+     cmd != chan::C_IMPORT_BEGIN && cmd != chan::C_IMPORT_ITEM && cmd != chan::C_IMPORT_STATUS && cmd != chan::C_IMPORT_END && cmd != chan::C_GEN_PW && cmd != chan::C_CIPHER_DAY && cmd != chan::C_TYPE_LOGIN &&
+     cmd != chan::C_LIST_STATE && cmd != chan::C_FIND && cmd != chan::C_LIST_ANSWER &&
+     cmd != chan::C_DUP_COUNT && cmd != chan::C_DUP_TIDY && cmd != chan::C_DUP_GROUPS && cmd != chan::C_PW_ALSO && cmd != chan::C_PW_MERGE &&
+     cmd != chan::C_FOLDER_OPEN && cmd != chan::C_FOLDER_RESULT){ g_key.sendErr(cmd, chan::S_BAD_REQUEST); unlock(); return; }
   chan::Req r; const int ci = verify(m, n, &r);
   unlock();
   if(ci < 0){ LOG_BOOT("[APP] request 0x%02X refused (not paired, bad mac or replay)\n", cmd); return; }
@@ -784,12 +1141,20 @@ static void onMsg(const uint8_t* m, size_t n){
   if(cmd == chan::C_PW_SAVE){ pwSaveRequest(ci, r); return; }          // 11ax: VAULT mode only (the PASSKEY life)
   if(cmd == chan::C_PW_DELETE){ pwDeleteRequest(ci, r); return; }
   if(cmd == chan::C_PW_RESULT){ pwResultRequest(ci, r); return; }
+  if(cmd == chan::C_FOLDER_OPEN){ folderOpenRequest(ci, r); return; }       // 11ic (#111): VAULT mode only (the PASSKEY life)
+  if(cmd == chan::C_FOLDER_RESULT){ folderResultRequest(ci, r); return; }
   if(cmd == chan::C_ASSESS_ONE){ assessOneRequest(ci, r); return; }    // 11ax: both lives, like ASSESS
   if(cmd == chan::C_IMPORT_BEGIN){ impBeginRequest(ci, r); return; }   // 11bf: VAULT mode only (the PASSKEY life)
   if(cmd == chan::C_IMPORT_ITEM){ impItemRequest(ci, r); return; }
   if(cmd == chan::C_IMPORT_STATUS){ impStatusRequest(ci, r); return; }
   if(cmd == chan::C_IMPORT_END){ impEndRequest(ci, r); return; }
-  if(cmd == chan::C_GEN_PW){ genPwRequest(ci, r); return; }           // 11bi: VAULT mode only (the PASSKEY life)
+  if(cmd == chan::C_GEN_PW){ genPwRequest(ci, r); return; }
+  if(cmd == chan::C_LIST_STATE || cmd == chan::C_FIND || cmd == chan::C_LIST_ANSWER){ listCacheRequest(ci, cmd, r); return; }
+  if(cmd == chan::C_DUP_COUNT){ dupCountRequest(ci, r); return; }     // 11hl (#107): VAULT mode only (the PASSKEY life)
+  if(cmd == chan::C_DUP_GROUPS){ dupGroupsRequest(ci, r); return; }
+  if(cmd == chan::C_DUP_TIDY){ dupTidyRequest(ci, r); return; }
+  if(cmd == chan::C_PW_ALSO){ pwAlsoRequest(ci, r); return; }     // 11hs: VAULT mode only
+  if(cmd == chan::C_PW_MERGE){ pwMergeRequest(ci, r); return; }   // 11hs   // 11gm (#92)           // 11bi: VAULT mode only (the PASSKEY life)
   if(cmd == chan::C_ASSESS){   // 11ab (issue #15): score up to [max] never-assessed entries now, as the PWA's Check all
     const bool in = g_nostrBtLife ? wallet.unlocked : g_pkPinHeld;
     if(!in){ err(ci, r.ctr, chan::S_LOCKED); return; }
@@ -828,22 +1193,39 @@ static void onMsg(const uint8_t* m, size_t n){
     if(!wallet.unlocked){ err(ci, r.ctr, chan::S_LOCKED); LOG_BOOT("[APP] request 0x%02X refused: the NOSTR PIN is not entered\n", cmd); return; }
     if(cmd == chan::C_NIP46){ nip46Request(ci, r); return; }
     if(cmd == chan::C_NIP46_POLL){ nip46Answer(ci, r.ctr, nullptr); return; }
-    uint8_t b[33 + 4 * 256]; const size_t n = btbInfo(b, sizeof b);
+    // 11hf (#91): body [flags 1], bit 0 = the app listens for bunker keys too.
+    // Then the answer goes on with [count 1][pubkey 32] per bunker key, and
+    // bunker links made in this Bluetooth life carry their own key. An older
+    // app sends no body and gets the old answer (it refuses trailing bytes).
+    const bool aware = r.bodyLen >= 1 && (r.body[0] & 1);
+    if(aware) g_btbBkAware = true;
+    uint8_t b[33 + 4 * 256 + 1 + 32 * BK_MAX]; size_t n = btbInfo(b, sizeof b);
+    int nk = 0;
+    if(aware && n + 1 <= sizeof b){
+      const size_t at = n++;
+      for(int i = 0; i < BK_MAX; i++) if(g_bk[i].used && n + 32 <= sizeof b){ memcpy(b + n, g_bk[i].pub, 32); n += 32; nk++; }
+      b[at] = (uint8_t)nk;
+    }
     const bool sent = answer(ci, chan::R_BUNKER_INFO, r.ctr, b, n, false);
-    LOG_BOOT("[APP] BUNKER_INFO: %u relay(s), %s\n", (unsigned)b[32], sent ? "sent" : "NOT sent");
+    LOG_BOOT("[APP] BUNKER_INFO: %u relay(s)%s, %s\n", (unsigned)b[32], aware ? (String(", ") + nk + " bunker key(s)").c_str() : "", sent ? "sent" : "NOT sent");
     return;
   }
-  if(cmd == chan::C_FILL){
+  if(cmd == chan::C_FILL || cmd == chan::C_TYPE_LOGIN){   // 11gk: TYPE_LOGIN takes the same slot and screens
+    const bool typeUsb = cmd == chan::C_TYPE_LOGIN;
     char site[chan::FIELD_MAX + 1], user[chan::FIELD_MAX + 1];
     uint8_t s = chan::S_BAD_REQUEST;
     if(chan::parseLogin(r.body, r.bodyLen, site, user)){
-      lock(); g_fillCi = ci; g_fillCtr = r.ctr; unlock();
-      s = blek::appFill(site, user);
-      if(s != chan::S_OK){ lock(); if(g_fillCi == ci && g_fillCtr == r.ctr) g_fillCi = -1; unlock(); }
+      // 11fe: the answer slot is set only once the ask is taken, so a refused one no
+      // longer clears the slot of the ask still on the KEY (it was set first, then
+      // cleared on busy, and the running ask could not answer). Every ask waits on a
+      // screen first, so nothing answers before the slot is set.
+      uint8_t how = 0;
+      s = blek::appFill(site, user, &how, typeUsb ? blek::RQ_MODE_TYPE_USB : blek::RQ_MODE_FILL);
+      if(s == chan::S_OK){ lock(); if(how == 2){ g_fillNextCi = ci; g_fillNextCtr = r.ctr; } else { g_fillCi = ci; g_fillCtr = r.ctr; } unlock(); }
     }
     mbedtls_platform_zeroize(site, sizeof site); mbedtls_platform_zeroize(user, sizeof user);
     answer(ci, chan::R_ACK, r.ctr, &s, 1, false);
-    LOG_BOOT("[APP] FILL from the app: %s\n", s == chan::S_OK ? "on the KEY" : "refused");
+    LOG_BOOT("[APP] %s from the app: %s\n", typeUsb ? "TYPE_LOGIN" : "FILL", s == chan::S_OK ? "on the KEY" : "refused");
     return;
   }
   if(cmd == chan::C_CTAP){
@@ -883,11 +1265,11 @@ static void onMsg(const uint8_t* m, size_t n){
     if(busy) err(ci, r.ctr, chan::S_BUSY); else LOG_BOOT("[APP] one-time code ask from the app (%u characters)\n", (unsigned)sl);
     return;
   }
-  // C_LIST [start hi][start lo]: the life's loop answers (listTick). 11s: a third byte, flags bit0 = password entries with health and id (type 0x02)
+  // C_LIST [start hi][start lo]: the life's loop answers (listTick). 11s: a third byte, flags bit0 = password entries with health and id (type 0x02); 11hq: bit1 as well = plus when each was last updated (type 0x03); 11ht: bit2 as well = plus its other websites (type 0x04)
   if(r.bodyLen != 2 && r.bodyLen != 3){ err(ci, r.ctr, chan::S_BAD_REQUEST); return; }
   lock();
   const bool busy = g_listOn;
-  if(!busy){ g_listCi = ci; g_listCtr = r.ctr; g_listStart = (uint16_t)((r.body[0] << 8) | r.body[1]); g_listAt = millis(); g_listOn = 1; g_listHealth = r.bodyLen == 3 && (r.body[2] & 1); }
+  if(!busy){ g_listCi = ci; g_listCtr = r.ctr; g_listStart = (uint16_t)((r.body[0] << 8) | r.body[1]); g_listAt = millis(); g_listOn = 1; g_listHealth = r.bodyLen == 3 && (r.body[2] & 1); g_listDates = g_listHealth && (r.body[2] & 2); g_listWebs = g_listDates && (r.body[2] & 4); }
   unlock();
   if(busy) err(ci, r.ctr, chan::S_BUSY);
   else LOG_BOOT("[APP] LIST from the app, from entry %u\n", (unsigned)((r.body[0] << 8) | r.body[1]));
@@ -901,12 +1283,13 @@ static void ctapTx(uint8_t cmd, const uint8_t* d, size_t n){
   if(cmd == fido::CMD_ERROR){ err(ci, ctr, chan::S_BUSY); return; }
 }
 // From the life's task: the answer to the app's FILL.
+static void fillPromote(){ lock(); g_fillCi = g_fillNextCi; g_fillCtr = g_fillNextCtr; g_fillNextCi = -1; unlock(); }   // 11fe
 static bool fillTx(uint8_t status, const char* user, const char* pass){
   lock(); const int ci = g_fillCi; const uint32_t ctr = g_fillCtr; g_fillCi = -1; unlock();
   if(ci < 0) return false;
   uint8_t b[3 + 2 * 128]; size_t n = 0;
   b[n++] = status;
-  if(status == 0 && user && pass){
+  if(status == 0 && user && pass && blek::s_req.fill == blek::RQ_MODE_FILL){   // 11gk: a TYPE_LOGIN answer never carries a login
     const size_t ul = strnlen(user, 128), pl = strnlen(pass, 128);
     b[n++] = (uint8_t)ul; memcpy(b + n, user, ul); n += ul;
     b[n++] = (uint8_t)pl; memcpy(b + n, pass, pl); n += pl;
@@ -936,24 +1319,31 @@ static bool listSend(int ci, uint32_t ctr, uint16_t start, int* totalOut = nullp
   if(!rows || !b || !a){ free(rows); free(b); free(a); listAnswer(ci, ctr, chan::S_CANCELLED); return false; }
   const int nr = favilla::rk_pw_rows(rows, favilla::RK_MAX);
   const int nk = favilla::rk_count();
-  int total = 0; for(int i = 0; i < nr; i++) if(rows[i].nameKnown && !rows[i].pending) total++;
-  // passkeys: count the ones that open (cached after the first page)
-  int pkOk = 0; for(int i = 0; i < nk; i++) if(favilla::rk_at(i, a) == favilla::RK_OK) pkOk++;
-  total += pkOk;
+  int pwN = 0; for(int i = 0; i < nr; i++) if(rows[i].nameKnown && !rows[i].pending) pwN++;
+  // 11ia (3 Dec 2026, bench: 8 to 15 s before the first page): passkeys are no
+  // longer all opened to count them before page one. Each first open costs a
+  // G0 door latch (about 1.5 s). The total counts every passkey record; one
+  // that will not open is left out when its page is built, so the list can end
+  // a little short of the total (the app stops on "more", not on the total).
+  // Pages of passwords never touch the passkeys, so the first pages go at once;
+  // the passkeys are opened when the list reaches them.
+  const int total = pwN + nk;
   size_t o = 4; int cnt = 0, idx = 0; bool more = false;
   auto put = [&](const uint8_t* e, size_t n)->bool{ if(o + n + 1 > LIST_BODY) return false; memcpy(b + o, e, n); o += n; cnt++; return true; };
-  uint8_t e[1 + 1 + favilla::RK_SITE_MAX + 1 + favilla::RK_PW_FIELD_MAX + 1 + 34 + 1 + favilla::RK_HANDLE_MAX];
+  uint8_t e[1 + 1 + favilla::RK_SITE_MAX + 1 + favilla::RK_PW_FIELD_MAX + 1 + 34 + 1 + favilla::RK_HANDLE_MAX + 1 + favilla::RK_ALSO_MAX];   // 11hs: room for a v3 row (health, id, date, websites)
   for(int i = 0; i < nr && !more; i++){
     const favilla::RkRow& w = rows[i];
     if(!w.nameKnown || w.pending) continue;
     if(idx++ < start) continue;
     const size_t sl = strnlen(w.site, 255), ul = w.userKnown ? strnlen(w.user, 255) : 0; size_t n = 0;
-    e[n++] = g_listHealth ? 0x02 : 0x00; e[n++] = (uint8_t)sl; memcpy(e + n, w.site, sl); n += sl; e[n++] = (uint8_t)ul; memcpy(e + n, w.user, ul); n += ul;
+    e[n++] = g_listWebs ? 0x04 : g_listDates ? 0x03 : g_listHealth ? 0x02 : 0x00; e[n++] = (uint8_t)sl; memcpy(e + n, w.site, sl); n += sl; e[n++] = (uint8_t)ul; memcpy(e + n, w.user, ul); n += ul;
     if(g_listHealth){ e[n++] = w.health; memcpy(e + n, w.id8, 8); n += 8; }   // 11s
+    if(g_listDates){ const uint32_t u = w.updated >= 1700000000u ? w.updated : 0; e[n++] = (uint8_t)u; e[n++] = (uint8_t)(u >> 8); e[n++] = (uint8_t)(u >> 16); e[n++] = (uint8_t)(u >> 24); }   // 11hq: 0 = no date known
+    if(g_listWebs){ const size_t al = w.alsoKnown ? strnlen(w.also, favilla::RK_ALSO_MAX) : 0; e[n++] = w.alsoKnown ? (uint8_t)al : 0xFF; memcpy(e + n, w.also, al); n += al; }   // 11ht: type 0x04 only (0x03 stays as 11hq made it): [aLen][websites], 0xFF = not known yet
     if(!put(e, n)) more = true;
   }
   for(int i = 0; i < nk && !more; i++){
-    if(favilla::rk_at(i, a) != favilla::RK_OK) continue;
+    if(favilla::rk_pk_row(i, a) != favilla::RK_OK) continue;   // 11ib: from the site index (no OPEN) once learnt; else opened, and learnt
     if(idx++ < start) continue;
     const size_t sl = strnlen(a->site, 255), ul = strnlen(a->name, 255); size_t n = 0;
     e[n++] = 0x01; e[n++] = (uint8_t)sl; memcpy(e + n, a->site, sl); n += sl; e[n++] = (uint8_t)ul; memcpy(e + n, a->name, ul); n += ul;
@@ -1098,7 +1488,7 @@ static bool otpTick(uint32_t& lp){
   freeAll(); done(); lp = millis();
   return true;
 }
-static void listForget(){ lock(); g_listOkCi = -1; g_listOkUntil = 0; unlock(); }
+static void listForget(){ lock(); g_listOkCi = -1; g_listOkUntil = 0; genDigForget(); unlock(); folderForget(); }   // 11gx: and the GEN_PW digests
 
 // The pairing screen's side.
 static void windowOpened(uint32_t ms){ lock(); hooks(); load(); g_key.windowOpened(); g_ask = 0; g_scanHave = false; mbedtls_platform_zeroize(g_scanExt, sizeof g_scanExt); mbedtls_platform_zeroize(g_scanNonce, sizeof g_scanNonce); g_winUntil = millis() + ms; unlock(); }
@@ -1125,6 +1515,6 @@ static bool forgetAll(){ lock(); hooks(); load(); bool ok = true; for(int i = 0;
   return ok; }
 // Registered at start-up: the Bluetooth module reaches the logic through these.
 static void init(){ lock(); hooks(); load(); unlock(); LOG_BOOT("[APP] app channel ready: %d app install%s paired%s\n", (int)g_count, g_count == 1 ? "" : "s", g_count ? " (raw Bluetooth sign-in paths shut)" : ""); }
-struct Reg { Reg(){ g_mx = xSemaphoreCreateMutexStatic(&g_mxBuf); g_pkLockHook = listForget; g_appForgetAllHook = forgetAll; /* 11ah: a wipe forgets the paired apps */ blek::s_appOnMsg = onMsg; blek::s_appCount = count; blek::s_appCtapTx = ctapTx; blek::s_appFillTx = fillTx; } };
+struct Reg { Reg(){ g_mx = xSemaphoreCreateMutexStatic(&g_mxBuf); g_pkLockHook = listForget; g_appForgetAllHook = forgetAll; /* 11ah: a wipe forgets the paired apps */ blek::s_appOnMsg = onMsg; blek::s_appCount = count; blek::s_appCtapTx = ctapTx; blek::s_appFillTx = fillTx; blek::s_reqPromote = fillPromote; } };
 static Reg s_reg;
 }  // namespace ag

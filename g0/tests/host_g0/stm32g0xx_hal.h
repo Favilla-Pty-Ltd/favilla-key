@@ -53,6 +53,15 @@ extern SCB_Type fake_scb; extern RNG_TypeDef fake_rng; extern MPU_Type fake_mpu;
 #define FLASH_ECCR_ECCD (1u << 31)
 #define FLASH_ECCR_ECCC (1u << 30)
 #define FLASH_OPTR_RDP_Msk 0xFFu
+/* v25 readout lock: option-byte programming and the option area itself */
+typedef struct { uint32_t OptionType, WRPArea, WRPStartOffset, WRPEndOffset, RDPLevel, USERType, USERConfig; } FLASH_OBProgramInitTypeDef;
+#define OPTIONBYTE_RDP 0x2u
+#define RDP_CLEAR_FLASH_ERRORS() ((void)0)
+extern uint32_t fake_ob_optr;         /* the programmed option word (loaded into FLASH->OPTR at a power-on) */
+extern int fake_ob_fail;              /* 1: the next OBProgram returns HAL_ERROR */
+extern int fake_ob_writes;            /* option programs done, for the tests */
+#define FAV_OB_OPTR_PTR (&fake_ob_optr)
+#define FAV_IMG_LEN() 0x4000u         /* the harness hashes the first 16 KB of its fake flash */
 
 #define RCC_CSR_PWRRSTF (1u << 27)
 #define RCC_CSR_PINRSTF (1u << 26)
@@ -157,6 +166,9 @@ HAL_StatusTypeDef HAL_FLASH_Unlock(void);
 HAL_StatusTypeDef HAL_FLASH_Lock(void);
 HAL_StatusTypeDef HAL_FLASH_Program(uint32_t type, uint32_t addr, uint64_t data);
 HAL_StatusTypeDef HAL_FLASHEx_Erase(FLASH_EraseInitTypeDef *e, uint32_t *err);
+HAL_StatusTypeDef HAL_FLASH_OB_Unlock(void);
+HAL_StatusTypeDef HAL_FLASH_OB_Lock(void);
+HAL_StatusTypeDef HAL_FLASHEx_OBProgram(FLASH_OBProgramInitTypeDef *ob);
 static inline HAL_StatusTypeDef HAL_RCC_OscConfig(RCC_OscInitTypeDef *o) { (void)o; return HAL_OK; }
 static inline HAL_StatusTypeDef HAL_RCC_ClockConfig(RCC_ClkInitTypeDef *c, uint32_t l) { (void)c; (void)l; return HAL_OK; }
 static inline HAL_StatusTypeDef HAL_RCCEx_PeriphCLKConfig(RCC_PeriphCLKInitTypeDef *p) { (void)p; return HAL_OK; }

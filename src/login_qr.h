@@ -154,6 +154,10 @@ inline void savedName(const char* host, char* out, size_t cap){
   const char* r = (ip || k < 2 || m < 0) ? h : lab[m];
   snprintf(out, cap, "%s", r);
 }
+// 11hr's built-in list of one company's domains was taken out in 11hs (owner's
+// ruling): a login's other websites are now the owner's, kept on the login
+// itself (site_also.h). loginName stays for the callers: the registrable name.
+inline void loginName(const char* host, char* out, size_t cap){ savedName(host, out, cap); }
 inline int siteMatch(const char* saved, const char* want){
   char a[LQ_NAME_MAX], b[LQ_NAME_MAX];
   norm(saved, a, sizeof a); norm(want, b, sizeof b);

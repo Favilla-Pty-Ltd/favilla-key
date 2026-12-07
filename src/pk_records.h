@@ -39,6 +39,7 @@ constexpr uint8_t RK_KIND_PASSWORD = 2;   // phase 4 (Vault spec 7f): held, merg
 
 constexpr size_t RK_PW_FIELD_MAX = 128;   // username, password and note, each (Vault spec 7f)
 constexpr size_t RK_PT_MAX       = 431;   // the G0's largest plaintext (VLT_PT_MAX)
+constexpr size_t RK_ALSO_MAX     = 160;   // 11hs: a login's other websites, as text (site_also.h ALSO_MAX)
 
 struct RkAcct {
   int      slot;
@@ -60,6 +61,7 @@ struct RkPass {
   char     user[RK_PW_FIELD_MAX + 1];
   char     pass[RK_PW_FIELD_MAX + 1];
   char     note[RK_PW_FIELD_MAX + 1];
+  char     also[RK_ALSO_MAX + 1];   // 11hs: the login's other websites, space separated ("" none); sealed after the dates
 };
 
 enum {
@@ -91,7 +93,11 @@ int         rk_room(const char* site, size_t siteN, const uint8_t* handle, size_
 // Settings page: the i-th record in slot order (opens it if not cached), and
 // its slot without opening it (to delete a record that cannot be opened).
 int         rk_at(int i, RkAcct* out);   // the i-th PASSKEY record (passwords are skipped)
+int         rk_pk_row(int i, RkAcct* out);   // 11ib: the same for the shared list, from the site index when it holds it all (no OPEN)
 int         rk_slot_at(int i);
+// 11fc: the i-th passkey's site, name and display name for the Passkeys page: from the
+// site index after an unlock (no OPEN), else one OPEN (which teaches the index). slotOut: its slot.
+int         rk_pk_label(int i, char* site, size_t siteCap, char* name, size_t nameCap, char* disp, size_t dispCap, int* slotOut);
 int         rk_delete(int slot);
 constexpr int RK_UB_MAX = 16;   // usernames book (4 Nov 2026): the owner's own list for the New password picker
 int         rk_ub_list(char (*out)[RK_PW_FIELD_MAX + 1], int max);   // sealed with K_IDX; -1 = the index key is not open
@@ -116,6 +122,10 @@ bool        rk_save_room(int saves, int opens);   // enough for that many saves 
 struct RkLimit { int now, next, openLeft, tagLeft, refills, refillsMax; };   // left: -1 = no limit
 int         rk_limit_read(RkLimit* o);
 int         rk_limit_set(uint8_t lim, RkLimit* o);   // straight after a right g0_uv_check (nothing in between)
+// v25: the readout lock, VAULT op RDPLOCK. Straight after a right g0_uv_check, as rk_limit_set.
+// out[0] = the G0's result (0 written, 0xE4 not higher, 0xE5 write failed, 0xE6 no read-back),
+// out[1] = RDP byte now, out[2] = RDP byte from the next power-on.
+int         rk_rdp_lock(uint8_t level, uint8_t out[3]);
 const char* rk_err_name(int e);
 size_t      rk_utf8_cut(const char* s, size_t n, size_t max);   // largest length <= max that ends on a character boundary
 // Phase 3 (2 Nov 2026): relay backup. The body is the sealed records exactly
@@ -139,7 +149,11 @@ int         rk_pw_slot_at(int i);              // slot of the i-th entry, withou
 int         rk_pw_open(int i, RkPass* out);    // the i-th entry, opened (one OPEN, never cached)
 // RK_OK, or RK_E_SIZE if the fields cannot be sealed together (an empty
 // site or password, a field over RK_PW_FIELD_MAX, or more than RK_PT_MAX in all).
-int         rk_pw_check(size_t siteN, size_t userN, size_t passN, size_t noteN);
+int         rk_pw_check(size_t siteN, size_t userN, size_t passN, size_t noteN, size_t alsoN = 0);   // 11hs: + the other websites
+// 11hs: the i-th entry's other websites from the sealed site index (no G0 call).
+// False when not known yet (the entry has not been saved or opened since its
+// index entry was made, e.g. after a restore: the next OPEN learns them).
+bool        rk_pw_also(int i, char* out, size_t cap);
 // Save an entry. in->slot >= 0 and a password there: that entry is replaced
 // (an edit, the id is kept). Otherwise the same site and username replaces
 // the old entry, or a new one is added. created 0: set to now. On RK_OK,
@@ -169,10 +183,21 @@ int         rk_pw_import_window(int* sealsLeft, int* tagsLeft);
 // rk_forget_cache (every lock) wipes it and the names. Saves and deletes keep
 // the index current; a LABEL heals any entry that is missing or out of date.
 constexpr size_t RK_IDX_SITE = 64;
+constexpr size_t RK_IDX_USER = 64;   // 11ey: usernames up to this long ride in the index too (longer: read by LABEL)
 uint32_t    rk_lock_epoch();                                  // read before an unwrap, hand to rk_idx_open
 int         rk_idx_open(const uint8_t k[32], uint8_t gen, uint32_t epoch);   // names now known, or -1 (also if the KEY locked since epoch was read)
 bool        rk_idx_have_key();
 bool        rk_idx_get_key(uint8_t out[32]);                 // for wrapping it under another SE key
+// 11gm (issue #92): the app's account list cache. Both need the site index key
+// (VAULT PIN in, index open); false otherwise.
+// rk_list_state: HMAC-SHA256(K_IDX, "FAVILLA-LIST-STATE-v1" || every used slot's
+// slot u16, clear header (id, updated, kind, tag) and health, with whether its
+// name and username are known). Any save, delete, import, restore, rename,
+// health change, or a name finishing loading changes it; a new setup's K_IDX
+// changes it too.
+bool        rk_list_state(uint8_t out[32]);
+// rk_list_answer: HMAC-SHA256(K_IDX, "FAVILLA-LIST-ANSWER-v1" || challenge 32).
+bool        rk_list_answer(const uint8_t challenge[32], uint8_t out[32]);
 void        rk_idx_batch(bool on);                           // an import: one write at the end (and when turned off)
 void        rk_idx_flush();                                  // write pending changes now (labels heal in RAM until then)
 constexpr size_t RK_IDX_WRAP = 64;                           // IV16 || AES(key, K_IDX)32 || check value16
@@ -183,7 +208,7 @@ bool        rk_idx_kcv_ok(const uint8_t k[32], const uint8_t kcv16[16]);
 void        rk_idx_wrap_del(char which);
 bool        rk_pw_site(int i, char* out, size_t cap, bool* pending, bool* cut);   // full name from a label, else the index's; false = not known yet
 bool        rk_pw_site_known(int i);
-struct RkRow { int slot; uint8_t id8[8]; char site[RK_SITE_MAX + 1]; char user[RK_PW_FIELD_MAX + 1]; bool nameKnown, userKnown, pending, cut; uint8_t health; };
+struct RkRow { int slot; uint8_t id8[8]; char site[RK_SITE_MAX + 1]; char user[RK_PW_FIELD_MAX + 1]; bool nameKnown, userKnown, pending, cut; uint8_t health; uint32_t updated; char also[RK_ALSO_MAX + 1]; bool alsoKnown; };   // 11hq: updated = the clear header's time (a Unix time once the KEY knew the date, else a count)
 // ---- 11s (10 Nov 2026, Josh): password health ---------------------------------
 // One byte per entry, kept in the clear in nvs_vault beside the record (keyed by
 // the entry's id, so a reused slot never inherits it). Computed when the KEY
@@ -230,6 +255,9 @@ int         rk_health_prefix_of(int slot, uint8_t prefix[3]);
 int         rk_pw_index_of_id(const uint8_t id8[8]);   // the index of the entry with this id, -1 if none
 int         rk_health_unseen();                        // entries with no hash in RAM and no breach verdict (what the backfill still has to open)
 int         rk_pw_rows(RkRow* out, int max);
+// 11hl (issue #107): per slot, a number shared by entries whose passwords are
+// identical (the RAM SHA-1s of the reuse check); -1 when not in RAM yet.
+void        rk_pw_hash_classes(const int* slots, int n, int* cls);
 // ---- 11aa (11 Nov 2026, Josh): site recovery codes (kind 4) ---------------------
 // One record per site: [sLen][site][uLen][user][n][used lo][used hi][len][code]...
 // sealed by the G0 like a password (the ESP32 holds nothing in the clear but the
@@ -266,6 +294,10 @@ int         rk_totp_linked_pw(int totpSlot);            // the password slot it 
 int         rk_pw_totp_slot(int pwSlot);                // the code slot linked to this password, -1 if none
 int         rk_totp_rows(RkTotp* out, int max);              // site and account by LABEL (cached), oldest first
 int         rk_totp_code(int slot, uint64_t unixTime, uint32_t* code, uint8_t* digits, uint8_t* period = nullptr);   // one OPEN from the sitting's budget
+// #111 (3 Dec 2026): the sealed folder's answers. n is 1 or 2; out gets n x 32. The G0 (v28) answers
+// under K_folder, derived from the seed, so a KEY restored from its words gives the same answers.
+// PASSKEY life only, no budget. RK_E_NOVAULT on a G0 older than v28.
+int         rk_folder_answer(uint8_t n, const uint8_t* challenges, uint8_t* out);
 int         rk_totp_find(const char* site, size_t n, int* slots, int max);   // slots whose site matches (by the label, no OPEN)   // every password row, newest first, in one lock (the phone's list)
 bool        rk_pw_row(int i, RkRow* out);   // one locked read: slot and id always; the name (index or label) and username (label) when known
 int         rk_label_left();     // LABELs left this life as last reported by the G0 (-1 unknown)

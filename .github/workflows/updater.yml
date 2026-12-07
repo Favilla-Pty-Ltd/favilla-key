@@ -1,0 +1,48 @@
+# Favilla KEY Updater: tests on Linux, the Windows one-file program on Windows.
+# The .exe is an artifact of each run (Actions > this run > FavillaKeyUpdater-windows).
+# It carries tools/flasher/favilla_sb_pub.pem when that file is in the repo (the
+# Secure Boot PUBLIC key, never the private one); without it the program refuses
+# Favilla releases, because it cannot check them.
+name: updater
+on:
+  push:
+    paths: ["tools/flasher/**", ".github/workflows/updater.yml"]
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r tools/flasher/requirements.txt
+      - run: python tools/flasher/test_updater.py
+  windows:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r tools/flasher/requirements.txt pyinstaller==6.11.1
+      - name: Build FavillaKeyUpdater.exe
+        shell: pwsh
+        run: |
+          $extra = @()
+          if (Test-Path tools/flasher/favilla_sb_pub.pem) { $extra += @("--add-data", "tools/flasher/favilla_sb_pub.pem;.") }
+          pyinstaller --onefile --windowed --name FavillaKeyUpdater --icon tools/flasher/assets/ember.ico --add-data "tools/flasher/assets;assets" --hidden-import updater_window --paths tools/flasher --collect-all esptool --collect-all espsecure --collect-all espefuse @extra tools/flasher/favilla_updater.py
+      - name: Self-test the built program
+        shell: pwsh
+        run: |
+          $p = Start-Process dist/FavillaKeyUpdater.exe -ArgumentList "--selftest" -Wait -PassThru
+          Get-Content updater-selftest.txt
+          if ($p.ExitCode -ne 0) { exit 1 }
+      - name: sha256
+        shell: pwsh
+        run: (Get-FileHash dist/FavillaKeyUpdater.exe -Algorithm SHA256).Hash | Tee-Object dist/FavillaKeyUpdater.exe.sha256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FavillaKeyUpdater-windows
+          path: |
+            dist/FavillaKeyUpdater.exe
+            dist/FavillaKeyUpdater.exe.sha256.txt

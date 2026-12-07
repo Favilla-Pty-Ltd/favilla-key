@@ -70,6 +70,7 @@
 #include "freertos/semphr.h"
 #include "pk_records.h"                // 2 Nov 2026: RkAcct (passwordless passkey records)
 
+bool favillaRandom(uint8_t* out, size_t n);   // main.cpp (11as): SE051 TRNG + ESP32 RNG, fails closed
 namespace fido {
 
 static const uint8_t AAGUID_DEV[16] = { 0xbb,0x64,0x54,0xdd,0xa9,0xa3,0x49,0x8b,0xb9,0xf9,0x7a,0x77,0xd7,0x69,0x9c,0xf7 };
@@ -773,7 +774,7 @@ static void doMakeCredential(uint32_t cid, const uint8_t* d, size_t n) {
   keepalive(cid, KA_PROCESSING);
   uint32_t obj = SLOT_OBJ_BASE + slot; uint8_t pub[65]; uint16_t sw = 0; uint32_t t0 = millis();
   if (!g_be.keygen(obj, pub, &sw) || pub[0] != 0x04) { sendStatus(cid, ST_OTHER); Serial.printf("[FIDO] keygen failed SW %04X\n", sw); return; }
-  uint8_t credId[16]; esp_fill_random(credId, 16);
+  uint8_t credId[16]; if (!::favillaRandom(credId, 16)) { sendStatus(cid, ST_OTHER); Serial.println("[FIDO] makeCredential: no randomness from the SE"); return; }   // 11gt (#88 N6)
   // authData = rpIdHash | flags UP+AT | signCount 0 | AAGUID | credIdLen | credId | COSE EC2 key
   uint8_t ad[160]; size_t an = 0;
   memcpy(ad, rpIdHash, 32); an = 32; ad[an++] = (uint8_t)(0x41 | (uv ? 0x04 : 0)); ad[an++] = 0; ad[an++] = 0; ad[an++] = 0; ad[an++] = 0;   // UP+AT, UV when verified

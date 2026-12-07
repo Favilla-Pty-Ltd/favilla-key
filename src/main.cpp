@@ -25,6 +25,7 @@
 
 #include <Arduino.h>
 #include <esp_system.h>   // esp_reset_reason() for the two-door cold-boot fork
+#include "fav_wipe.h"      // 11ev (#77): wipes the compiler cannot drop
 #include "secp256k1.h"
 
 #include <time.h>
@@ -106,7 +107,7 @@ static void runPasskeysNostr();  // 2 Nov 2026 (2b): the same entry in the NOSTR
 #include "icon_data.h"
 #include "esp_app_desc.h"
 #ifndef FAVILLA_BENCH_DROP
-#define FAVILLA_BENCH_DROP "11et"   // the bench drop name, printed at boot ([BUILD] line)
+#define FAVILLA_BENCH_DROP "11if"   // the bench drop name, printed at boot ([BUILD] line)
 const char g_fwDrop[] = FAVILLA_BENCH_DROP;   // 8y: for ble_kbd.h (included earlier)
 #endif
 #include "vchan_hid.h"   // 4 Nov 2026 (Vault phase 5 stage 2 PROBE): the Favilla channel for the extension (WebHID); envs favilla_key_fido_vchan and favilla_key_fido_pmv
@@ -146,6 +147,7 @@ static const char FAVILLA_ICON_SVG[] PROGMEM =   // byte-identical to favillakey
 #include "fonts_brand.h"   // 4 Oct 2026: Archivo 700/300 @ 28 px for the Entropy Ember wordmark (brand kit)
 #include "bip39.h"
 #include "bip84.h"
+#include "nostr_key.h"   // 11fo: the standard NIP-06 path, and the pre-Dec 2026 one for restore only
 #include "ur_psbt.h"   // V22: airgap Bitcoin — UR (crypto-psbt) decode/encode + finalize
 #include <esp_task_wdt.h>
 #include <esp_heap_caps.h>      // heap_caps_get_largest_free_block — TLS/camera contiguity logging
@@ -155,6 +157,8 @@ static const char FAVILLA_ICON_SVG[] PROGMEM =   // byte-identical to favillakey
 void pwrBoost();    // 240MHz — use for CIPHER, signing, heavy HTTP
 void pwrBoostHold(uint32_t ms);   // 240 MHz that screens' pwrIdle() cannot drop until ms pass
 void pwrHoldEnd();
+void pwrHoldAtLeast(uint32_t ms);   // 11gl: 240 MHz for at least ms more, never shortening a hold already set
+void pressBoost();   // 11ez: 240 MHz for PRESS_BOOST_MS after every press the screens take
 void pwrIdleSafetyNet();
 void hapticStandbyTick();
 void tryOfflineLightSleep();
@@ -180,6 +184,8 @@ void pmHoldWakeTag(const char* tag);     // hold off light sleep (camera/signing
 void pmReleaseWakeTag(const char* tag);  // release the hold
 int  pmHoldsText(char* out, size_t n);   // the tags up now, for the screen
 #define pmHoldWake()    pmHoldWakeTag(__func__)
+void pmLabHold();                        // 11ho: the lab pages' own no-light-sleep lock, never released (leaving restarts)
+int  pmLabHoldState();                   // 11ho: 1 held, 0 not, -1 no light-sleep framework
 #define pmReleaseWake() pmReleaseWakeTag(__func__)
 // 10q (9 Nov 2026, Josh: on battery the pairing scan hung, then showed a frame
 // every 5 s; faster with the cable in). Two faults:
@@ -246,6 +252,7 @@ void runHapticCalPage();
 void runHapticTestPage();
 void loadSigningMode();
 bool signingModeAutoApprove(int);
+bool signingModeAutoApproveHash(int);   // 11ev (#76): hash-only requests auto-sign in Auto mode only
 void dispAutoSigning(const char*);
 void handleApiUnlock();
 void handleApiLock();
@@ -283,7 +290,7 @@ extern volatile bool scanApiPending; // V21.1: true only for PWA-API scans; devi
 static const char* bunkerRelayForIdx(int idx);
 extern volatile uint32_t pwaHelloAt;
 extern volatile bool     pwaHelloPaired;
-void dispPairAddHome();
+void dispPairAddHome(bool paired);
 
 // ── V21.1 HEAP DIAGNOSTICS (strip before ship) ──────────────────────────────
 // Prints internal-RAM picture at a labeled checkpoint so we can see exactly
@@ -344,6 +351,7 @@ void runDeviceMenu();
 #ifdef FAVILLA_RF_TEST
 void runRfTest();
 void runEmcTests();
+void runLabMode();
 void cameraStart();            // defined after the EMC page
 void dispPreview(bool airgap); // defined after the EMC page (default arg lives on the definition)
 #endif
@@ -412,6 +420,7 @@ static void rceRunDec_serial(const char* pin);   // serial "rce dec <pin>" (rce_
 static void runRamTest();               // ram_test.h (bench env only)
 static bool emberBenchSerial(const String& line);   // ember_bench.inc (bench env only, 28 Oct 2026)
 static void ramTestBootCheck();         // ram_test.h: runs in setup() after the scrub
+void memScanSerial(char* words);        // memscan.h: `mem scan <words>` (bench env only, 11fk)
 #endif
 #ifdef FAVILLA_EMBERWILL   // 11cd (issue #40 C11): Emberwill ships as BETA; its own switch, on in release and bench builds (g0_signer.h)
 static void emwTick();                  // ember_mvp.inc: Emberwill owner/heir loop (bench env only, 28 Oct 2026)
@@ -725,6 +734,16 @@ void blLoad(){ Preferences p; if(p.begin("device", true, NVSPART_SEC)){ uint8_t 
 void blSave(){ Preferences p; if(p.begin("device", false, NVSPART_SEC)){ p.putUChar("bl", blLevel); p.end(); } }
 static bool dimActive=false;       // true while the screen is faded out
 static unsigned long dimSuppressUntil=0;  // brief guard after a wake
+// 11gv: millis() wraps after 49.7 days (a bunker on USB power can stay up that
+// long). A plain `millis() < until` set just before the wrap would hold for 49
+// days; this compares the difference instead. An unset 0 is never pending, and
+// a deadline is cleared the first time it is seen to have passed, so an old one
+// can never read as pending again 24.8 days later (callers check often).
+static inline bool msPending(unsigned long& until){
+  if(!until) return false;
+  if((int32_t)((uint32_t)until - (uint32_t)millis()) > 0) return true;
+  until = 0; return false;
+}
 
 void loadAutoSleep(){
   Preferences p; p.begin("device", true, NVSPART_SEC);
@@ -1425,11 +1444,19 @@ void buzzerSignRequest() {
 #define QR_WHITE_LVL_MAX 10
 #define QR_WHITE_LVL_DEF 8    // (8*255)/10 = 204 — visually the old 0xC638
 static uint8_t qrWhiteLevel = QR_WHITE_LVL_DEF;
-static inline uint16_t qrWhiteColor(){
-  int g=(qrWhiteLevel*255)/10;                            // level -> 8-bit grey
-  return (uint16_t)(((g&0xF8)<<8)|((g&0xFC)<<3)|(g>>3));  // grey -> RGB565
+// 11hu: the QR colours are marked so light mode can leave every QR exactly as
+// drawn (phones read dark on light). 11hv (bench: dots inside letters): the marks
+// must be colours no letter edge makes. Letters fade grey, ink, brass, red or
+// purple into black, which is never a cool grey: the light parts are a grey with
+// blue one step up (R5 = k, G6 = 2k, B5 = k + 1), the dark modules R1 G0 B1.
+static inline uint16_t qrWhiteOf(int level){
+  int g=(level*255)/10;                                   // level -> 8-bit grey
+  uint16_t k = (uint16_t)(g >> 3); if(k > 30) k = 30;     // room for blue one step up
+  return (uint16_t)((k << 11) | ((k * 2) << 5) | (k + 1));
 }
+static inline uint16_t qrWhiteColor(){ return qrWhiteOf(qrWhiteLevel); }
 #define C_QR_WHITE  qrWhiteColor()
+#define C_QR_DARK   0x0801   // 11hu: a QR's dark modules (black to the eye, kept by light mode); 11hv: R1 G0 B1, never a letter edge (0x0020 was)
 static void qrWhiteLoad(){
   Preferences p;
   if(p.begin("favilla", true)){
@@ -1562,6 +1589,60 @@ static const uint16_t C_EB_TINT   = 0x28E2;   // warm near-black: selected tile 
 #define EB_HOLD_CELLS 13                     // lit cells in the ember (destructive-hold ticks)
 static const uint16_t C_EB_LINE   = 0x2965;   // hairline on glass (#2A2C2A) - C_EB_CHAR vanished on the panel (video, 5 Oct)
 #define C_RED_SOFT  0x1000   // red tint on black
+// 11gn (28 Nov 2026, Josh): Settings > Device > UI. The 2x2 grids (main menu,
+// Settings, the bunker's two tiles) draw the selected tile in brass (0, the
+// default) or in each tile's own colour (1, as before). NVS "device"/"uicol".
+static uint8_t g_uiColour = 0;
+static inline uint16_t uiAcc(uint16_t own){ return g_uiColour ? own : C_EB_BRASS; }
+static void uiColourLoad(){ Preferences p; if(p.begin("device", true, NVSPART_SEC)){ g_uiColour = p.getUChar("uicol", 0) == 1 ? 1 : 0; p.end(); } }
+static void uiColourSave(){ Preferences p; if(p.begin("device", false, NVSPART_SEC)){ p.putUChar("uicol", g_uiColour); p.end(); } }
+// ── 11hu (2 Dec 2026, Josh): light mode ─────────────────────────────────────
+// Every screen keeps being drawn as it is (dark); the sprite push maps each
+// pixel through a 64K table (lib/TFT_eSPI Sprite.cpp, tft_light_lut): light and
+// dark swapped with the hue kept (black to white, white to black, brass stays
+// brass), saturated colours a little deeper so they read on white (brass comes
+// out near the app's light brass #765A1C). QR codes (C_QR_DARK and the marked
+// C_QR_WHITE levels) map to themselves, so they stay dark on light. The camera
+// picture is pushed straight to the panel and is never mapped. Table in PSRAM,
+// built once (~60 ms) when light mode is first turned on.
+static uint8_t g_uiLight = 0;
+static uint16_t* s_lightLut = nullptr;
+static inline uint16_t lightSwap16(uint16_t v){ return (uint16_t)((v >> 8) | (v << 8)); }
+static void lightLutBuild(){
+  if(s_lightLut) return;
+  s_lightLut = (uint16_t*)heap_caps_malloc(65536 * sizeof(uint16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if(!s_lightLut) return;
+  for(uint32_t v = 0; v < 65536; v++){
+    const uint16_t c = lightSwap16((uint16_t)v);                  // the sprite stores colours byte-swapped
+    float r = ((c >> 11) & 31) / 31.0f, g = ((c >> 5) & 63) / 63.0f, b = (c & 31) / 31.0f;
+    float mx = r > g ? (r > b ? r : b) : (g > b ? g : b), mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
+    float l = (mx + mn) * 0.5f, s = 0.0f, h = 0.0f, d = mx - mn;
+    if(d >= 0.06f){   // 11hv: below this the colour is rounding noise at a letter's edge: a grey
+      s = l > 0.5f ? d / (2.0f - mx - mn) : d / (mx + mn);
+      if(mx == r) h = (g - b) / d + (g < b ? 6.0f : 0.0f); else if(mx == g) h = (b - r) / d + 2.0f; else h = (r - g) / d + 4.0f;
+      h /= 6.0f;
+    }
+    float l2 = 1.0f - l;
+    { float k = (d - 0.10f) / 0.25f; if(k < 0.0f) k = 0.0f; if(k > 1.0f) k = 1.0f;   // 11hv: deeper in step with how coloured it is,
+      if(s > 0.2f){ l2 -= 0.12f * k; if(l2 < 0.0f) l2 = 0.0f; } }                    // so a letter's soft edge follows its core
+    float r2 = l2, g2 = l2, b2 = l2;
+    if(s > 0.0001f){
+      auto hue = [](float p, float q, float t){ if(t < 0) t += 1; if(t > 1) t -= 1; if(t < 1.0f/6) return p + (q - p) * 6 * t; if(t < 0.5f) return q; if(t < 2.0f/3) return p + (q - p) * (2.0f/3 - t) * 6; return p; };
+      float q = l2 < 0.5f ? l2 * (1 + s) : l2 + s - l2 * s, p = 2 * l2 - q;
+      r2 = hue(p, q, h + 1.0f/3); g2 = hue(p, q, h); b2 = hue(p, q, h - 1.0f/3);
+    }
+    const uint16_t o = (uint16_t)(((uint16_t)(r2 * 31 + 0.5f) << 11) | ((uint16_t)(g2 * 63 + 0.5f) << 5) | (uint16_t)(b2 * 31 + 0.5f));
+    s_lightLut[v] = lightSwap16(o);
+  }
+  s_lightLut[lightSwap16(C_QR_DARK)] = lightSwap16(C_QR_DARK);     // QR codes stay as drawn
+  for(int lv = QR_WHITE_LVL_MIN; lv <= QR_WHITE_LVL_MAX; lv++){ const uint16_t w = qrWhiteOf(lv); s_lightLut[lightSwap16(w)] = lightSwap16(w); }
+}
+static void uiLightApply(){
+  if(g_uiLight){ lightLutBuild(); tft_light_lut = s_lightLut; } else tft_light_lut = nullptr;
+  LOG_BOOT("[UI] light mode %s%s\n", g_uiLight ? "on" : "off", g_uiLight && !s_lightLut ? " (no memory for its table: stays dark)" : "");
+}
+static void uiLightLoad(){ Preferences p; if(p.begin("device", true, NVSPART_SEC)){ g_uiLight = p.getUChar("uilight", 0) == 1 ? 1 : 0; p.end(); } }
+static void uiLightSave(){ Preferences p; if(p.begin("device", false, NVSPART_SEC)){ p.putUChar("uilight", g_uiLight); p.end(); } }
 
 // ── Font helpers ───────────────────────────────────────────────────────────
 // Font tokens — passed to fSet(). Matched to the PWA's font choices for
@@ -1986,6 +2067,15 @@ void fDrawCentre(const char* s, int cx, int y) {
 static void uiTrackLabel(const char* t, int cx, int y, uint16_t col, int track = 3);   // defined with uiBrandLabel
 static int  uiTrackWidth(const char* t, int track);
 static void uiHoldFooter(const char* action, const char* sub, float p, uint16_t col = C_EB_BRASS);
+// 11hd: the smooth hold bar (defined with uiHoldFooter).
+struct HoldBar {
+  const char* action; uint16_t col; int lastFill; bool lastHeld;
+  uint32_t shownAt, heldAt, heldMs, fulls, pushes, heldPushes;
+};
+static void holdBarBegin(HoldBar& h, const char* action, uint16_t col);
+static void holdBarDrawn(HoldBar& h);
+static void holdBarTick(HoldBar& h, float p, const char* sub, const char* heldSub);
+static void holdBarLog(HoldBar& h, const char* what, const char* how);
 
 // Draw string right-aligned
 void fDrawRight(const char* s, int rx, int y) {
@@ -2808,15 +2898,25 @@ void outboxTick() {
 // gate: any press whose down-edge is earlier than g_inputGateUntil is dropped
 // inside isPressed() itself, and no screen has to remember to do it.
 static volatile unsigned long g_inputGateUntil = 0;
-#define INPUT_GATE_MS 250
+// 11ex (26 Nov 2026, Josh: "takes more than 1 press, especially ENTER"): 250 ms
+// after a screen appears was long enough to eat a deliberate press from
+// someone who knows the next screen. Presses queued against the old screen are
+// already dropped by disarm() (pending cleared) and must be released first;
+// this window only has to cover the paint. 100 ms.
+#define INPUT_GATE_MS 100
 // And a press-following gate: once a press is DELIVERED, press-edges for the
 // next INPUT_REPEAT_MS are dropped device-wide. Screens that change without
 // calling clear/drain (the onboarding cards) are covered by this one, because
 // the press that caused the change also opens the gate. 6 presses/s still
 // get through, which is faster than anyone taps a menu on purpose; holds are
 // untouched (they read pressStart, not pending).
+// 11ex: counted from the delivered press's own down-edge, not from when the
+// screen got round to reading it. It used to be millis() at delivery, so a
+// loop that read the press late (a redraw, an I2C call to the G0 or the SE)
+// pushed the gate past the NEXT press and dropped it: the missed second ENTER
+// in the vault and the missed digit taps on the PIN pad.
 #define INPUT_REPEAT_MS 160
-static inline void inputDelivered(){ unsigned long t = millis() + INPUT_REPEAT_MS; if(t > g_inputGateUntil) g_inputGateUntil = t; }
+static inline void inputDelivered(unsigned long edge){ unsigned long t = edge + INPUT_REPEAT_MS; if(t > g_inputGateUntil) g_inputGateUntil = t; pressBoost(); }   // 11ez: and the screen it opens runs at full speed
 struct Button;
 static void backHoldTick(Button* b);   // global hold-BACK-2s -> sleep (defined after the button instances)
 // 31 Oct 2026: the watchdog restarts the KEY when the main loop is STUCK, not
@@ -2828,6 +2928,9 @@ static TaskHandle_t g_wdtLoopTask = nullptr;   // set where loopTask joins the w
 static inline void wdtFeedIfLoop(){
   if(g_wdtLoopTask && xTaskGetCurrentTaskHandle() == g_wdtLoopTask) esp_task_wdt_reset();   // other tasks are not subscribed
 }
+// 11fw (26 Nov 2026): the time of the last button press (btnPollTask and the
+// in-line polls), for the decrypt pause in loop() (buttons first).
+static volatile uint32_t g_lastPressMs = 0;
 struct Button {
   int pin;
   int lastRaw=HIGH, stable=HIGH;
@@ -2861,7 +2964,7 @@ struct Button {
     int r=digitalRead(pin);
     if(r!=lastRaw){lastDB=millis();lastRaw=r;}
     if((millis()-lastDB)>20){
-      if(r==LOW&&stable==HIGH){stable=LOW;pressStart=millis();pressEdge=pressStart;pending=armed;}
+      if(r==LOW&&stable==HIGH){stable=LOW;pressStart=millis();pressEdge=pressStart;pending=armed;g_lastPressMs=pressStart;}
       if(r==HIGH&&stable==LOW){ stable=HIGH; armed=true; }   // released → armed
     }
     // Watchdog self-heal: pin read a clean released HIGH for >200ms forces
@@ -2872,20 +2975,20 @@ struct Button {
     backHoldTick(this);
   }
   bool gated(){ wdtFeedIfLoop(); backHoldTick(nullptr); if(pending && pressEdge < g_inputGateUntil){ pending=false; return true; } return false; }   // stale press: drop it
-  bool isPressed(){if(gated())return false;if(pending){pending=false;inputDelivered();buzzerClick();return true;}return false;}
+  bool isPressed(){if(gated())return false;if(pending){pending=false;inputDelivered(pressEdge);buzzerClick();return true;}return false;}
   // Race-proof gate for high-stakes screens (e.g. SIGN confirm): only honor a
   // press that actually occurred AFTER the screen appeared. A press latched
   // during a prior blocking op (scan/sign) has an older pressStart, so it can
   // never auto-trigger the action — regardless of background-poll timing.
   bool isPressedFresh(unsigned long since){
     if(gated()) return false;
-    if(pending && pressStart>=since){ pending=false; inputDelivered(); buzzerClick(); return true; }
+    if(pending && pressStart>=since){ pending=false; inputDelivered(pressEdge); buzzerClick(); return true; }
     return false;
   }
   // Same as isPressed but skips the auto-click haptic. Use for high-stakes
   // actions where the action's own feedback (success/fail) is the canonical
   // signal — chaining click+OK feels stuttery.
-  bool isPressedSilent(){if(gated())return false;if(pending){pending=false;inputDelivered();return true;}return false;}
+  bool isPressedSilent(){if(gated())return false;if(pending){pending=false;inputDelivered(pressEdge);return true;}return false;}
   void resetHold(){pressStart=millis();}
   float holdProgress(unsigned long threshold=2500){
     if(stable!=LOW) return 0.0f;
@@ -2899,6 +3002,26 @@ struct Button {
 // btn4 = BACK/DECLINE            (physical BTN2/IO9)  — V21.1
 Button btn1={BTN_ENGINE_NEXT_GPIO}, btn2={BTN_ENGINE_CONFIRM_GPIO};
 Button btn3={BTN_ENGINE_UP_GPIO},   btn4={BTN_ENGINE_BACK_GPIO};
+// 11gv (#96, Josh 28 Nov 2026: new users sat at the PIN screen after the sixth
+// digit, expecting it to go in): ENTER on the sixth digit no longer arms the
+// entry for a second ENTER. The digit stays on screen as entered for
+// PIN_AUTO_MS, then the pad submits it exactly as a second ENTER did, by
+// queueing that press (the pad's own submit branch runs, with its click).
+// While the wait runs, UP and DOWN do nothing, BACK cancels it, and a second
+// ENTER (the old habit) submits at once.
+// A wait more than a second overdue (the pad was left, a sleep) is dropped
+// rather than submitted, so a stale timer can never send a reset PIN.
+#define PIN_AUTO_MS 500
+static inline uint32_t pinAutoStart(){ const uint32_t t = millis() + PIN_AUTO_MS; return t ? t : 1; }
+static inline bool pinAutoDue(uint32_t& at){
+  if(!at) return false;
+  const int32_t late = (int32_t)(millis() - at);
+  if(late < 0) return false;
+  at = 0;
+  if(late > 1000) return false;
+  btn2.pressStart = btn2.pressEdge = millis(); btn2.pending = true;
+  return true;
+}
 static float holdSince(Button& b, unsigned long since, unsigned long ms){
   if(b.stable != LOW || b.pressStart < since) return 0.0f;
   return b.holdProgress(ms);
@@ -3719,6 +3842,7 @@ char spendPinBuf[9] = {0};   // captured spend PIN
 char passkeyPinBuf[9] = {0}; // 30 Oct 2026: captured passkey PIN (FAVILLA_PASSKEY_DOOR builds)
 bool spendExplainerShown = false;  // show the spend-PIN explainer once per spend-set
 bool pinConfirm=false, pinModeNew=true;
+static uint32_t g_pinAutoAt = 0;   // 11gv (#96): the sixth digit's wait on the NOSTR/BTC door pad (pinAutoStart)
 // ── PIN digit-commit pulse (effect E) ───────────────────────────────────────
 // When a digit locks in (ENTER advances the cursor), a thin amber ring expands
 // outward from the hero-digit centre and fades, with a brief brightness flare
@@ -3784,6 +3908,19 @@ static void fmtAgo(char* out, size_t n, uint32_t atMs){
                                  // still be readable in full on the sign screen (truncating what
                                  // the user approves undermines what-you-see-is-what-you-sign)
 char* approvalBody = (char*)psBootCalloc(APPROVAL_BODY_SZ);   // 2 Nov 2026: PSRAM (see psBootCalloc)
+// 11hb (Josh, 30 Nov 2026): the sign screen says what the tags DO. Up to three
+// grey lines under the title, in the KEY's own words ("to a note, 2 people,
+// #bitcoin"), drawn above the rule where the note's text can never reach; a
+// line starting "+" is brass (tags it has no words for). The raw tags move to
+// a grey DETAILS section after the text. Screens that are not built from an
+// event clear both with approvalExtrasClear().
+char approvalSub[3][56] = {"", "", ""};
+#define APPROVAL_DET_SZ 2600
+char* approvalDetails = (char*)psBootCalloc(APPROVAL_DET_SZ);
+static void approvalExtrasClear(){
+  for(int i = 0; i < 3; i++) approvalSub[i][0] = 0;
+  if(approvalDetails) approvalDetails[0] = 0;
+}
 static int g_approval_scroll=0;
 static int g_approval_content_h=0;
 int pendingSocket=0;
@@ -4075,6 +4212,7 @@ void btc_erase_persisted();
 bool btc_persist_account_xpub(const uint8_t seed[64]);
 
 void readGateClose();   // 11au, defined with the read gate below
+void bkForget();   // 11hf (#91), defined with the bunker pairings
 static void clearKeyCache(){
   // SE051: the unmasked-key cache is retired (the SE PIN session replaces it).
   // This function is kept as the canonical "tear down session state" hook so
@@ -4087,6 +4225,7 @@ static void clearKeyCache(){
   cachedKeyLastUsed = 0;
   btc_invalidate_cache();
   readGateClose();   // 11au: a lock or sleep ends the reading window
+  bkForget();        // 11hf: unwrapped bunker keys and their transport secrets
 }
 
 // Called from main loop. Evicts the cache if BALANCED mode and 60s have
@@ -4203,7 +4342,7 @@ void deleteSlot(int s){
   { Preferences p; p.begin("fvkey", false, NVSPART_SEC); p.clear(); p.end(); }
   btc_erase_persisted();   // wipe watch-only xpub + recv index too
   wipeWalletLinkedState(); // 19 Oct 2026 (N10)
-  memset(pinBuf,0,sizeof(pinBuf));
+  fav_wipe(pinBuf, sizeof(pinBuf));
   favilla::se_pin_session_close();
   memset(&wallet,0,sizeof(wallet));
 }
@@ -4324,16 +4463,217 @@ struct BpGrace {
 static BpGrace bpGrace[BP_GRACE_MAX];
 static uint8_t bpGraceNext = 0;
 
+// 11hx (3 Dec 2026, owner's ruling): messages per paired app. An app listed
+// here may not use nip04/nip44 encrypt or decrypt (DMs, and anything else an
+// app keeps private with them) or nip17_unwrap; it can still sign. Default:
+// allowed, as before. Kept apart from bpClients so the stored layout of the
+// pairings is unchanged. Set from the phone page (/api/bunker/dms).
+static uint8_t g_bpNoDm[BP_ALLOW_MAX][32];
+#define NIP46_DM_OFF "messages are turned off for this app on the KEY"
+static void bpNoDmSave(){ Preferences p; p.begin("bpair", false, NVSPART_SEC); p.putBytes("nodm", g_bpNoDm, sizeof(g_bpNoDm)); p.end(); }
+static bool bpNoDmFind(const uint8_t pk[32], int* freeSlot){
+  static const uint8_t z[32] = {0};
+  if(freeSlot) *freeSlot = -1;
+  for(int i = 0; i < BP_ALLOW_MAX; i++){
+    if(!memcmp(g_bpNoDm[i], pk, 32)) return true;
+    if(freeSlot && *freeSlot < 0 && !memcmp(g_bpNoDm[i], z, 32)) *freeSlot = i;
+  }
+  return false;
+}
+bool bpDmOff(const char* pubHex){
+  uint8_t pk[32]; if(!pubHex || strlen(pubHex) != 64 || !fromHex(pubHex, pk, 32)) return false;
+  return bpNoDmFind(pk, nullptr);
+}
+// off = true: no messages for this app. False on a bad key or a full list.
+bool bpDmSet(const char* pubHex, bool off){
+  uint8_t pk[32]; if(!pubHex || strlen(pubHex) != 64 || !fromHex(pubHex, pk, 32)) return false;
+  int fr = -1; const bool has = bpNoDmFind(pk, &fr);
+  if(off == has) return true;
+  if(off && fr < 0){   // full: drop keys of apps no longer paired (revoked, rotated, wiped)
+    int bpClientFind(const char* pubHex);
+    for(int i = 0; i < BP_ALLOW_MAX; i++){
+      char h[65]; toHex(g_bpNoDm[i], 32, h);
+      if(bpClientFind(h) < 0){ memset(g_bpNoDm[i], 0, 32); if(fr < 0) fr = i; }
+    }
+  }
+  if(off){ if(fr < 0) return false; memcpy(g_bpNoDm[fr], pk, 32); }
+  else for(int i = 0; i < BP_ALLOW_MAX; i++) if(!memcmp(g_bpNoDm[i], pk, 32)) memset(g_bpNoDm[i], 0, 32);
+  bpNoDmSave();
+  return true;
+}
+
 void bpLoad(){
   Preferences p; p.begin("bpair", true, NVSPART_SEC);
   if(p.getBytesLength("tok")==sizeof(bpTokens)) p.getBytes("tok", bpTokens, sizeof(bpTokens));
   else memset(bpTokens, 0, sizeof(bpTokens));
   if(p.getBytesLength("cli")==sizeof(bpClients)) p.getBytes("cli", bpClients, sizeof(bpClients));
   else memset(bpClients, 0, sizeof(bpClients));
+  if(p.getBytesLength("nodm")==sizeof(g_bpNoDm)) p.getBytes("nodm", g_bpNoDm, sizeof(g_bpNoDm));   // 11hx
+  else memset(g_bpNoDm, 0, sizeof(g_bpNoDm));
   p.end();
+  void bkLoad(); bkLoad();   // 11hf (#91)
 }
 void bpSaveTokens(){ Preferences p; p.begin("bpair", false, NVSPART_SEC); p.putBytes("tok", bpTokens, sizeof(bpTokens)); p.end(); }
 void bpSaveClients(){ Preferences p; p.begin("bpair", false, NVSPART_SEC); p.putBytes("cli", bpClients, sizeof(bpClients)); p.end(); }
+
+// ── 11hf (Josh, 30 Nov 2026, issue #91): one bunker key per paired app ──────
+// Every NIP-46 reply used to be signed by the owner's Nostr key on the G0
+// (about 1.3 s with its checks; a decrypt cost one, a sign_event two). Each
+// bunker link now gets its own random key (favillaRandom: SE051 TRNG + ESP32
+// RNG, fail closed), sealed under the SE's daily-bound wrap key
+// (SE_OBJ_AES_WRAP_DAILY: it opens only while the NOSTR PIN is in), and its
+// pubkey is the remote-signer pubkey in that link's bunker:// URI. It opens
+// and seals the NIP-44 transport to that app and signs the kind-24133 reply,
+// on the ESP32 (bunker_sign.h, ecdh_ct; constant-time multiplies). It never
+// signs as the owner: sign_event, the owner's DMs and get_public_key stay on
+// the G0 / the Nostr key.
+// Ruled: random per pairing (pairings are not restored from the words, so an
+// app pairs again after a restore anyway), one key per app, revoked with the
+// app's pairing. Apps paired before this keep the Nostr-key path; re-pairing
+// an app moves it over. Records live in the "bpair" namespace (cleared with
+// it on a wipe): the wrapped key, its pubkey, a hash of the link's token (to
+// bind the app that redeems it) and the owner app's pubkey once bound.
+#include "bunker_sign.h"
+bool favillaRandom(uint8_t* out, size_t n);
+#define BK_MAX (BP_TOK_MAX + BP_ALLOW_MAX)
+struct BkRec { uint8_t used; uint8_t tokH[16]; char owner[65]; uint8_t pub[32]; uint8_t iv[16]; uint8_t ct[32]; uint32_t at; };
+static BkRec g_bk[BK_MAX];
+// RAM only, while the KEY is unlocked: the unwrapped key and the last app's
+// transport secret per record. Wiped by bkForget() (lock, sleep, wipe, revoke).
+struct BkRam { bool key; uint8_t priv[32]; bool sh; uint8_t peer[32]; uint8_t shared[32]; };
+static BkRam g_bkRam[BK_MAX];
+static portMUX_TYPE g_bkMux = portMUX_INITIALIZER_UNLOCKED;
+static volatile bool g_bkResub = false;      // a key was made: the relay subscriptions add its pubkey
+static volatile int  g_nip46InBk = -1;       // the record the request being handled was addressed to (-1: the Nostr key)
+volatile bool g_btbBkAware = false;          // the Bluetooth app said it listens for bunker keys (BUNKER_INFO flag)
+extern bool g_nostrBtLife;
+void bkForget(){
+  portENTER_CRITICAL(&g_bkMux);
+  mbedtls_platform_zeroize(g_bkRam, sizeof(g_bkRam));
+  portEXIT_CRITICAL(&g_bkMux);
+}
+void bkLoad(){
+  Preferences p; p.begin("bpair", true, NVSPART_SEC);
+  if(p.getBytesLength("bk")==sizeof(g_bk)) p.getBytes("bk", g_bk, sizeof(g_bk)); else memset(g_bk, 0, sizeof(g_bk));
+  p.end();
+}
+static void bkSave(){ Preferences p; p.begin("bpair", false, NVSPART_SEC); p.putBytes("bk", g_bk, sizeof(g_bk)); p.end(); }
+static void bkTokHash(const char* secret, uint8_t out[16]){
+  uint8_t d[32]; mbedtls_sha256_context c; mbedtls_sha256_init(&c); mbedtls_sha256_starts(&c, 0);
+  mbedtls_sha256_update(&c, (const uint8_t*)"FAVILLA-BK-TOK-v1", 17); mbedtls_sha256_update(&c, (const uint8_t*)secret, strlen(secret));
+  mbedtls_sha256_finish(&c, d); mbedtls_sha256_free(&c); memcpy(out, d, 16); mbedtls_platform_zeroize(d, 32);
+}
+static int bkFindTok(const char* secret){
+  if(!secret || strlen(secret) != 32) return -1;
+  uint8_t h[16]; bkTokHash(secret, h);
+  for(int i = 0; i < BK_MAX; i++) if(g_bk[i].used && !memcmp(g_bk[i].tokH, h, 16)) return i;
+  return -1;
+}
+int bkFindPubHex(const char* hex){
+  uint8_t pk[32]; if(!hex || strlen(hex) != 64 || !fromHex(hex, pk, 32)) return -1;
+  for(int i = 0; i < BK_MAX; i++) if(g_bk[i].used && !memcmp(g_bk[i].pub, pk, 32)) return i;
+  return -1;
+}
+int bkFindOwner(const char* hex){
+  if(!hex || strlen(hex) != 64) return -1;
+  for(int i = 0; i < BK_MAX; i++) if(g_bk[i].used && g_bk[i].owner[0] && !strcmp(g_bk[i].owner, hex)) return i;
+  return -1;
+}
+static void bkDrop(int i, const char* why){
+  if(i < 0 || i >= BK_MAX || !g_bk[i].used) return;
+  char ph[65]; toHex(g_bk[i].pub, 32, ph);
+  LOG_NIP46("[BK] bunker key %.12s... deleted (%s)\n", ph, why);
+  mbedtls_platform_zeroize(&g_bk[i], sizeof(BkRec));
+  portENTER_CRITICAL(&g_bkMux); mbedtls_platform_zeroize(&g_bkRam[i], sizeof(BkRam)); portEXIT_CRITICAL(&g_bkMux);
+  bkSave(); g_bkResub = true;
+}
+void bkDropOwner(const char* hex, const char* why){ int i; while((i = bkFindOwner(hex)) >= 0) bkDrop(i, why); }
+void bkDropTok(const char* secret, const char* why){ int i = bkFindTok(secret); if(i >= 0 && !g_bk[i].owner[0]) bkDrop(i, why); }
+void bkDropAll(const char* why){
+  int n = 0; for(int i = 0; i < BK_MAX; i++) if(g_bk[i].used) n++;
+  memset(g_bk, 0, sizeof(g_bk)); bkForget(); bkSave(); g_bkResub = true;
+  if(n) LOG_NIP46("[BK] all %d bunker keys deleted (%s)\n", n, why);
+}
+// The app that redeemed record i's link (or re-bound it in the grace window).
+void bkBind(int i, const char* owner){
+  if(i < 0 || i >= BK_MAX || !g_bk[i].used || !owner || strlen(owner) != 64) return;
+  bkDropOwner(owner, "the app re-paired");   // one key per app
+  strlcpy(g_bk[i].owner, owner, sizeof g_bk[i].owner); bkSave();
+  portENTER_CRITICAL(&g_bkMux); g_bkRam[i].sh = false; portEXIT_CRITICAL(&g_bkMux);
+  LOG_NIP46("[BK] bunker key bound to app %.12s\n", owner);
+}
+void bkMoveOwner(const char* from, const char* to){
+  const int i = bkFindOwner(from); if(i < 0 || !to || strlen(to) != 64) return;
+  strlcpy(g_bk[i].owner, to, sizeof g_bk[i].owner); bkSave();
+  portENTER_CRITICAL(&g_bkMux); g_bkRam[i].sh = false; portEXIT_CRITICAL(&g_bkMux);
+}
+bool bkTokMatches(int i, const char* secret){
+  if(i < 0 || i >= BK_MAX || !g_bk[i].used || !secret || strlen(secret) != 32) return false;
+  uint8_t h[16]; bkTokHash(secret, h); return !memcmp(g_bk[i].tokH, h, 16);
+}
+// The record's key, from RAM or unwrapped by the SE (daily session: unlocked).
+static bool bkKey(int i, uint8_t priv[32]){
+  if(i < 0 || i >= BK_MAX || !g_bk[i].used || !wallet.unlocked) return false;
+  bool have = false;
+  portENTER_CRITICAL(&g_bkMux); if(g_bkRam[i].key){ memcpy(priv, g_bkRam[i].priv, 32); have = true; } portEXIT_CRITICAL(&g_bkMux);
+  if(have) return true;
+  if(!favilla::se_aes_unwrap_block_keyed(favilla::SE_OBJ_AES_WRAP_DAILY, g_bk[i].ct, g_bk[i].iv, priv)){
+    LOG_NIP46("[BK] the SE would not open bunker key %d (locked?)\n", i); return false;
+  }
+  portENTER_CRITICAL(&g_bkMux); memcpy(g_bkRam[i].priv, priv, 32); g_bkRam[i].key = true; portEXIT_CRITICAL(&g_bkMux);
+  return true;
+}
+// Record i's transport secret with an app (shared X), cached per record.
+static bool bkShared(int i, const uint8_t peer[32], uint8_t shared[32]){
+  bool hit = false;
+  portENTER_CRITICAL(&g_bkMux);
+  if(i >= 0 && i < BK_MAX && g_bkRam[i].sh && !memcmp(g_bkRam[i].peer, peer, 32)){ memcpy(shared, g_bkRam[i].shared, 32); hit = true; }
+  portEXIT_CRITICAL(&g_bkMux);
+  if(hit) return true;
+  uint8_t priv[32]; if(!bkKey(i, priv)) return false;
+  const bool ok = ecdh_ct(priv, peer, shared);
+  mbedtls_platform_zeroize(priv, 32);
+  if(ok){ portENTER_CRITICAL(&g_bkMux); memcpy(g_bkRam[i].peer, peer, 32); memcpy(g_bkRam[i].shared, shared, 32); g_bkRam[i].sh = true; portEXIT_CRITICAL(&g_bkMux); }
+  return ok;
+}
+// The remote-signer pubkey for a bunker link: its own key, made on first use
+// (while unlocked). Falls back to the Nostr key (old path) when no key can be
+// made: locked, no SE randomness, the SE would not wrap, or the Bluetooth app
+// has not said it listens for bunker keys.
+static void bkSignerHexFor(const String& secret, char out[65]){
+  toHex(wallet.pub, 32, out);
+  if(secret.length() != 32 || !wallet.unlocked) return;
+  if(g_nostrBtLife && !g_btbBkAware){ LOG_NIP46("[BK] Bluetooth app has not asked for bunker keys: link uses the Nostr key\n"); return; }
+  int i = bkFindTok(secret.c_str());
+  if(i < 0){
+    for(int k = 0; k < BK_MAX && i < 0; k++) if(!g_bk[k].used) i = k;
+    if(i < 0){   // full: the oldest record no app has redeemed
+      uint32_t oa = 0xFFFFFFFF; for(int k = 0; k < BK_MAX; k++) if(!g_bk[k].owner[0] && g_bk[k].at <= oa){ oa = g_bk[k].at; i = k; }
+      if(i < 0){ LOG_NIP46("[BK] every bunker key belongs to an app: link uses the Nostr key\n"); return; }
+      bkDrop(i, "room for a new link");
+    }
+    uint8_t priv[32], pub[32], iv[16], ct[32];
+    bool ok = favillaRandom(priv, 32) && bunkersign::makeKey(priv, pub) && favillaRandom(iv, 16) &&
+              favilla::se_aes_wrap_block_keyed(favilla::SE_OBJ_AES_WRAP_DAILY, priv, iv, ct);
+    if(ok){
+      memset(&g_bk[i], 0, sizeof(BkRec)); g_bk[i].used = 1; bkTokHash(secret.c_str(), g_bk[i].tokH);
+      memcpy(g_bk[i].pub, pub, 32); memcpy(g_bk[i].iv, iv, 16); memcpy(g_bk[i].ct, ct, 32); g_bk[i].at = millis();
+      bkSave(); g_bkResub = true;
+      portENTER_CRITICAL(&g_bkMux); memcpy(g_bkRam[i].priv, priv, 32); g_bkRam[i].key = true; g_bkRam[i].sh = false; portEXIT_CRITICAL(&g_bkMux);
+      char ph[65]; toHex(pub, 32, ph); LOG_NIP46("[BK] new bunker key %.12s... for a link\n", ph);
+    } else LOG_NIP46("[BK] could not make a bunker key (SE randomness or wrap): link uses the Nostr key\n");
+    mbedtls_platform_zeroize(priv, 32);
+    if(!ok) return;
+  }
+  toHex(g_bk[i].pub, 32, out);
+}
+// The #p filter for the relays: the Nostr key, then every bunker key.
+String bkPFilter(){
+  char h[65]; toHex(wallet.pub, 32, h);
+  String f = String("\"") + h + "\"";
+  for(int i = 0; i < BK_MAX; i++) if(g_bk[i].used){ toHex(g_bk[i].pub, 32, h); f += ",\""; f += h; f += "\""; }
+  return f;
+}
 
 // 128-bit bunker pairing token — a BEARER SECRET: anyone holding it can pair.
 //
@@ -4421,6 +4761,7 @@ int bpTokenFreeSlot(){
 }
 int bpMintToken(uint8_t role, const char* label, char outSecret[33]){
   int s = bpTokenFreeSlot();
+  if(bpTokens[s].secretHex[0] && !bpTokens[s].consumed) bkDropTok(bpTokens[s].secretHex, "its link was replaced unused");   // 11hf
   memset(&bpTokens[s], 0, sizeof(BpToken));
   // F6: bpGenSecretHex now fails closed. Do NOT mint a slot with an empty
   // secret — secretHex[0]==0 is the "free slot" sentinel, so a silent
@@ -4438,6 +4779,43 @@ int bpMintToken(uint8_t role, const char* label, char outSecret[33]){
   strcpy(outSecret, bpTokens[s].secretHex);
   bpSaveTokens();
   return s;
+}
+// 11hy (3 Dec 2026): a waiting link's public id for the phone page, so it can
+// be listed and cancelled without the page ever holding its secret again.
+// 12 hex of SHA-256 over a fixed tag and the secret.
+static void bpTokId(int i, char out[13]){
+  uint8_t d[32]; mbedtls_sha256_context c; mbedtls_sha256_init(&c); mbedtls_sha256_starts(&c, 0);
+  mbedtls_sha256_update(&c, (const uint8_t*)"FAVILLA-BP-ID-v1", 16);
+  mbedtls_sha256_update(&c, (const uint8_t*)bpTokens[i].secretHex, strlen(bpTokens[i].secretHex));
+  mbedtls_sha256_finish(&c, d); mbedtls_sha256_free(&c);
+  toHex(d, 6, out); mbedtls_platform_zeroize(d, 32);
+}
+static bool bpTokWaiting(int i){ return bpTokens[i].secretHex[0] && !bpTokens[i].consumed && bpTokens[i].role == BP_ROLE_SLAVE; }
+String bpWaitingJson(){
+  String out = "["; bool first = true;
+  for(int i = 0; i < BP_TOK_MAX; i++){
+    if(!bpTokWaiting(i)) continue;
+    char id[13]; bpTokId(i, id);
+    JsonDocument d; d["id"] = id; d["label"] = bpTokens[i].label; d["made"] = bpTokens[i].createdAt;
+    String item; serializeJson(d, item);
+    if(!first) out += ","; first = false; out += item;
+  }
+  return out + "]";
+}
+// Cancels one waiting link by its id: the secret is wiped and the link's own
+// bunker key deleted, so the link opens nothing. False if no waiting link has it.
+bool bpCancelWaiting(const char* id){
+  if(!id || strlen(id) != 12) return false;
+  for(int i = 0; i < BP_TOK_MAX; i++){
+    if(!bpTokWaiting(i)) continue;
+    char t[13]; bpTokId(i, t);
+    if(strcmp(t, id)) continue;
+    bkDropTok(bpTokens[i].secretHex, "its link was cancelled");
+    mbedtls_platform_zeroize(&bpTokens[i], sizeof(BpToken));
+    bpSaveTokens();
+    return true;
+  }
+  return false;
 }
 int bpFindLiveToken(const char* secretHex){
   if(!secretHex || strlen(secretHex)!=32) return -1;
@@ -4558,11 +4936,12 @@ void bpClientTouch(const char* pubHex){
 void bpRevokeSlave(int idx){
   if(idx<0||idx>=BP_ALLOW_MAX) return;
   if(bpClients[idx].role==BP_ROLE_MASTER) return;
+  bkDropOwner(bpClients[idx].pubHex, "app revoked");   // 11hf
   memset(&bpClients[idx],0,sizeof(BpClient)); bpSaveClients();
 }
 void bpRevokeAllSlaves(){
   memset(bpGrace, 0, sizeof(bpGrace));
-  for(int i=0;i<BP_ALLOW_MAX;i++) if(bpClients[i].role==BP_ROLE_SLAVE) memset(&bpClients[i],0,sizeof(BpClient));
+  for(int i=0;i<BP_ALLOW_MAX;i++) if(bpClients[i].role==BP_ROLE_SLAVE){ bkDropOwner(bpClients[i].pubHex, "all apps revoked"); memset(&bpClients[i],0,sizeof(BpClient)); }   // 11hf
   bpSaveClients();
 }
 // Revoke a SLAVE by its client pubkey (used by the remote master-only revoke
@@ -4573,6 +4952,8 @@ bool bpRevokeSlaveByPubkey(const char* pubHex){
   int i = bpClientFind(pubHex);
   if(i<0) return false;
   if(bpClients[i].role==BP_ROLE_MASTER) return false;  // slaves only
+  bkDropOwner(pubHex, "app revoked");   // 11hf
+  bpDmSet(pubHex, false);               // 11hx: its messages setting goes with it
   memset(&bpClients[i],0,sizeof(BpClient)); bpSaveClients();
   ecdhCacheClear();
   return true;
@@ -4599,7 +4980,7 @@ bool bpGraceRebind(const char* secret, const char* pubHex){
     if((int32_t)(g.untilMs - millis()) <= 0){ memset(&g, 0, sizeof(g)); continue; }   // expired: wipe
     if(memcmp(g.secretHex, secret, 32)!=0) continue;
     if(g.rebinds >= BP_GRACE_REBINDS) return false;
-    if(g.lastPub[0] && strcmp(g.lastPub, pubHex)!=0) bpRevokeSlaveByPubkey(g.lastPub);   // old ephemeral key is abandoned
+    if(g.lastPub[0] && strcmp(g.lastPub, pubHex)!=0){ const bool noDm = bpDmOff(g.lastPub); bkMoveOwner(g.lastPub, pubHex); bpRevokeSlaveByPubkey(g.lastPub); if(noDm) bpDmSet(pubHex, true); }   // 11hx: the app keeps its messages setting   // old ephemeral key is abandoned; 11hf: its link's bunker key goes to the new one
     if(bpClientAdd(pubHex, g.role, g.label) < 0) return false;
     strncpy(g.lastPub, pubHex, 64); g.lastPub[64]=0;
     g.rebinds++;
@@ -4633,6 +5014,7 @@ String bpPairingsJson(){
     d["pubkey"] = bpClients[i].pubHex;
     d["label"]  = bpClients[i].label;
     d["paired"] = bpClients[i].pairedAt;
+    d["dms"]    = !bpDmOff(bpClients[i].pubHex);   // 11hx: messages allowed for this app
     String item; serializeJson(d, item);
     out += item;
   }
@@ -4655,6 +5037,7 @@ void bpRotateMaster(char outNewSecret[33]){
 
   memset(bpClients, 0, sizeof(bpClients)); bpSaveClients();
   memset(bpTokens, 0, sizeof(bpTokens));
+  bkDropAll("master rotated");   // 11hf
   if(bpMintToken(BP_ROLE_MASTER, "master", outNewSecret) < 0){
     // F6: entropy unavailable. The allowlist is already cleared, so the
     // device is unpaired with no bootstrap token — recoverable by retrying
@@ -4839,6 +5222,56 @@ static void approvalBodyAppend(const char* s){
   if(cur >= APPROVAL_BODY_SZ-1) return;
   strncat(approvalBody, s, APPROVAL_BODY_SZ-1-cur);
 }
+static void approvalDetailsAppend(const char* s){
+  if(!approvalDetails) return;
+  size_t cur = strlen(approvalDetails);
+  if(cur >= APPROVAL_DET_SZ-1) return;
+  strncat(approvalDetails, s, APPROVAL_DET_SZ-1-cur);
+}
+// 11hb: a 64-hex key or id as a shortened bech32 ("npub1" + 11 ... last 10),
+// the form used on every sign-screen line. False if it is not 64 hex.
+static bool apvShortBech(const char* hrp, const char* hex, char* out, size_t n){
+  uint8_t b[32]; char full[100];
+  if(!hex || strlen(hex) != 64 || !fromHex(hex, b, 32)) return false;
+  bech32Encode(hrp, b, 32, full);
+  const size_t L = strlen(full);
+  if(L > 30) snprintf(out, n, "%.16s...%s", full, full + L - 10); else snprintf(out, n, "%s", full);
+  return true;
+}
+// A relay or web address without its scheme, cut to fit one line.
+static void apvShortUrl(const char* u, char* out, size_t n){
+  const char* p = strstr(u, "://"); p = p ? p + 3 : u;
+  const size_t L = strlen(p);
+  if(L > 30) snprintf(out, n, "%.27s...", p); else snprintf(out, n, "%s", p);
+}
+// The event's text into approvalBody, with each nostr:<bech32> mention
+// shortened to "npub1mnfk8hzyfk2...08xsmf2twd" (display only: the event is
+// signed as sent). A text too long for the buffer is cut at a character
+// boundary with a line saying how much is not shown.
+static void apvAppendContent(const char* c){
+  size_t o = strlen(approvalBody);
+  const size_t lim = APPROVAL_BODY_SZ - 80;
+  const char* p = c;
+  while(*p && o < lim){
+    if(!strncmp(p, "nostr:", 6)){
+      const char* q = p + 6; size_t L = 0;
+      while((q[L] >= 'a' && q[L] <= 'z') || (q[L] >= '0' && q[L] <= '9')) L++;
+      if(L > 30 && memchr(q, '1', L)){
+        char t[40]; snprintf(t, sizeof t, "%.16s...%.10s", q, q + L - 10);
+        const size_t tl = strlen(t);
+        if(o + tl >= lim) break;
+        memcpy(approvalBody + o, t, tl); o += tl; p = q + L; continue;
+      }
+    }
+    approvalBody[o++] = *p++;
+  }
+  if(*p){
+    while(o > 0 && p > c && (((uint8_t)*p) & 0xC0) == 0x80){ o--; p--; }   // never split a character
+    approvalBody[o] = 0;
+    char m[64]; snprintf(m, sizeof m, "\n... (cut: %u more characters not shown)", (unsigned)strlen(p));
+    approvalBodyAppend(m);
+  } else approvalBody[o] = 0;
+}
 
 bool signingIsManual();   // signing_settings.inc (included at the end of this file)
 // ── Read gate (11au, 12 Nov 2026, Josh's ruling: Manual mode asks for
@@ -4865,22 +5298,108 @@ bool readGateOpen(){
   if(!signingIsManual()) return true;
   return g_readAllowUntil && (long)(millis() - g_readAllowUntil) < 0;
 }
-void readGateGrant(){ g_readAllowUntil = millis() + READ_ALLOW_MS; if(!g_readAllowUntil) g_readAllowUntil = 1; g_readRefusedAt = 0; }
-void readGateClose(){ g_readAllowUntil = 0; }   // lock, sleep, mode change
+// ── Reading limit (11fz, 27 Nov 2026): one app reading a lot, quickly ──────
+// In every signing mode, each app (a NIP-46 client by its pubkey, or the
+// paired phone for the /api/ routes, over Wi-Fi or the app channel) may
+// decrypt READ_BURST_MAX messages in READ_BURST_MS without a prompt. One more
+// puts READ REQUEST up for that app; allowing gives it READ_ALLOW_MS with no
+// count, refusing shuts it out for READ_BURST_REFUSE_MS. Other apps carry on.
+// Settings > Security > Reading limit turns it off (on by default). Counts
+// live in RAM only and start again at every lock.
+#define READ_BURST_MAX       100
+#define READ_BURST_MS        (10UL*60UL*1000UL)
+#define READ_BURST_REFUSE_MS (10UL*60UL*1000UL)
+#define READ_METERS          6
+bool g_readLimitOn = true;
+struct ReadMeter { char who[65]; uint16_t n; unsigned long since, freeUntil, shutUntil, used; };
+static ReadMeter g_rm[READ_METERS];
+static int g_readAskSlot = -1;          // the meter whose limit put READ REQUEST up; -1 = the Manual gate
+static const char* READ_PHONE = "phone";
+void loadReadLimit(){ Preferences p; p.begin("signing", true); g_readLimitOn = p.getBool("rdlim", true); p.end(); }
+void saveReadLimit(){ Preferences p; p.begin("signing", false); p.putBool("rdlim", g_readLimitOn); p.end(); }
+static bool rmLive(unsigned long until){ return until && (long)(millis() - until) < 0; }
+static int readMeterSlot(const char* who){
+  int free = -1, old = 0;
+  for(int i = 0; i < READ_METERS; i++){
+    if(g_rm[i].who[0] && strcmp(g_rm[i].who, who) == 0) return i;
+    if(!g_rm[i].who[0]){ if(free < 0) free = i; }
+    else if(g_rm[i].used < g_rm[old].used) old = i;
+  }
+  int s = free >= 0 ? free : old;   // full: the least recently used goes
+  memset(&g_rm[s], 0, sizeof(g_rm[s]));
+  strlcpy(g_rm[s].who, who, sizeof(g_rm[s].who));
+  return s;
+}
+// True when this app may read now without asking (counts nothing).
+bool readMeterOk(const char* who){
+  if(!g_readLimitOn) return true;
+  ReadMeter& m = g_rm[readMeterSlot(who)];
+  m.used = millis();
+  if(rmLive(m.freeUntil)) return true;
+  if(!m.since || millis() - m.since >= READ_BURST_MS){ m.since = millis(); m.n = 0; }
+  return m.n < READ_BURST_MAX;
+}
+bool readMeterShut(const char* who){
+  if(!g_readLimitOn) return false;
+  return rmLive(g_rm[readMeterSlot(who)].shutUntil);
+}
+// One message read by this app.
+void readMeterCount(const char* who){
+  if(!g_readLimitOn) return;
+  ReadMeter& m = g_rm[readMeterSlot(who)];
+  if(rmLive(m.freeUntil)) return;
+  if(!m.since || millis() - m.since >= READ_BURST_MS){ m.since = millis(); m.n = 0; }
+  if(m.n < 0xFFFF) m.n++;
+}
+void readMeterReset(){ memset(g_rm, 0, sizeof(g_rm)); g_readAskSlot = -1; }   // lock
+void readGateGrant(){
+  g_readAllowUntil = millis() + READ_ALLOW_MS; if(!g_readAllowUntil) g_readAllowUntil = 1; g_readRefusedAt = 0;
+  if(g_readAskSlot >= 0){ ReadMeter& m = g_rm[g_readAskSlot]; m.freeUntil = millis() + READ_ALLOW_MS; if(!m.freeUntil) m.freeUntil = 1; m.n = 0; m.since = 0; m.shutUntil = 0; g_readAskSlot = -1; }
+}
+// A refusal of the Manual gate holds every reader off for READ_REFUSE_MS (as
+// 11au); a refusal at the reading limit shuts out that one app only.
+void readGateRefuse(){
+  if(g_readAskSlot >= 0){ g_rm[g_readAskSlot].shutUntil = millis() + READ_BURST_REFUSE_MS; if(!g_rm[g_readAskSlot].shutUntil) g_rm[g_readAskSlot].shutUntil = 1; g_readAskSlot = -1; return; }
+  g_readRefusedAt = millis(); if(!g_readRefusedAt) g_readRefusedAt = 1;
+}
+void readGateClose(){ g_readAllowUntil = 0; readMeterReset(); }   // lock, sleep, mode change
 bool readGateRefusedRecently(){ return g_readRefusedAt && (millis() - g_readRefusedAt) < READ_REFUSE_MS; }
 // Puts READ REQUEST on the screen (once). what: "your phone" / a client label.
-void readGateAsk(const char* who, bool nip46){
+// meterWho: the app whose reading limit was reached, or nullptr for the Manual gate.
+void readGateAsk(const char* who, bool nip46, const char* meterWho = nullptr){
   if(g_readPending) return;
   g_readPending = true; g_readPendingNip46 = nip46;
+  g_readAskSlot = meterWho ? readMeterSlot(meterWho) : -1;
   pendingApproval = true;
+  approvalExtrasClear();
   snprintf(approvalLine1, sizeof(approvalLine1), "Read messages");
   snprintf(approvalLine2, sizeof(approvalLine2), "%s", who);
   approvalBody[0] = 0;
-  approvalBodyAppend(who); approvalBodyAppend(" wants to read your messages.\n\nManual mode asks before reading as well as before sending. Hold ENTER to allow reading for 10 minutes.");
+  approvalBodyAppend(who);
+  if(meterWho){
+    char t[160];
+    snprintf(t, sizeof t, " has read %d messages in 10 minutes and wants more.\n\nHold ENTER to let it read for 10 minutes. BACK stops it for 10 minutes.", READ_BURST_MAX);
+    approvalBodyAppend(t);
+  } else {
+    approvalBodyAppend(" wants to read your messages.\n\nManual mode asks before reading as well as before sending. Hold ENTER to allow reading for 10 minutes.");
+  }
   lastActivity = millis(); buzzerSignRequest();
 }
+// The whole check for one read, at every decrypt route. READ_GO = go ahead
+// (counted), READ_NO = refused, READ_ASK = it needs the owner: the caller puts
+// READ REQUEST up with readAskFor() (or, while one is up, waits as before).
+enum { READ_GO = 0, READ_NO = 1, READ_ASK = 2 };
+int readCheck(const char* meterWho){
+  if(readMeterShut(meterWho)) return READ_NO;
+  bool gate = readGateOpen(), meter = readMeterOk(meterWho);
+  if(gate && meter){ readMeterCount(meterWho); return READ_GO; }
+  if(!gate && readGateRefusedRecently()) return READ_NO;
+  return READ_ASK;
+}
+// Which question READ_ASK needs: the Manual gate first, else this app's limit.
+const char* readAskFor(const char* meterWho){ return readGateOpen() ? meterWho : nullptr; }
 // Snapshot the current NIP-46 request and put READ REQUEST up. False = no memory.
-bool readGateHoldNip46(){
+bool readGateHoldNip46(const char* meterWho){
   if(!g_readHeldParams) g_readHeldParams = (char*)heap_caps_malloc(PENDING_PARAMS_SZ, MALLOC_CAP_SPIRAM);
   if(!g_readHeldParams) return false;
   strlcpy(g_readHeldId, pendingId, sizeof(g_readHeldId));
@@ -4888,7 +5407,7 @@ bool readGateHoldNip46(){
   strlcpy(g_readHeldMethod, pendingMethod, sizeof(g_readHeldMethod));
   strlcpy(g_readHeldParams, pendingParams ? pendingParams : "", PENDING_PARAMS_SZ);
   int ci = bpClientFind(pendingFrom);
-  readGateAsk((ci>=0 && bpClients[ci].label[0]) ? bpClients[ci].label : "A client", true);
+  readGateAsk((ci>=0 && bpClients[ci].label[0]) ? bpClients[ci].label : "A client", true, meterWho);
   return true;
 }
 
@@ -4900,98 +5419,122 @@ void buildApprovalLines(JsonVariantConst evt){
   approvalBody[0] = 0;
   g_approval_scroll = 0;   // reset scroll for the new request
 
-  // ── Build the FULL scrollable body (shown on the redesigned sign screen) ──
-  // Full content (untruncated, word-wrapped at draw time) + key tags, so the
-  // user can scroll and read everything before signing — mirrors how the PSBT
-  // screen shows every recipient in full.
+  approvalExtrasClear();
+
+  // ── 11hb (Josh, 30 Nov 2026): what the event DOES, in words ──
+  // Big title = what it is (Note, Reply, Follow list, Delete...). Grey lines
+  // under it = what the tags do ("to a note, 2 people, #bitcoin", "412
+  // people", "Replaces your whole follow list"). Tags the KEY has no words for
+  // add a brass "+ N other tags, DOWN to see", so nothing is hidden. Under the
+  // rule: the text, in full, with nostr: mentions shortened to the same
+  // npub1...xxxx form as DETAILS. Last, DETAILS (grey): kind, tag count and
+  // every tag, a p as an npub and an e/q as a note1 id (11ha did the npub).
+  // 11gt's rule holds: the tag list is capped (about 2.4 KB, then a count of
+  // the rest), and the text is cut only with a line saying so.
+  JsonArrayConst tags = evt["tags"].as<JsonArrayConst>();
+  const int nt = tags.isNull() ? 0 : (int)tags.size();
+  int nE = 0, nEMention = 0, nP = 0, nQ = 0, nA = 0, nT = 0, nR = 0, nOther = 0;
+  long zapMsat = 0;
+  char tag1[16] = "", firstP[40] = "", where1[40] = "";
   {
-    String content = evt["content"] | "";
-    if(content.length() > 0){
-      approvalBodyAppend(content.c_str());
-    } else {
-      approvalBodyAppend("(no content)");
-    }
-    // Append tags as readable lines: [tagname] value
-    JsonArrayConst tags = evt["tags"].as<JsonArrayConst>();
-    if(!tags.isNull() && tags.size() > 0){
-      approvalBodyAppend("\n\nTAGS:");
-      for(JsonVariantConst t : tags){
-        if(t.size() < 1) continue;
-        const char* k = t[0].as<const char*>();
-        if(!k) continue;
-        char line[96];
-        const char* v = (t.size() >= 2) ? t[1].as<const char*>() : nullptr;
-        if(v){
-          // truncate very long tag values (e.g. relay lists, big hex) to keep
-          // the body bounded; the user sees enough to recognise them.
-          char vshort[48];
-          snprintf(vshort, sizeof(vshort), "%.46s", v);
-          snprintf(line, sizeof(line), "\n[%.12s] %s", k, vshort);
-        } else {
-          snprintf(line, sizeof(line), "\n[%.12s]", k);
-        }
-        approvalBodyAppend(line);
-      }
-    }
-  }
-
-  if(ekind == 9734){
-    // Zap request. Extract amount and recipient pubkey from tags.
-    long amountMillisat = 0;
-    const char* recipientHex = nullptr;
-    JsonArrayConst tags = evt["tags"].as<JsonArrayConst>();
+    char h[48]; snprintf(h, sizeof h, "Kind %d, %d tag%s", ekind, nt, nt == 1 ? "" : "s");
+    approvalDetailsAppend(h);
+    int shown = 0;
     for(JsonVariantConst t : tags){
-      if(t.size() < 2) continue;
-      const char* k = t[0].as<const char*>();
+      const char* k = (t.size() >= 1) ? t[0].as<const char*>() : nullptr;
+      const char* v = (t.size() >= 2) ? t[1].as<const char*>() : nullptr;
+      if(!k){ nOther++; }
+      else if(!strcmp(k, "e")){ nE++; const char* mk = (t.size() >= 4) ? t[3].as<const char*>() : nullptr; if(mk && !strcmp(mk, "mention")) nEMention++; }
+      else if(!strcmp(k, "p")){ nP++; if(!firstP[0] && v) apvShortBech("npub", v, firstP, sizeof firstP); }
+      else if(!strcmp(k, "q")) nQ++;
+      else if(!strcmp(k, "a")) nA++;
+      else if(!strcmp(k, "t")){ nT++; if(!tag1[0] && v) snprintf(tag1, sizeof tag1, "%.14s", v); }
+      else if(!strcmp(k, "r")){ nR++; if(!where1[0] && v) apvShortUrl(v, where1, sizeof where1); }
+      else if(!strcmp(k, "relay") || !strcmp(k, "u")){ if(!where1[0] && v) apvShortUrl(v, where1, sizeof where1); }
+      else if(!strcmp(k, "amount")){ if(v) zapMsat = atol(v); }
+      // Everyday tags that change nothing a person would decline over: listed
+      // in DETAILS, not counted as "other".
+      else if(!strcmp(k, "client") || !strcmp(k, "alt") || !strcmp(k, "emoji") || !strcmp(k, "imeta")
+           || !strcmp(k, "subject") || !strcmp(k, "nonce") || !strcmp(k, "relays") || !strcmp(k, "lnurl")
+           || !strcmp(k, "k") || !strcmp(k, "method") || !strcmp(k, "challenge") || !strcmp(k, "content-warning")){}
+      else nOther++;
+      if(strlen(approvalDetails) > 2400) continue;   // keep counting, stop listing
+      shown++;
       if(!k) continue;
-      if(strcmp(k,"amount")==0){
-        amountMillisat = atol(t[1].as<const char*>() ? t[1].as<const char*>() : "0");
-      } else if(strcmp(k,"p")==0 && !recipientHex){
-        recipientHex = t[1].as<const char*>();
-      }
+      char vshort[48], line[80];
+      if(v){
+        if((!strcmp(k, "p")) && apvShortBech("npub", v, vshort, sizeof vshort)){}
+        else if((!strcmp(k, "e") || !strcmp(k, "q")) && apvShortBech("note", v, vshort, sizeof vshort)){}
+        else snprintf(vshort, sizeof vshort, "%.46s", v);
+        snprintf(line, sizeof line, "\n[%.12s] %s", k, vshort);
+      } else snprintf(line, sizeof line, "\n[%.12s]", k);
+      approvalDetailsAppend(line);
     }
-    long sats = amountMillisat / 1000;
-    snprintf(approvalLine1, sizeof(approvalLine1),
-             "Zap  %ld sat%s", sats, sats==1?"":"s");
-
-    // Recipient line: show first 12 + last 4 of hex pubkey for verification.
-    // Showing the full npub would require nip-19 encoding which costs
-    // heap and isn't useful at this width anyway.
-    char recipShort[36] = {0};
-    if(recipientHex && strlen(recipientHex) >= 16){
-      snprintf(recipShort, sizeof(recipShort), "to %.12s..%.4s",
-               recipientHex, recipientHex + strlen(recipientHex) - 4);
-    } else if(recipientHex){
-      snprintf(recipShort, sizeof(recipShort), "to %s", recipientHex);
-    } else {
-      snprintf(recipShort, sizeof(recipShort), "(no recipient)");
-    }
-
-    // If there's a message, append it. Otherwise just show recipient.
-    String msg = evt["content"] | "";
-    if(msg.length() > 0){
-      String shortMsg = msg.length() > 20 ? msg.substring(0, 18) + ".." : msg;
-      snprintf(approvalLine2, sizeof(approvalLine2),
-               "%s  %s", recipShort, shortMsg.c_str());
-    } else {
-      strncpy(approvalLine2, recipShort, sizeof(approvalLine2)-1);
-    }
-    return;
+    if(shown < nt){ char m[48]; snprintf(m, sizeof m, "\n(%d more tags not shown)", nt - shown); approvalDetailsAppend(m); }
   }
 
-  if(ekind == 1){
-    strncpy(approvalLine1, "Note  (kind 1)", sizeof(approvalLine1)-1);
-    String c = evt["content"] | "";
-    if(c.length() > 32) c = c.substring(0, 29) + "...";
-    strncpy(approvalLine2, c.c_str(), sizeof(approvalLine2)-1);
-    return;
+  // The text, under the rule.
+  {
+    const char* content = evt["content"] | "";
+    if(content[0]) apvAppendContent(content);
+    else approvalBodyAppend("(no text)");
   }
-  if(ekind == 0){
-    strncpy(approvalLine1, "Profile update  (kind 0)", sizeof(approvalLine1)-1);
-    return;
+
+  // Title and the lines under it.
+  auto plural = [](char* o, size_t n, int c, const char* one, const char* many){ snprintf(o, n, "%d %s", c, c == 1 ? one : many); };
+  const char* title = nullptr;
+  char* s0 = approvalSub[0]; char* s1 = approvalSub[1];
+  const size_t SN = sizeof approvalSub[0];
+  switch(ekind){
+    case 0:  title = "Profile update"; snprintf(s0, SN, "Your name, picture and bio"); break;
+    case 1: case 1111: {
+      const bool reply = (nE - nEMention) > 0 || ekind == 1111;
+      title = ekind == 1111 ? "Comment" : reply ? "Reply" : "Note";
+      // Parts fill the first line up to about 36 characters (216 px of Inter
+      // 12), then the second, so a long list wraps instead of being cut.
+      char b[32];
+      auto add = [&](const char* x){
+        char* ln = (s1[0] || (s0[0] && strlen(s0) + 2 + strlen(x) > 36)) ? s1 : s0;
+        if(ln[0]) strlcat(ln, ", ", SN);
+        strlcat(ln, x, SN);
+      };
+      if(reply) add("to a note");
+      if(nQ + nEMention){ plural(b, sizeof b, nQ + nEMention, "quoted note", "quoted notes"); add(b); }
+      if(nP){ plural(b, sizeof b, nP, "person", "people"); add(b); }
+      if(nT){ snprintf(b, sizeof b, nT > 1 ? "#%s +%d" : "#%s", tag1, nT - 1); add(b); }
+      if(!s0[0]) snprintf(s0, SN, "Text only");
+      break; }
+    case 3:  title = "Follow list"; plural(s0, SN, nP, "person", "people"); snprintf(s1, SN, "Replaces your whole follow list"); break;
+    case 5:  title = "Delete"; plural(s0, SN, nE + nA, nA ? "item" : "note", nA ? "items" : "notes"); break;
+    case 6: case 16: title = "Repost"; snprintf(s0, SN, "a note"); break;
+    case 7: {
+      title = "Reaction";
+      const char* c = evt["content"] | "";
+      snprintf(s0, SN, (!strcmp(c, "+") || !c[0]) ? "Like, to a note" : !strcmp(c, "-") ? "Dislike, to a note" : "to a note");
+      break; }
+    case 4:  title = "Old-style DM"; if(firstP[0]) snprintf(s0, SN, "to %s", firstP); break;
+    case 13: title = "Sealed message"; snprintf(s0, SN, "The KEY can't read what's inside"); break;
+    case 10000: title = "Mute list"; plural(s0, SN, nt, "item", "items"); snprintf(s1, SN, "Replaces your whole mute list"); break;
+    case 10002: title = "Relay list"; plural(s0, SN, nR, "relay", "relays"); snprintf(s1, SN, "Replaces your relay list"); break;
+    case 22242: title = "Relay sign-in"; if(where1[0]) snprintf(s0, SN, "%s", where1); break;
+    case 27235: title = "Website sign-in"; if(where1[0]) snprintf(s0, SN, "%s", where1); break;
+    case 30023: title = "Article"; break;
+    case 9734: {
+      const long sats = zapMsat / 1000;
+      snprintf(approvalLine1, sizeof approvalLine1, "Zap  %ld sat%s", sats, sats == 1 ? "" : "s");
+      snprintf(s0, SN, firstP[0] ? "to %s" : "(no recipient)", firstP);
+      break; }
+    default:
+      snprintf(approvalLine1, sizeof approvalLine1, "Event  kind %d", ekind);
+      if(nt) plural(s0, SN, nt, "tag", "tags"); else snprintf(s0, SN, "No tags");
+      nOther = 0;   // the count above already says how many; all of them are in DETAILS
+      break;
   }
-  // Fallback for kinds we don't have specific UI for yet.
-  snprintf(approvalLine1, sizeof(approvalLine1), "Event  kind %d", ekind);
+  if(title) snprintf(approvalLine1, sizeof approvalLine1, "%s", title);
+  if(nOther > 0){
+    char* slot = !s0[0] ? s0 : !s1[0] ? s1 : approvalSub[2];
+    snprintf(slot, SN, "+ %d other tag%s, DOWN to see", nOther, nOther == 1 ? "" : "s");
+  }
 }
 
 bool signNostrEvent(const char* unsigned_json,char* out,size_t out_max){
@@ -5252,6 +5795,26 @@ static bool g_nip46ReqNip44Oversize = false;   // set per request in processNip4
 struct BtbOut { char* msg; uint32_t len, at; };
 static BtbOut g_btbOut[BTB_OUT_MAX];
 static SemaphoreHandle_t g_btbMx = nullptr;
+// 11gj (#52): requests from the phone that the KEY dropped on purpose, so the
+// app can log why a request got no reply. Filled on the main loop (btbPump
+// sets g_btbCurId around processNip46Request), carried by the next R_NIP46
+// answer (flags bit1), at most 8, each reported once.
+enum : uint8_t { BTB_DROP_UNPAIRED = 1, BTB_DROP_UNAUTHORISED = 2, BTB_DROP_DUPLICATE = 3, BTB_DROP_STALE = 4,
+                 BTB_DROP_THROTTLED = 5, BTB_DROP_BAD = 6, BTB_DROP_LOWMEM = 7 };
+struct BtbDrop { uint8_t id[8]; uint8_t why; };
+static BtbDrop g_btbDrops[8]; static uint8_t g_btbDropN = 0;
+static const char* g_btbCurId = nullptr;   // event id (hex) of the phone's request being run, else null
+static void btbNoteDropId(const char* idHex, uint8_t why){
+  if(!idHex || !g_btbMx) return;
+  BtbDrop d = {}; d.why = why;
+  for(int i = 0; i < 8 && idHex[2*i] && idHex[2*i+1]; i++){ char h[3] = { idHex[2*i], idHex[2*i+1], 0 }; d.id[i] = (uint8_t)strtoul(h, nullptr, 16); }
+  xSemaphoreTake(g_btbMx, portMAX_DELAY);
+  if(g_btbDropN == 8){ memmove(g_btbDrops, g_btbDrops + 1, sizeof(BtbDrop) * 7); g_btbDropN = 7; }
+  g_btbDrops[g_btbDropN++] = d;
+  xSemaphoreGive(g_btbMx);
+  LOG_NIP46("[BTB] request %.16s dropped, reason %u\n", idHex, (unsigned)why);
+}
+static void btbNoteDrop(uint8_t why){ if(g_btbCurId) btbNoteDropId(g_btbCurId, why); }
 static portMUX_TYPE g_btbInitMux = portMUX_INITIALIZER_UNLOCKED;
 static QueueHandle_t g_btbReqQ = nullptr;          // char* frames (PSRAM), app task -> main loop
 static volatile uint32_t g_btbTaken = 0, g_btbDone = 0;   // tickets: requests queued / run
@@ -5348,6 +5911,19 @@ static bool nip46BuildResponse(const char* req_id,const char* result,const char*
   if(err && err[0]) plain=String("{\"id\":\"")+req_id+"\",\"result\":null,\"error\":\""+err+"\"}";
   else              plain=String("{\"id\":\"")+req_id+"\",\"result\":"+result+",\"error\":null}";
   uint8_t their[32]; if(!fromHex(to_hex,their,32)) return false;
+  // 11hf (#91): an app paired with a bunker link gets its replies sealed and
+  // signed by that link's own key, on the ESP32. Others: the Nostr key (G0).
+  const int bki = bkFindOwner(to_hex);
+  uint8_t bkSh[32]; bool useBk = false;
+  if(bki >= 0){
+    if(!bkShared(bki, their, bkSh)){ LOG_NIP46("[BK] no bunker key for the reply (locked or SE): not sent\n"); return false; }
+    useBk = true;
+  }
+  struct BkShWipe { uint8_t* p; ~BkShWipe(){ mbedtls_platform_zeroize(p, 32); } } bkShWipe{bkSh};
+  auto seal44 = [&](const char* pt, const uint8_t* n32) -> String {
+    if(!useBk) return nip44_encrypt_bunker(nullptr, their, pt, n32);
+    uint8_t ck[32]; nip44_ck_from_shared(bkSh, ck); String r = nip44_encrypt_bunker_ck(ck, pt, n32); mbedtls_platform_zeroize(ck, 32); return r;
+  };
   // NIP-44 v2 carries at most 65535 bytes of plaintext (2-byte length prefix).
   // A signed kind:3 past that edge goes back as NIP-04 instead (AES-CBC, no
   // size limit); every NIP-46 transport we know of auto-detects "?iv=" on the
@@ -5377,16 +5953,16 @@ static bool nip46BuildResponse(const char* req_id,const char* result,const char*
   // ECDH runs on the isolated signer; the scalar never enters this processor.
   // nullptr priv is correct — see nostr_ecdh() in secp256k1.h.
   String enc;
-  if(useNip04){ uint8_t iv[16]; memcpy(iv,nonce,16); enc = nip04_encrypt_raw(nullptr,their,plain.c_str(),iv); }
-  else          enc = nip44_encrypt_bunker(nullptr,their,plain.c_str(),nonce);  // spec-compliant for standard clients
+  if(useNip04){ uint8_t iv[16]; memcpy(iv,nonce,16); enc = useBk ? nip04_encrypt_sh(bkSh,plain.c_str(),iv) : nip04_encrypt_raw(nullptr,their,plain.c_str(),iv); }
+  else          enc = seal44(plain.c_str(),nonce);  // spec-compliant for standard clients
   LOG_NIP46("[NIP46] enc length: %d\n", enc.length());
   if(!enc.length() && useNip04){
     LOG_NIP46("[NIP46] NIP-04 fallback failed — sending error\n");
     plain=String("{\"id\":\"")+req_id+"\",\"result\":null,\"error\":\"signed event too large for this signer\"}";
-    enc = nip44_encrypt_bunker(nullptr,their,plain.c_str(),nonce);
+    enc = seal44(plain.c_str(),nonce);
   }
   if(!enc.length()){ LOG_NIP46("[NIP46]\n ENCRYPT FAILED"); return false; }
-  char ourHex[65]; toHex(wallet.pub,32,ourHex);
+  char ourHex[65]; toHex(useBk ? g_bk[bki].pub : wallet.pub,32,ourHex);
   time_t now; time(&now); long ts=(long)now;
   String tags_json=String("[[\"p\",\"")+to_hex+"\"]]";
   String canonical=String("[0,\"")+ourHex+"\","+ts+",24133,"+tags_json+",\""+enc+"\"]";
@@ -5395,7 +5971,15 @@ static bool nip46BuildResponse(const char* req_id,const char* result,const char*
   mbedtls_sha256_starts(&sctx,0);
   mbedtls_sha256_update(&sctx,(const uint8_t*)canonical.c_str(),canonical.length());
   mbedtls_sha256_finish(&sctx,id_bytes); mbedtls_sha256_free(&sctx);
-  uint8_t sig[64]; if(!favilla::se_schnorr_sign(id_bytes,sig)){ return false; }
+  uint8_t sig[64];
+  if(useBk){
+    const uint32_t ts0 = millis();
+    uint8_t priv[32], aux[32];
+    const bool ok = bkKey(bki, priv) && favillaRandom(aux, 32) && bunkersign::sign(priv, g_bk[bki].pub, id_bytes, aux, sig);
+    mbedtls_platform_zeroize(priv, 32);
+    if(!ok){ LOG_NIP46("[BK] reply signature failed: not sent\n"); return false; }
+    LOG_NIP46("[BK] reply signed by the app's bunker key in %lu ms (no G0)\n", (unsigned long)(millis() - ts0));
+  } else if(!favilla::se_schnorr_sign(id_bytes,sig)){ return false; }
   char id_hex[65],sig_hex[129];
   toHex(id_bytes,32,id_hex); toHex(sig,64,sig_hex);
   String pub=String("{\"id\":\"")+id_hex+"\",\"pubkey\":\""+ourHex+"\",\"created_at\":"+ts+",\"kind\":24133,\"tags\":"+tags_json+",\"content\":\""+enc+"\",\"sig\":\""+sig_hex+"\"}";
@@ -5410,6 +5994,10 @@ static bool nip46BuildResponse(const char* req_id,const char* result,const char*
   LOG_NIP46("[NIP46] Response event (tags area): %s\n", relay_msg.substring(200,400).c_str());
   return true;
 }
+// 11gl (#52): a reply is in the outbox: one R_NUDGE now, so the app polls at
+// once instead of on its next poll tick (up to about 350 ms later on the bench).
+static bool vpNudge();
+static void btbReplyNudge(){ vpNudge(); }
 // Main-loop side: queue for retry, send on every live socket, mark activity.
 static void nip46SendBuilt(const String& relay_msg, const String& id_hex, uint32_t t0){
   outboxAdd(relay_msg,id_hex);
@@ -5420,7 +6008,7 @@ static void nip46SendBuilt(const String& relay_msg, const String& id_hex, uint32
   g_ecdhHits = 0; g_ecdhMisses = 0;
   if(wsInitialised)  webSocket.sendTXT(relay_msg.c_str());
   if(ws2Initialised) webSocket2.sendTXT(relay_msg.c_str());
-  if(g_nostrBtLife)  btbOutAdd(relay_msg);   // 10p: the phone collects it (R_NIP46)
+  if(g_nostrBtLife){ btbOutAdd(relay_msg); btbReplyNudge(); }   // 10p: the phone collects it (R_NIP46); 11gl: nudged at once
   // Mark "we're talking to a client right now" — drives the green B
   // indicator. Catches all NIP-46 method responses, including silent
   // reconnects where a returning client just sends get_public_key.
@@ -5527,7 +6115,16 @@ static void nip46WorkerStop(){
 }
 // Called from the main loop next to webSocket.loop(): sends finished replies
 // and retires the worker once the bunker is gone.
+void subscribeOnConnect(WebSocketsClient& ws,const char* subId);
+extern volatile bool g_cipherShareLink;
 void nip46ReplyPump(){
+  // 11hf (#91): a bunker key was made or deleted: the relays' #p filter follows
+  // (a REQ with the same id replaces the subscription).
+  if(g_bkResub){
+    g_bkResub = false;
+    if(wsInitialised) subscribeOnConnect(webSocket, "signer");
+    if(ws2Initialised && !g_cipherShareLink) subscribeOnConnect(webSocket2, "signer2");
+  }
   if(!g_nip46Worker) return;
   Nip46Reply* r;
   while(g_nip46ReplyQ && xQueueReceive(g_nip46ReplyQ, &r, 0)==pdTRUE){
@@ -5552,6 +6149,7 @@ static bool bpRequireAuthorised(const char* reqId, const char* from){
   // learns nothing from silence it could not learn from "denied".
   (void)reqId;
   LOG_NIP46("[NIP46] %.12s NOT authorised — ignored (no reply)\n", from);
+  btbNoteDrop(BTB_DROP_UNAUTHORISED);
   return false;
 }
 
@@ -5599,7 +6197,12 @@ static void nip46CryptExec(){
         j->isDecrypt = isDecrypt; j->isNip04 = isNip04; j->oversize = g_nip46ReqNip44Oversize;
         j->t0 = g_nip46ReqStartMs; j->payload = pc; j->bt = g_nostrBtLife;
         if(j->bt) g_btbJobs++;   // 10p: counted before the worker can finish it
-        if(xQueueSend(g_nip46JobQ, &j, 0) == pdTRUE){ bunkerRequestCount++; return; }
+        if(xQueueSend(g_nip46JobQ, &j, 0) == pdTRUE){
+          // 11gl (#52, bench 28 Nov): the worker's G0 sign and its host check and
+          // verify ran at 80 MHz (600 ms against 180 ms at 240): the main loop's
+          // idle dropped the clock under the job. Held at 240 MHz while it runs.
+          pwrHoldAtLeast(6000);
+          bunkerRequestCount++; return; }
         if(j->bt && g_btbJobs > 0) g_btbJobs--;
       }
       if(pc) free(pc); if(j) free(j);
@@ -5692,6 +6295,27 @@ static void nip46UnwrapExec(){
     lastActivity = millis();
 }
 
+// 11hw (3 Dec 2026, bench: Nostr Vault): at a connect the app pairs through,
+// the bunker key it dialled (g_nip46InBk) becomes its own, so every reply comes
+// from the key the app is listening for. Normally that key was made for the
+// same link as the secret. Nostr Vault dialled the key of an earlier link with
+// the secret of a new one; the KEY then answered from the Nostr key and the app
+// never saw it. The secret is still checked as before (a live one-time token,
+// or the grace window); this only decides which of your keys answers. A key
+// another paired app holds is never taken.
+static void bkBindAtConnect(const char* secret, const char* client){
+  const int i = g_nip46InBk;
+  if(i < 0 || i >= BK_MAX || !g_bk[i].used || !client || strlen(client) != 64) return;
+  if(!strcmp(g_bk[i].owner, client)) return;   // already this app's
+  char ph[65]; toHex(g_bk[i].pub, 32, ph);
+  if(bkTokMatches(i, secret)){ bkBind(i, client); return; }
+  if(!g_bk[i].owner[0] || !bpClientAuthorised(g_bk[i].owner)){
+    LOG_NIP46("[BK] the app dialled %.12s..., the key of another of your links (its secret is from a newer link): that key answers it now\n", ph);
+    bkBind(i, client); return;
+  }
+  LOG_NIP46("[BK] the app dialled %.12s..., which another paired app holds: replies use the Nostr key\n", ph);
+}
+
 void processNip46Request(const char* payload){
   g_nip46ReqStartMs = millis();
   // Boost to 240MHz for the request: NIP-44 decrypt + SE051 sign + NIP-44
@@ -5725,6 +6349,7 @@ void processNip46Request(const char* payload){
                            (ncSession.active && strcmp(sender, ncSession.clientPubkey) == 0);
   if(!knownSender && !bpConnectPossible()){
     LOG_NIP46("[NIP46] %.12s not paired and no pairing open: dropped before decrypt\n", sender);
+    btbNoteDrop(BTB_DROP_UNPAIRED);
     return;
   }
 
@@ -5811,6 +6436,7 @@ void processNip46Request(const char* payload){
   if(ESP.getFreeHeap() < NIP46_HARD_FLOOR){
     LOG_NIP46("[NIP46] HARD heap floor (free=%u < %u) — refusing request to avoid OOM\n",
               ESP.getFreeHeap(), NIP46_HARD_FLOOR);
+    btbNoteDrop(BTB_DROP_LOWMEM);
     return;
   }
   // 11bl (issue #41): the envelope must be a kind 24133 event signed by its
@@ -5820,17 +6446,42 @@ void processNip46Request(const char* payload){
   // pose as a paired client and move the clock. One BIP-340 verify, no G0.
   if((ev["kind"] | 0L) != 24133L || !nostrEventVerify(ev, strlen(payload))){
     LOG_NIP46("[NIP46] %.12s: kind or signature check failed, dropped\n", sender);
+    btbNoteDrop(BTB_DROP_BAD);
     return;
   }
   // 23 Nov 2026 (#62 item 4): only a verified event's own id goes in the
   // dedupe list, so a junk frame carrying a real request's id cannot get the
   // real one dropped, and a flood of unsigned frames cannot evict real ids.
-  { const char* vid = ev["id"] | ""; if(strlen(vid) == 64){ String v(vid); if(isDup(v)) return; markSeen(v); } }
+  { const char* vid = ev["id"] | ""; if(strlen(vid) == 64){ String v(vid); if(isDup(v)){ btbNoteDrop(BTB_DROP_DUPLICATE); return; } markSeen(v); } }
   const bool envNip04 = strstr(content, "?iv=") != nullptr;
-  // ECDH on the isolated signer. A failure there (no session, bad peer key,
-  // or G0 unavailable) surfaces as an empty decrypt below and is handled there.
-  String dec=nip_decrypt(nullptr,their,content);
-  if(!dec.length()){ LOG_NIP46("[NIP46]\n Decrypt failed"); return; }
+  // 11hf (#91): which key the request was sent to (its p tag). The Nostr key:
+  // the G0 path as before. One of this KEY's bunker keys: that app's own key
+  // opens it, on the ESP32. Anything else is not for this KEY.
+  g_nip46InBk = -1;
+  {
+    const char* to = "";
+    for(JsonVariantConst t : ev["tags"].as<JsonArrayConst>()){
+      const char* k0 = t[0] | ""; if(t.size() >= 2 && !strcmp(k0, "p")){ to = t[1] | ""; break; }
+    }
+    char me[65]; toHex(wallet.pub, 32, me);
+    if(to[0] && strcmp(to, me) != 0){
+      g_nip46InBk = bkFindPubHex(to);
+      if(g_nip46InBk < 0){ LOG_NIP46("[NIP46] addressed to %.12s, not a key of this KEY: dropped\n", to); btbNoteDrop(BTB_DROP_BAD); return; }
+    }
+  }
+  // ECDH on the isolated signer (or with the app's bunker key). A failure
+  // there (no session, bad peer key, G0 unavailable, the SE would not open the
+  // bunker key) surfaces as an empty decrypt below and is handled there.
+  String dec;
+  if(g_nip46InBk >= 0){
+    uint8_t sh[32];
+    if(bkShared(g_nip46InBk, their, sh)){
+      if(envNip04) dec = nip04_decrypt_sh(sh, content);
+      else { uint8_t ck[32]; nip44_ck_from_shared(sh, ck); dec = nip44_decrypt_ck(ck, content); mbedtls_platform_zeroize(ck, 32); }
+      mbedtls_platform_zeroize(sh, 32);
+    }
+  } else dec = nip_decrypt(nullptr,their,content);
+  if(!dec.length()){ LOG_NIP46("[NIP46]\n Decrypt failed"); btbNoteDrop(BTB_DROP_BAD); return; }
   // ── Clock sync, now that the request is real ──────────────────────────
   // SNTP/HTTP time often can't get out in AP_STA mode. A decrypted request
   // from a PAIRED client carries a current created_at from its clock; if ours
@@ -5852,7 +6503,7 @@ void processNip46Request(const char* payload){
   // the reply can speak the same dialect (see sendNip46Response).
   g_nip46ReqNip44Oversize = g_nip44_oversize_rx;
   LOG_NIP46("[NIP46] Decrypted (%u bytes): %.400s%s\n", (unsigned)dec.length(), dec.c_str(), dec.length()>400?"…":"");
-  JsonDocument req(&g_psramJson); if(deserializeJson(req,dec)){ LOG_NIP46("[NIP46]\n Request JSON parse failed"); return; }
+  JsonDocument req(&g_psramJson); if(deserializeJson(req,dec)){ LOG_NIP46("[NIP46]\n Request JSON parse failed"); btbNoteDrop(BTB_DROP_BAD); return; }
   const char* method=req["method"]|"";
   const char* result=req["result"]|"";
   if(strlen(result)>0){
@@ -5935,7 +6586,7 @@ void processNip46Request(const char* payload){
         // client retry in seconds instead of guessing. The dedup caches
         // nothing for an error, so the retry is serviced normally.
         sendNip46Response(pendingId, "null", pendingFrom, "busy: low memory, retry");
-        return;
+        btbNoteDrop(BTB_DROP_THROTTLED); return;
       }
     }
   }
@@ -6012,6 +6663,7 @@ void processNip46Request(const char* payload){
          strcmp(_healthThrottle[i].method,method)==0 &&
          nowMs - _healthThrottle[i].ts < HEALTHCHECK_THROTTLE_MS){
         LOG_NIP46("[NIP46] throttled %s from %.12s...\n", method, pendingFrom);
+        btbNoteDrop(BTB_DROP_THROTTLED);
         return;
       }
     }
@@ -6036,7 +6688,7 @@ void processNip46Request(const char* payload){
     // legitimate connects that traverse the relay a little slowly get rejected
     // and the client is forced to retry (often with a fresh ephemeral key),
     // producing a long connect "dance" before signing works. 10 min is ample.
-    if(nowT > 1700000000L && age > 600){ LOG_NIP46("[NIP46]\n STALE - rejected"); return; }
+    if(nowT > 1700000000L && age > 600){ LOG_NIP46("[NIP46]\n STALE - rejected"); btbNoteDrop(BTB_DROP_STALE); return; }
 
     // ── Pairing-authority connect gate ─────────────────────────────────────
     // params = [signer_pubkey, secret]. A NEW client must present a LIVE
@@ -6070,6 +6722,7 @@ void processNip46Request(const char* payload){
     } else {
       int ti = bpFindLiveToken(secret);
       if(ti < 0 && bpGraceRebind(secret, pendingFrom)){
+        bkBindAtConnect(secret, pendingFrom);   // 11hf; 11hw: the key it dialled
         LOG_NIP46("[NIP46] connect OK: re-bound %.12s (retry of a just-used one-time link, grace window)\n", pendingFrom);
         const char* resultStr="\"ack\"";   // 28 Oct 2026: see the note above
         sendNip46Response(pendingId,resultStr,pendingFrom);
@@ -6087,9 +6740,10 @@ void processNip46Request(const char* payload){
         char lbl[BP_LABEL_MAX]; strncpy(lbl, bpTokens[ti].label, BP_LABEL_MAX-1); lbl[BP_LABEL_MAX-1]=0;
         if(lbl[0]==0) snprintf(lbl,sizeof(lbl), role==BP_ROLE_MASTER?"master":"app-%.6s", pendingFrom);
         bpClientAdd(pendingFrom, role, lbl);
+        bkBindAtConnect(secret, pendingFrom);   // 11hf (#91): the link's key is this app's now; 11hw: the key it dialled
         bpTokens[ti].consumed = 1;
         bpGraceArm(bpTokens[ti].secretHex, role, lbl, pendingFrom);
-        memset(bpTokens[ti].secretHex, 0, sizeof(bpTokens[ti].secretHex));
+        fav_wipe(bpTokens[ti].secretHex, sizeof(bpTokens[ti].secretHex));
         bpSaveTokens();
         LOG_NIP46("[NIP46] connect OK: bound %.12s role=%d label=%s\n", pendingFrom, (int)role, lbl);
         const char* resultStr="\"ack\"";   // 28 Oct 2026: see the note above
@@ -6181,15 +6835,19 @@ void processNip46Request(const char* payload){
     // Like signing, these require an unlocked device: ECDH uses the Nostr
     // scalar in the SE, and decryption exposes message content.
     if(!bpRequireAuthorised(pendingId, pendingFrom)) return;
+    if(bpDmOff(pendingFrom)){ LOG_NIP46("[NIP46] %.12s: messages are off for this app\n", pendingFrom); sendNip46Response(pendingId,"null",pendingFrom,NIP46_DM_OFF); return; }   // 11hx
     if(!wallet.exists || !wallet.unlocked){
       sendNip46Response(pendingId,"null",pendingFrom);
       return;
     }
     bool isDecryptReq = (strstr(method,"decrypt")!=nullptr);
-    if(isDecryptReq && !readGateOpen()){   // 11au: Manual mode asks before reading; the request is held like a sign
-      if(readGateRefusedRecently() || g_readPending){ sendNip46Response(pendingId,"null",pendingFrom,"reading not approved on the KEY"); return; }
-      if(!readGateHoldNip46()){ sendNip46Response(pendingId,"null",pendingFrom,"reading not approved on the KEY"); return; }
-      return;
+    if(isDecryptReq){   // 11au: Manual mode asks before reading; 11fz: so does an app at its reading limit. The request is held like a sign.
+      int rc = readCheck(pendingFrom);
+      if(rc == READ_NO || (rc == READ_ASK && g_readPending)){ sendNip46Response(pendingId,"null",pendingFrom,"reading not approved on the KEY"); return; }
+      if(rc == READ_ASK){
+        if(!readGateHoldNip46(readAskFor(pendingFrom))){ sendNip46Response(pendingId,"null",pendingFrom,"reading not approved on the KEY"); }
+        return;
+      }
     }
     nip46CryptExec();
   } else if(strcmp(method,"nip17_unwrap")==0){
@@ -6203,14 +6861,18 @@ void processNip46Request(const char* payload){
     // recipient_hint]. Result (JSON string): {"rumor":<event>,"seal_pubkey":hex}.
     // Served inline on the main loop like the pre-20 Oct decrypt path; ~1.2 s.
     if(!bpRequireAuthorised(pendingId, pendingFrom)) return;
+    if(bpDmOff(pendingFrom)){ LOG_NIP46("[NIP46] %.12s: messages are off for this app\n", pendingFrom); sendNip46Response(pendingId,"null",pendingFrom,NIP46_DM_OFF); return; }   // 11hx
     if(!wallet.exists || !wallet.unlocked){
       sendNip46Response(pendingId,"null",pendingFrom,"device locked");
       return;
     }
-    if(!readGateOpen()){   // 11au
-      if(readGateRefusedRecently() || g_readPending){ sendNip46Response(pendingId,"null",pendingFrom,"reading not approved on the KEY"); return; }
-      if(!readGateHoldNip46()){ sendNip46Response(pendingId,"null",pendingFrom,"reading not approved on the KEY"); return; }
-      return;
+    {   // 11au, 11fz
+      int rc = readCheck(pendingFrom);
+      if(rc == READ_NO || (rc == READ_ASK && g_readPending)){ sendNip46Response(pendingId,"null",pendingFrom,"reading not approved on the KEY"); return; }
+      if(rc == READ_ASK){
+        if(!readGateHoldNip46(readAskFor(pendingFrom))){ sendNip46Response(pendingId,"null",pendingFrom,"reading not approved on the KEY"); }
+        return;
+      }
     }
     nip46UnwrapExec();
   } else if(strcmp(method,"sign_event_hash")==0){
@@ -6246,8 +6908,8 @@ void processNip46Request(const char* payload){
     // hash sign there's no event body to show, so Manual mode can't render a
     // meaningful approval line — we fail closed and tell the client to use the
     // full sign_event path (small events) if manual confirmation is required.
-    if(!signingModeAutoApprove(ekindH)){
-      LOG_NIP46("[NIP46] sign_event_hash kind=%d -> MANUAL not supported on hash path\n", ekindH);
+    if(!signingModeAutoApproveHash(ekindH)){   // 11ev (#76): the kind is the client's word
+      LOG_NIP46("[NIP46] sign_event_hash kind=%d -> refused: hash-only signs without a screen in Auto mode only\n", ekindH);
       sendNip46Response(pendingId,"null",pendingFrom);
       return;
     }
@@ -6480,6 +7142,7 @@ String bunkerURI(){
   // the QR screen can branch to a "use Rotate to re-bootstrap" panel.
   String secret = bpCurrentMasterSecret();
   if(secret.length()==0) return "MASTER_PAIRED";
+  bkSignerHexFor(secret, h);   // 11hf (#91): the link's own bunker key
   // Relays come from the user's ENABLED list via relayQueryParams(), so what
   // the client is told to publish to always matches what the device listens
   // on. (This used to be three hardcoded hosts with a comment explaining the
@@ -6494,7 +7157,7 @@ String bunkerURI(){
 // SLAVE tokens returned to the master client over create_connect_token.
 String bunkerURIForToken(const String& tokenHex){
   if(!wallet.exists) return "No keys";
-  char h[65]; toHex(wallet.pub,32,h);
+  char h[65]; bkSignerHexFor(tokenHex, h);   // 11hf (#91): the link's own bunker key
   return "bunker://"+String(h)+
      relayQueryParams()+
     "&secret="+tokenHex;
@@ -6503,6 +7166,7 @@ String bunkerURIForToken(const String& tokenHex){
 // ── 10p (issue #11): the Bluetooth bunker, app-facing side ──────────────────
 // btbSubmit (app task): queue one kind-24133 event, wrapped as the relay frame
 // processNip46Request expects. Returns its ticket, 0 when the queue is full.
+static volatile uint32_t g_btbSubAt[16];   // 11gj: millis() a ticket was taken, by ticket & 15
 uint32_t btbSubmit(const uint8_t* ev, size_t n){
   if(!btbInit()) return 0;
   static const char pre[] = "[\"EVENT\",\"ble\",";
@@ -6510,6 +7174,7 @@ uint32_t btbSubmit(const uint8_t* ev, size_t n){
   if(!f) return 0;
   memcpy(f, pre, sizeof(pre) - 1); memcpy(f + sizeof(pre) - 1, ev, n); f[sizeof(pre) - 1 + n] = ']'; f[sizeof(pre) + n] = 0;
   portENTER_CRITICAL(&g_btbInitMux); const uint32_t t = ++g_btbTaken; portEXIT_CRITICAL(&g_btbInitMux);
+  g_btbSubAt[t & 15] = millis();   // 11gj (#52): for the queue-wait timing
   if(xQueueSend(g_btbReqQ, &f, 0) != pdTRUE){ free(f); portENTER_CRITICAL(&g_btbInitMux); g_btbTaken--; portEXIT_CRITICAL(&g_btbInitMux); return 0; }
   return t;
 }
@@ -6522,7 +7187,7 @@ void btbPump(){
   if(btbOn()){
     String evid; const char* p = strstr(f, "\"id\":\"");
     if(p){ p += 6; const char* q = strchr(p, '"'); if(q && q - p <= 64){ evid.concat(p, (unsigned)(q - p)); } }
-    if(evid.length() && isDup(evid)) LOG_NIP46("[BTB] request %.12s already seen: skipped\n", evid.c_str());
+    if(evid.length() && isDup(evid)){ LOG_NIP46("[BTB] request %.12s already seen: skipped\n", evid.c_str()); btbNoteDropId(evid.c_str(), BTB_DROP_DUPLICATE); }
     else {
       // 23 Nov 2026 (#62 item 4): marked seen in processNip46Request, after the signature check
       // 11f: how old the request is when it reaches the KEY (its created_at
@@ -6531,7 +7196,15 @@ void btbPump(){
       long age = -1; { const char* c = strstr(f, "\"created_at\":"); time_t now; time(&now);
         if(c && now > 1700000000L){ long ca = atol(c + 13); if(ca > 1700000000L) age = (long)now - ca; } }
       LOG_NIP46("[BTB] request from the phone (%u bytes, internal free %u, created %ld s ago)\n", (unsigned)strlen(f), (unsigned)ESP.getFreeHeap(), age);
+      g_btbCurId = evid.length() ? evid.c_str() : nullptr;
+      // 11gj (#52): per-step timing. queued = phone write to main loop pickup;
+      // run = processNip46Request on the main loop (decode, checks, decrypt or
+      // the hand-off to the worker). The worker's part is the "[NIP46] served
+      // in N ms" line that follows.
+      const uint32_t tPick = millis(), tQ = tPick - g_btbSubAt[(g_btbDone + 1) & 15];
       processNip46Request(f);
+      g_btbCurId = nullptr;
+      (void)tQ; LOG_NIP46("[BTB] timing %.12s: queued %u ms, run %u ms\n", evid.c_str(), (unsigned)tQ, (unsigned)(millis() - tPick));
     }
   }
   free(f);
@@ -6558,7 +7231,7 @@ const char* btbBusyWhy(){
 size_t btbBuild(uint8_t* out, size_t cap, char* taken[BTB_OUT_MAX]){
   for(int i = 0; i < BTB_OUT_MAX; i++) taken[i] = nullptr;
   if(cap < 2) return 0;
-  size_t n = 2; uint8_t count = 0; bool left = false;
+  size_t n = 2; uint8_t count = 0; bool left = false, dropsOut = false;
   if(btbInit()){
     xSemaphoreTake(g_btbMx, portMAX_DELAY);
     btbExpireLocked();
@@ -6573,9 +7246,15 @@ size_t btbBuild(uint8_t* out, size_t cap, char* taken[BTB_OUT_MAX]){
       out[n] = (uint8_t)L; out[n + 1] = (uint8_t)(L >> 8); memcpy(out + n + 2, g_btbOut[pick].msg, L); n += 2 + L;
       taken[count++] = g_btbOut[pick].msg;
     }
+    // 11gj (#52): the dropped requests after the replies, flags bit1
+    if(g_btbDropN && n + 1 + 9u * g_btbDropN <= cap){
+      out[n++] = g_btbDropN;
+      for(int i = 0; i < g_btbDropN; i++){ memcpy(out + n, g_btbDrops[i].id, 8); out[n + 8] = g_btbDrops[i].why; n += 9; }
+      g_btbDropN = 0; dropsOut = true;
+    }
     xSemaphoreGive(g_btbMx);
   }
-  out[0] = (left || btbBusy()) ? 0x01 : 0x00; out[1] = count;
+  out[0] = ((left || btbBusy()) ? 0x01 : 0x00) | (dropsOut ? 0x02 : 0x00); out[1] = count;
   return n;
 }
 volatile uint32_t g_btbHanded = 0;   // 11o: messages the phone has taken so far (CIPHER share waits on it)
@@ -6883,7 +7562,13 @@ void battRead(){
   if(!ina.ok){ if(millis() - g_inaRetryAt < 30000UL) return; g_inaRetryAt = millis(); I2C_LOCK(); i2cBusClear(); bool back = ina.init(); I2C_UNLOCK(); LOG_BOOT("[BATT] gauge probe: %s\n", back ? "INA232 back" : "still no INA232"); if(!back) return; }
   if(dimActive) inaDarkMode(true);   // 11cf: idempotent; re-applies after a gauge re-init
   if(!ina.readFresh()){   // 11cf: triggered in the dark (one conversion per read)
-    if(++g_inaFails >= 2){ I2C_LOCK(); i2cBusClear(); bool back = ina.init(); I2C_UNLOCK(); g_inaFails = 0; g_inaRetryAt = millis();
+    // 11he (#52 bench, 30 Nov 2026): the read is a try-lock, so it also fails
+    // when another task (the G0 signing for the bunker or the app) holds the
+    // bus. Two such skips used to count as a dead gauge: a BLOCKING lock (the
+    // loop then waited out the G0 operation) and a bus clear in the middle of
+    // someone else's transfer. Busy elsewhere now just waits for the next try.
+    if(i2cMutex){ TaskHandle_t h = xSemaphoreGetMutexHolder(i2cMutex); if(h && h != xTaskGetCurrentTaskHandle()){ lastBattRead = millis() - 2500; return; } }
+    if(++g_inaFails >= 2){ if(!I2C_TRYLOCK(50)){ lastBattRead = millis() - 2500; return; } i2cBusClear(); bool back = ina.init(); I2C_UNLOCK(); g_inaFails = 0; g_inaRetryAt = millis();
       LOG_BOOT("[BATT] INA232 read failed twice: bus cleared, %s\n", back ? "gauge back" : "gauge not answering (next try in 30 s)"); if(!back) return; }
     lastBattRead = millis() - 2500; return;   // bus busy: retry in 0.5 s, quietly
   }
@@ -7309,7 +7994,7 @@ void tickIdleDim(){
   // life dims its own home screen the same way (passkey_life.inc).
   extern void (*g_lifeMenuTick)();
   if(!g_lifeMenuTick && (!wallet.exists || g_doorChoice != DOOR_NOSTR || g_ceremonyBoot || currentState==ST_ONBOARD)) return;
-  if(millis() < dimSuppressUntil) return;
+  if(msPending(dimSuppressUntil)) return;
   // Don't dim while charging/USB-plugged, or while the camera screens are up
   // (scanning needs the screen), or if a sign request is pending.
   if(batteryCharging()) return;
@@ -7456,7 +8141,7 @@ void tryOfflineLightSleep(){
   if(!dimActive){ g_lsRefuse[3]++; return; }                      // only once the screen is dimmed
   if(currentState==ST_SCANNING || currentState==ST_AIRGAP_SIGN){ g_lsRefuse[4]++; return; }
   if(pendingApproval){ g_lsRefuse[5]++; return; }
-  if(millis() < dimSuppressUntil){ g_lsRefuse[6]++; return; }
+  if(msPending(dimSuppressUntil)){ g_lsRefuse[6]++; return; }
   g_lsNaps++;
 
   // Configure wake sources fresh each nap.
@@ -7513,7 +8198,7 @@ void tryNetworkLightSleep(){
   if(!dimActive) return;                       // only once dimmed
   if(currentState==ST_SCANNING || currentState==ST_AIRGAP_SIGN) return;
   if(pendingApproval) return;
-  if(millis() < dimSuppressUntil) return;
+  if(msPending(dimSuppressUntil)) return;
 
   // NOTE: we do NOT call camServer.handleClient() or webSocket.loop() here.
   // Those run in their own FreeRTOS tasks (camServerTask on Core 0, etc.) and
@@ -7871,11 +8556,8 @@ void uiFooter(){
   // Which door this power-on life is in (5 Oct 2026): mono grey, after the
   // mode glyph. The cipher-hold scramble overdraws this strip and dispMenu
   // repaints it on release, so the two never fight.
-  if(g_doorChoice == DOOR_NOSTR || g_doorChoice == DOOR_BTC){
-    // 29 Oct 2026: Archivo tracked caps like the rest of the footer (was mono).
-    { const char* d = g_doorChoice == DOOR_BTC ? "BTC" : "NOSTR";
-      uiTrackLabel(d, 44 + uiTrackWidth(d, 2) / 2, footY + 2, C_EB_GREY, 2); }
-  }
+  // 11gn (28 Nov 2026, Josh): the door word (NOSTR / BTC) is gone from the
+  // footer: the grid itself says which door this is.
   // Motion auto-lock ARMED: red label centred in the footer.
   if(accel.ok && accel.mState == AccelDrv::MS_ARMED){
     uiTrackLabel("ARMED", 120, footY + 2, C_RED, 2);
@@ -8015,28 +8697,50 @@ void dispError(const char* msg){
   dispPush();
 }
 
-// ── Guided LOCAL pairing: step 2 instruction screen ───────────────────────
-// Shown once the PWA has announced itself. Deliberately does NOT gate on the
-// user actually adding to the home screen — that is guidance, not a
-// requirement, and forcing it is friction for someone pairing once on a
-// borrowed phone. NEXT always advances.
-void dispPairAddHome(){
-  fEnd();
-  spr.fillSprite(C_BG);
-  uiHeader("PHONE CONNECTED", C_EB_BRASS);
-  uiPanel(12, 52, 216, 104, C_PANEL, C_BORDER2);
-  fSet(F_BODY); spr.setTextColor(C_FG);
-  fDrawCentre("Add to Home Screen", 120, 70);
-  fEnd();
-  fSet(F_BODY); spr.setTextColor(C_TEXT2);
-  fDrawCentre("Share menu, then", 120, 96);
-  fDrawCentre("Add to Home Screen", 120, 112);
-  fDrawCentre("Optional - you can skip", 120, 134);
-  fEnd();
-  fSet(F_BODY); spr.setTextColor(C_EB_BRASS);
-  fDrawCentre("ENTER to scan", 120, 168);   // 29 Oct 2026: there is no NEXT button
-  fEnd();
-  uiFooter();
+// ── Guided LOCAL pairing: the app download and step 2 (11ew, 26 Nov 2026) ──
+// The KEY sends the app (the ~870 KB gzip shell) from its own flash, in
+// pieces (bigSendP). handleRoot counts the bytes it has handed to Wi-Fi here,
+// so the pairing page can show the download: SENDING THE APP n%, then
+// OPENING THE APP until the app's hello. Written by the HTTP task, read by the
+// pairing loop: plain 32-bit stores, nothing else shared. A phone that already
+// holds this build gets a 304 and no download, so the page goes straight on.
+volatile uint32_t g_shellLen = 0, g_shellSent = 0, g_shellStartAt = 0, g_shellEndAt = 0;
+static void uiCornerAnswers(const char* decline, const char* accept);   // defined with the corner words
+// SENDING THE APP / OPENING THE APP: the ember, the per cent, a brass bar.
+void dispShellProgress(int pct, bool done){
+  if(pct < 0) pct = 0;
+  if(pct > 100) pct = 100;
+  fEnd(); spr.fillSprite(C_BG);
+  uiTrackLabel(done ? "OPENING THE APP" : "SENDING THE APP", 120, 14, C_EB_BRASS);
+  ebMarkSmall(101, 38, 6, 2);
+  char t[8]; snprintf(t, sizeof t, "%d%%", pct);
+  fEndHard(); spr.loadFont(FONT_Archivo_Bold_28_full); spr.setTextColor(C_EB_INK);
+  spr.drawString(t, 120 - spr.textWidth(t) / 2, 88);
+  fEndHard();
+  spr.fillRect(40, 134, 160, 2, C_EB_LINE);
+  spr.fillRect(40, 134, 160 * pct / 100, 2, C_EB_BRASS);
+  spr.loadFont(FONT_Archivo_Regular_13); spr.setTextColor(C_EB_GREY);
+  { const char* a = done ? "Waiting for your phone" : "To your phone over Wi-Fi"; spr.drawString(a, 120 - spr.textWidth(a) / 2, 150); }
+  { const char* b = "Keep the page open"; spr.drawString(b, 120 - spr.textWidth(b) / 2, 168); }
+  fEndHard();
+  dispPush();
+}
+// Step 2: Add to Home Screen. Guidance, not a gate: ENTER always goes on.
+// SCAN opens the camera for the phone's pairing QR; DONE when the phone said
+// it is already paired (there is nothing to scan).
+void dispPairAddHome(bool paired){
+  fEnd(); spr.fillSprite(C_BG);
+  uiTrackLabel("PHONE CONNECTED", 120, 14, C_EB_BRASS);
+  ebMarkSmall(101, 38, 6, 2);
+  fEndHard(); spr.loadFont(FONT_Archivo_Bold_20_full); spr.setTextColor(C_EB_INK);
+  { const char* h = "Add to Home Screen"; spr.drawString(h, 120 - spr.textWidth(h) / 2, 88); }
+  fEndHard(); spr.loadFont(FONT_Archivo_Regular_13); spr.setTextColor(C_EB_GREY);
+  { const char* a = "Share menu, then"; spr.drawString(a, 120 - spr.textWidth(a) / 2, 124); }
+  { const char* b = "Add to Home Screen"; spr.drawString(b, 120 - spr.textWidth(b) / 2, 142); }
+  spr.setTextColor(C_EB_INK);
+  { const char* c = "Optional. You can skip it."; spr.drawString(c, 120 - spr.textWidth(c) / 2, 170); }
+  fEndHard();
+  uiCornerAnswers("BACK", paired ? "DONE" : "SCAN");
   dispPush();
 }
 
@@ -8161,7 +8865,7 @@ void dispIPScreen(){
     spr.fillRoundRect(ox-BORDER,oy-BORDER,dim+BORDER*2,dim+BORDER*2,8,C_QR_WHITE);
     for(int y=0;y<(int)qr.size;y++)
       for(int x=0;x<(int)qr.size;x++)
-        if(qrcode_getModule(&qr,x,y)) spr.fillRect(ox+x*sc,oy+y*sc,sc,sc,TFT_BLACK);
+        if(qrcode_getModule(&qr,x,y)) spr.fillRect(ox+x*sc,oy+y*sc,sc,sc,C_QR_DARK);
     // Address line under the QR (offline shows nothing — the URL is fixed).
     if(effectiveMode!=MODE_OFFLINE){
       fSet(F_BODY); spr.setTextColor(C_MUTED);
@@ -8199,7 +8903,7 @@ void dispApJoinQr(){
     spr.fillRoundRect(ox-BORDER, oy-BORDER, dim+BORDER*2, dim+BORDER*2, 8, C_QR_WHITE);
     for(int y=0; y<(int)qr.size; y++)
       for(int x=0; x<(int)qr.size; x++)
-        if(qrcode_getModule(&qr,x,y)) spr.fillRect(ox+x*sc, oy+y*sc, sc, sc, TFT_BLACK);
+        if(qrcode_getModule(&qr,x,y)) spr.fillRect(ox+x*sc, oy+y*sc, sc, sc, C_QR_DARK);
     int ty = oy + dim + BORDER + 6;
     fSet(F_BODY); spr.setTextColor(C_MUTED);
     fDrawCentre("Scan with your camera to join", 120, ty); fEnd();
@@ -8287,34 +8991,39 @@ static void recoveryWipeAndHalt(bool clearOwnerTraces = false){
 // itself - it offers one. Hold ENTER for 5 s to run the PIN-less recovery
 // wipe (v4.1); anything else just sits here. The counter is in nvs_sec so a
 // reboot lands here again.
-static int ebMarkExtinguish(int ox, int oy, float pct);   // defined with the boot block
-static void dispPinBudgetSpentForever(){
+// 11hd (Josh, 30 Nov 2026): PIN LOCKED and SETUP FAILED share one screen: what
+// happened, why, and the red hold bar (5 s, the falling tick per 13th kept).
+// Drawn once; the hold moves only the bar. Never returns.
+static void wipeHoldForever(const char* title, const char* big, const char* l1, const char* l2, const char* l3, bool fromPinLock){
+  HoldBar hb; holdBarBegin(hb, "HOLD ENTER TO WIPE", C_RED);
+  spr.fillSprite(C_BG);
+  uiHeader(title, C_RED);
+  fEndHard(); spr.loadFont(FONT_Archivo_Bold_20_full); spr.setTextColor(C_EB_INK);
+  spr.drawString(big, 120 - spr.textWidth(big) / 2, 58);
+  fEndHard();
+  fSet(F_BODY); spr.setTextColor(C_EB_GREY);
+  int y = 96;
+  for(const char* l : { l1, l2, l3 }) if(l && *l){ fDrawCentre(l, 120, y); y += 17; }
+  fEnd();
+  uiHoldFooter("HOLD ENTER TO WIPE", "Hold for 5 seconds", 0.0f, C_RED);
+  dispPush(); holdBarDrawn(hb);
   clearButtonPending();
-  uint32_t lastDraw = 0; int lastOut = -1;
+  int lastOut = 0;
   for(;;){
     btn1.poll(); btn2.poll(); btn3.poll(); btn4.poll();
-    float h = btn2.holdProgress(5000);
-    if(h >= 1.0f){ delay(400); recoveryWipeAndHalt(true); }   // never returns; stolen-KEY path
+    const float h = btn2.holdProgress(5000);
+    if(h >= 1.0f){ holdBarTick(hb, 1.0f, "Hold for 5 seconds", "Let go to cancel"); holdBarLog(hb, title, "wipe"); delay(400); recoveryWipeAndHalt(fromPinLock); }   // never returns
     int out = (int)(h * EB_HOLD_CELLS + 0.0001f); if(out > EB_HOLD_CELLS) out = EB_HOLD_CELLS;
-    if(millis() - lastDraw > 500 || out != lastOut){
-      // 5 Oct 2026: same destructive-hold grammar as DELETE KEY - the ember
-      // goes out cell by cell while ENTER is held, relights on release.
-      if(out != lastOut && out > 0 && feedbackMode >= FEEDBACK_NORMAL) buzzerTone(1800 - (uint32_t)(out * 92), 18);
-      lastDraw = millis(); lastOut = out;
-      spr.fillSprite(C_BG);
-      uiHeader("PIN LOCKED", C_RED);
-      ebMarkExtinguish(96, 36, h);
-      fSet(F_HEAD); spr.setTextColor(C_FG); fDrawCentre("Too many wrong PINs", 120, 94); fEnd();
-      fSet(F_BODY); spr.setTextColor(C_MUTED);
-      fDrawCentre("This wallet is closed on", 120, 118);
-      fDrawCentre("this device for safety.", 120, 136);
-      fDrawCentre("Your words still restore it.", 120, 154); fEnd();
-      fSet(F_BODY); spr.setTextColor(out ? C_RED : C_EB_GREY);
-      fDrawCentre(out ? "Erasing - release to cancel" : "Hold ENTER to wipe and restore", 120, 182); fEnd();
-      dispPush();
-    }
-    esp_task_wdt_reset(); delay(20);
+    if(out != lastOut && out > 0 && feedbackMode >= FEEDBACK_NORMAL) buzzerTone(1800 - (uint32_t)(out * 92), 18);
+    lastOut = out;
+    holdBarTick(hb, h, "Hold for 5 seconds", "Let go to cancel");
+    esp_task_wdt_reset(); delay(5);
   }
+}
+static void dispPinBudgetSpentForever(){
+  clearButtonPending();
+  wipeHoldForever("PIN LOCKED", "Too many wrong PINs",
+                  "This wallet is closed on this", "device for safety. Your words", "still restore it.", true);
 }
 // 15 Oct 2026 (N11): onboarding could not finish (an SE/G0 step failed, most
 // often because a previous wallet's objects were never fully wiped). Never
@@ -8322,29 +9031,8 @@ static void dispPinBudgetSpentForever(){
 // lock: hold ENTER 5 s. Never returns.
 static void dispSetupFailedForever(const char* why){
   clearButtonPending();
-  uint32_t lastDraw = 0; int lastOut = -1;
-  for(;;){
-    btn1.poll(); btn2.poll(); btn3.poll(); btn4.poll();
-    float h = btn2.holdProgress(5000);
-    if(h >= 1.0f){ delay(400); recoveryWipeAndHalt(); }   // never returns
-    int out = (int)(h * EB_HOLD_CELLS + 0.0001f); if(out > EB_HOLD_CELLS) out = EB_HOLD_CELLS;
-    if(millis() - lastDraw > 500 || out != lastOut){
-      if(out != lastOut && out > 0 && feedbackMode >= FEEDBACK_NORMAL) buzzerTone(1800 - (uint32_t)(out * 92), 18);
-      lastDraw = millis(); lastOut = out;
-      spr.fillSprite(C_BG);
-      uiHeader("SETUP FAILED", C_RED);
-      ebMarkExtinguish(96, 36, h);
-      fSet(F_HEAD); spr.setTextColor(C_FG); fDrawCentre("Your key was not saved", 120, 94); fEnd();
-      fSet(F_BODY); spr.setTextColor(C_MUTED);
-      fDrawCentre(why ? why : "A setup step failed.", 120, 118);
-      fDrawCentre("Wipe, then restart and", 120, 136);
-      fDrawCentre("set up again from your words.", 120, 154); fEnd();
-      fSet(F_BODY); spr.setTextColor(out ? C_RED : C_EB_GREY);
-      fDrawCentre(out ? "Erasing - release to cancel" : "Hold ENTER to wipe", 120, 182); fEnd();
-      dispPush();
-    }
-    esp_task_wdt_reset(); delay(20);
-  }
+  wipeHoldForever("SETUP FAILED", "Your key was not saved",
+                  why ? why : "A setup step failed.", "Wipe, then restart and set", "up again from your words.", false);
 }
 static void dispRestartForever(const char* title, const char* l1, const char* l2){
   const int BX = 112, BY = 78, BW = 80, BH = 80;   // body shifted right: arrows come in from the left
@@ -8399,6 +9087,22 @@ static void dispRestartForever(const char* title, const char* l1, const char* l2
       dispPush();
     }
     pumpInputs(); btn3.poll(); btn4.poll(); esp_task_wdt_reset();
+#ifdef FAVILLA_BENCH_PROBES
+    // 11fq (issue #77): the life that only shows this screen (after onboarding's
+    // restart, before the power cycle) takes `mem scan <words>` and nothing else,
+    // so the boot scrub of exactly this life can be checked.
+    { static char ln[24 * 9 + 16]; static size_t n = 0;
+      while(Serial.available()){
+        const int c = Serial.read();
+        if(c == '\n' || c == '\r'){
+          ln[n] = 0;
+          if(n && !strncmp(ln, "mem scan", 8)){ char* t = ln + 8; while(*t == ' ') t++; memScanSerial(t); }
+          else if(n) Serial.println("[RESTART] this screen takes only 'mem scan <words>' (bench builds)");
+          fav_wipe(ln, sizeof ln); n = 0;
+        } else if(n < sizeof ln - 1) ln[n++] = (char)c;
+        else { fav_wipe(ln, sizeof ln); n = 0; }
+      } }
+#endif
     tickSleepGesture();   // hold both scroll buttons -> deep sleep; wake returns to this screen
     delay(20);
   }
@@ -8415,6 +9119,7 @@ static void dispRestartForever(const char* title, const char* l1, const char* l2
 static bool g_g0DoorNostrCommitted = false;
 extern bool g_scrubOk, g_scrubSkippedForTest;          // boot RAM scrub result (defined by bootRamScrub, before setup)
 extern size_t g_scrubInt, g_scrubPs, g_scrubBad;
+extern uint32_t g_scrubMs;
 void g0DoorRadioGuard();
 static bool g_g0Probed = false;          // 22 Nov 2026 (#55): set once setup() has run g0_init()
 static bool g_g0Absent = false;          // 23 Nov 2026 (#60): no ACK at the G0 address on repeated probes (not fitted)
@@ -8856,7 +9561,7 @@ static void ebMarkSmall(int x, int y, int cell, int gap){
 // is extinguished from its edges and the ink core is the last thing left.
 // pct 0..1 of the hold. Returns how many cells are out, so the caller can tick
 // once per cell. Geometry matches the PIN mark (cell 8, gap 2, 48 px).
-static int ebMarkExtinguish(int ox, int oy, float pct){
+__attribute__((unused)) static int ebMarkExtinguish(int ox, int oy, float pct){   // 11hd: no hold uses it now
   // outside-in order: d=2 ring (8 cells) clockwise, then d=1 (4), then centre
   static const int8_t order[EB_HOLD_CELLS][2] = {
     {0,2},{1,3},{2,4},{3,3},{4,2},{3,1},{2,0},{1,1},   // d == 2
@@ -8974,12 +9679,50 @@ static void uiHoldFooter(const char* action, const char* sub, float p, uint16_t 
   if(p > 0) spr.fillRect(x0, 218, (int)(w * p), 2, col);
   if(sub && *sub){ fSet(F_SMALL); spr.setTextColor(C_EB_GREY); fDrawCentre(sub, 120, 225); }
 }
+// 11hd (Josh, 30 Nov 2026: "i just want that bar animation smooth as butter"):
+// every hold on the KEY is this bar now; the ember is no longer a hold meter.
+// The screen is drawn once (its footer included, empty bar) and pushed whole;
+// after that a hold sends only the bar's two rows, each time it grows by a
+// pixel (about 0.3 ms over SPI, so it keeps up with the loop), and the footer
+// band (44 rows) only when the hold starts or stops, for the line under it.
+// An idle screen sends nothing. [HOLD] reports what was sent.
+static void holdBarBegin(HoldBar& h, const char* action, uint16_t col){
+  h = { action, col, 0, false, millis(), 0, 0, 0, 0, 0 };
+}
+// The caller has just drawn and pushed the whole screen, footer at 0.
+static void holdBarDrawn(HoldBar& h){ h.fulls++; h.lastFill = 0; if(h.lastHeld && h.heldAt){ h.heldMs += millis() - h.heldAt; h.heldAt = 0; } h.lastHeld = false; }
+static void holdBarTick(HoldBar& h, float p, const char* sub, const char* heldSub){
+  if(p < 0) p = 0;
+  if(p > 1) p = 1;
+  const bool held = p > 0;
+  const int w = uiTrackWidth(h.action, 3), x0 = 120 - w / 2, fill = (int)(w * p);
+  if(held != h.lastHeld){
+    if(held) h.heldAt = millis(); else if(h.heldAt){ h.heldMs += millis() - h.heldAt; h.heldAt = 0; }
+    uiHoldFooter(h.action, held ? heldSub : sub, p, h.col);
+    dispPushRegion(0, 196, 240, 44);
+  } else if(fill != h.lastFill){
+    spr.fillRect(x0, 218, w, 2, C_EB_LINE);
+    if(fill > 0) spr.fillRect(x0, 218, fill, 2, h.col);
+    dispPushRegion(x0, 218, w, 2);
+  } else return;
+  h.pushes++; if(held) h.heldPushes++;
+  h.lastHeld = held; h.lastFill = fill;
+}
+static void holdBarLog(HoldBar& h, const char* what, const char* how){
+  if(h.heldAt){ h.heldMs += millis() - h.heldAt; h.heldAt = 0; }
+  const unsigned long fps = h.heldMs ? (unsigned long)((uint64_t)h.heldPushes * 1000 / h.heldMs) : 0;
+  LOG_BOOT("[HOLD] %s %s: up %lu ms, %lu whole screen%s, %lu bar pushes (%lu while held over %lu ms, %lu a second)\n",
+           what, how, (unsigned long)(millis() - h.shownAt), (unsigned long)h.fulls, h.fulls == 1 ? "" : "s",
+           (unsigned long)h.pushes, (unsigned long)h.heldPushes, (unsigned long)h.heldMs, fps);
+}
 static void uiBrandLabel(const char* s, int cx, int y, uint16_t col){
   fSet(F_BRAND_B14); spr.setTextColor(col);
   int w = 0;
-  for(const char* q = s; *q; q++){ char ch[2] = {*q, 0}; w += spr.textWidth(ch) + 1; }
+  // 11gb: a lone space measures 0 px at this size (as uiHeader, 11cf): 5 px.
+  auto adv = [](char c){ if(c == ' ') return 5; char ch[2] = {c, 0}; return (int)spr.textWidth(ch) + 1; };
+  for(const char* q = s; *q; q++) w += adv(*q);
   int x = cx - (w - 1) / 2;
-  for(const char* q = s; *q; q++){ char ch[2] = {*q, 0}; spr.drawString(ch, x, y); x += spr.textWidth(ch) + 1; }
+  for(const char* q = s; *q; q++){ if(*q != ' '){ char ch[2] = {*q, 0}; spr.drawString(ch, x, y); } x += adv(*q); }
   fEnd();
 }
 // One 2x2 grid tile, the way every grid on the device draws it (main menu,
@@ -9018,7 +9761,7 @@ static uint16_t uiListCard(int x, int y, int w, int h, bool sel, uint16_t accent
   // Name (14 px caps) + 10 px gap + desc (12 px) = 36 px block, centred in the card.
   int nameY = hasDesc ? y + (h - 37) / 2 : y + h/2 - 7;
   fSet(F_BRAND_B14); spr.setTextColor(nameCol ? nameCol : (sel ? C_EB_INK : C_EB_GREY));
-  { int tx = textX; for(const char* q = name; *q; q++){ char cs[2] = {*q, 0}; spr.drawString(cs, tx, nameY); tx += spr.textWidth(cs) + 1; } }
+  { int tx = textX; for(const char* q = name; *q; q++){ if(*q == ' '){ tx += 5; continue; } char cs[2] = {*q, 0}; spr.drawString(cs, tx, nameY); tx += spr.textWidth(cs) + 1; } }   // 11gb: a space is 5 px (it measured 0, as uiHeader 11cf)
   fEnd();
   if(hasDesc){ fSet(F_BODY); spr.setTextColor(sel ? C_MUTED : C_EB_GREY); spr.drawString(desc, textX, nameY + 21); fEnd(); }
   return bg;
@@ -9043,7 +9786,14 @@ static void uiRows(const char* title, const char* const* names, const char* cons
   else { if(sel < off) off = sel; if(sel >= off + VIS) off = sel - VIS + 1; if(off > n - VIS) off = n - VIS; if(off < 0) off = 0; }
   for(int r = 0; r < VIS && off + r < n; r++){
     const int i = off + r, y = Y0 + r * PITCH; const bool a = (i == sel), danger = (i == dangerIdx);
-    uiListCard(12, y, 216, CH, a, danger ? C_RED : C_EB_BRASS, names[i], vals ? vals[i] : nullptr, 24,
+    // 11go (28 Nov 2026, Josh): names in tracked caps, as the NOSTR page and the
+    // other caps lists. A name whose caps would run into the tick or the scroll
+    // bar keeps the case it was given.
+    char up[48]; const char* nm = names[i];
+    { uiUpper(names[i], up, sizeof up);
+      fSet(F_BRAND_B14); int w = 0; for(const char* q = up; *q; q++){ if(*q == ' '){ w += 5; continue; } char cs[2] = {*q, 0}; w += spr.textWidth(cs) + 1; } fEnd();
+      if(w <= (i == checkIdx ? 176 : 204) && strlen(names[i]) < sizeof up) nm = up; }
+    uiListCard(12, y, 216, CH, a, danger ? C_RED : C_EB_BRASS, nm, vals ? vals[i] : nullptr, 24,
                danger ? (a ? C_RED : ebMix(C_BG, C_RED, 150)) : 0);
     if(i == checkIdx){ const uint16_t cc = a ? C_EB_BRASS : C_EB_GREY; const int cx = 210, cy = y + CH / 2;
       spr.drawWideLine(cx - 5, cy - 1, cx - 1, cy + 4, 3, cc); spr.drawWideLine(cx - 1, cy + 4, cx + 7, cy - 7, 3, cc); }
@@ -9085,13 +9835,15 @@ static int ebDrawWordmark(int y, uint8_t alpha){
 // locked at RDP level 2 on the Forge; anything else is a development or audit unit.
 static uint8_t g_g0Rdp = 0;
 static const char* const DEV_UNIT_BANNER = "DEV UNIT: G0 UNLOCKED";
+static const char* const DEV_UNIT_BANNER_L1 = "DEV UNIT: G0 LEVEL 1";   // 11eu: the owner locked it at level 1 (Settings > Readout lock)
 static bool devUnitUnlocked(){ return g_g0Rdp != 0 && g_g0Rdp != 0xCC; }
+static const char* devUnitBanner(){ return g_g0Rdp == 0xAA ? DEV_UNIT_BANNER : DEV_UNIT_BANNER_L1; }
 static void ebWordmark(uint8_t alpha){
   if(alpha == 0) return;
   ebDrawWordmark(EB_WORDMARK_Y, alpha);
   fSet(F_SMALL); spr.setTextColor(ebMix(C_BG, C_EB_GREY, alpha));
   fDrawCentre(FAVILLA_BENCH_DROP, 120, EB_VERSION_Y);   // 7 Nov 2026 (Josh): the boot animation shows the drop flashed
-  if(devUnitUnlocked()){ spr.setTextColor(ebMix(C_BG, C_RED, alpha)); fDrawCentre(DEV_UNIT_BANNER, 120, 8); }   // v19
+  if(devUnitUnlocked()){ spr.setTextColor(ebMix(C_BG, C_RED, alpha)); fDrawCentre(devUnitBanner(), 120, 8); }   // v19
   fEnd();
 }
 
@@ -9514,7 +10266,7 @@ const char* settingsDescNet[]    = {"Saved networks, join or remove","Nostr rela
 #else
 const char* settingsDescNet[]    = {"Saved networks, join or remove","Nostr relays on or off","Auto, network, hotspot, offline"};
 #endif
-const char* settingsItemsDev[]   = {"Sleep now","Auto sleep","Hotspot idle","Feedback","Key clicks","Haptic cal","Haptic test","Brightness","QR brightness","WiFi power","Battery"
+const char* settingsItemsDev[]   = {"Sleep now","Auto sleep","Hotspot idle","Feedback","Key clicks","Haptic cal","Haptic test","Brightness","QR brightness","WiFi power","Battery","Regulatory","UI"
 #ifdef FAVILLA_PK_RESTORABLE
   ,"Passkeys"
 #endif
@@ -9545,7 +10297,7 @@ const char* settingsItemsDev[]   = {"Sleep now","Auto sleep","Hotspot idle","Fee
   ,"Flash mode"
 #endif
 };
-const char* settingsDescDev[]    = {"Put the device to sleep","Sleep after inactivity","Hotspot off after idle","Haptic and beep level","Haptic tick on press","Calibrate the motor","Try the effects","Screen backlight","QR glare level","Radio transmit power","Live draw and charge"
+const char* settingsDescDev[]    = {"Put the device to sleep","Sleep after inactivity","Hotspot off after idle","Haptic and beep level","Haptic tick on press","Calibrate the motor","Try the effects","Screen backlight","QR glare level","Radio transmit power","Live draw and charge","RCM and FCC labels","Menu colours, light mode"
 #ifdef FAVILLA_PK_RESTORABLE
   ,"No-username sign-ins"
 #endif
@@ -9583,7 +10335,7 @@ const char* settingsDescDev[]    = {"Put the device to sleep","Sleep after inact
 // item silently opened the wrong page. The enum tracks the same #ifdefs, and
 // the static_assert fails the build if the two ever disagree.
 enum {
-  DEVI_SLEEP = 0, DEVI_AUTOSLEEP, DEVI_APIDLE, DEVI_FEEDBACK, DEVI_KEYCLICK, DEVI_HAPTICCAL, DEVI_HAPTICTEST, DEVI_BRIGHT, DEVI_QRBRIGHT, DEVI_WIFIPWR, DEVI_BATTERY
+  DEVI_SLEEP = 0, DEVI_AUTOSLEEP, DEVI_APIDLE, DEVI_FEEDBACK, DEVI_KEYCLICK, DEVI_HAPTICCAL, DEVI_HAPTICTEST, DEVI_BRIGHT, DEVI_QRBRIGHT, DEVI_WIFIPWR, DEVI_BATTERY, DEVI_REGULATORY, DEVI_UI
 #ifdef FAVILLA_PK_RESTORABLE
   , DEVI_PASSKEYS
 #endif
@@ -9644,7 +10396,7 @@ bool dispNpub(){
     spr.fillRoundRect(ox-8,oy-8,px+16,px+16,8,C_QR_WHITE);
     for(int y=0;y<dim;y++) for(int x=0;x<dim;x++)
       if(qrcode_getModule(&qrN,x,y))
-        spr.fillRect(ox+x*sc,oy+y*sc,sc,sc,C_BG);
+        spr.fillRect(ox+x*sc,oy+y*sc,sc,sc,C_QR_DARK);
   }
 
   dispPush();
@@ -10049,6 +10801,21 @@ void drawIconPhone(int cx, int cy, uint16_t col){
   spr.fillSmoothCircle(cx, y+h-7, 3, col, C_BG);
 }
 
+#ifdef FAVILLA_RF_TEST
+// 11gb (lab build only): the RF TEST tile replaces CIPHER on the home grid.
+// A mast with a head dot and two waves each side, the same arc convention as
+// drawIconBroadcast below; about 36 x 32 px, centred on (cx,cy) like the other
+// tiles (mocked 27 Nov 2026).
+void drawRfTestLogo(int cx, int cy, uint16_t col, uint16_t bg){
+  const int oy = cy - 4;                                 // wave centre / head dot
+  spr.fillRect(cx - 1, oy, 3, cy + 16 - oy, col);        // mast
+  spr.fillSmoothCircle(cx, oy, 3, col, bg);
+  spr.drawSmoothArc(cx, oy, 11, 8, 45, 135, col, bg);
+  spr.drawSmoothArc(cx, oy, 18, 15, 45, 135, col, bg);
+  spr.drawSmoothArc(cx, oy, 11, 8, 225, 315, col, bg);
+  spr.drawSmoothArc(cx, oy, 18, 15, 225, 315, col, bg);
+}
+#endif
 // Native REMOTE icon — a broadcast / radiating signal. Centre dot with two
 // mirrored arc "waves" on each side at increasing radius. Uses drawSmoothArc
 // (degrees, 0 = top/12 o'clock, clockwise) so the waves are anti-aliased, not
@@ -10285,46 +11052,26 @@ void runNostrMenu(){
   int idx=0;  // 0 = LOCAL, 1 = REMOTE, 2 = IDENTITY
   const int N = 3;
 
-  // Full-bleed three-card layout (no header/footer) so all three fit on the
-  // 240×240 screen. top 10 + 3×68 + 2×8 gap = 230, leaving a small bottom margin.
-  const int CARD_X = 12, CARD_W = 216;
-  const int CARD_H = 68;
-  const int CARD_TOP = 10, CARD_GAP = 8;
-  auto cardY = [&](int i){ return CARD_TOP + i*(CARD_H + CARD_GAP); };
-
-  // 5 Oct 2026 (Entropy Ember): black rows on the grid chrome - hairline,
-  // accent (frame + wash + icon) only on the selected row, tracked caps name,
-  // grey description. No on/off pill: REMOTE can only be entered from here
-  // (BACK from the status page reboots), so the state is never "on" on this
-  // screen.
+  // 11gn (28 Nov 2026, Josh): rows, as every list on the KEY (11cy): the small
+  // NOSTR label at the top, then three two-line rows, no boxes; the picked row
+  // has the brass bar and a brass icon.
+  const int ROW_TOP = 44, ROW_H = 58, ROW_PITCH = 60;
   auto drawCard = [&](int i){
-    int y = cardY(i);
-    bool sel = (idx==i);
-    uint16_t accent = (i==0) ? C_BLUE : (i==1) ? C_EB_BRASS : C_GREEN;
-    uint16_t bg = sel ? ebMix(C_BG, accent, 28) : C_BG;
-    spr.fillRoundRect(CARD_X, y, CARD_W, CARD_H, 8, bg);
-    spr.drawRoundRect(CARD_X, y, CARD_W, CARD_H, 8, sel ? accent : C_EB_LINE);
-
-    int iconCx = CARD_X + 34, iconCy = y + CARD_H/2;
-    uint16_t iconCol = sel ? accent : C_EB_GREY;
+    const int y = ROW_TOP + i * ROW_PITCH;
+    const bool sel = (idx==i);
+    const char* name = i==0 ? "LOCAL" : i==1 ? "REMOTE" : "IDENTITY";
+    const char* desc = i==0 ? "Pair this KEY to a phone" : i==1 ? "Link this KEY to an app" : "Show your npub QR";
+    uiListCard(12, y, 216, ROW_H, sel, C_EB_BRASS, name, desc, 68);
+    const int iconCx = 42, iconCy = y + ROW_H/2;
+    const uint16_t iconCol = sel ? C_EB_BRASS : C_EB_GREY;
     if(i==0)      drawIconPhone(iconCx, iconCy, iconCol);
     else if(i==1) drawIconBroadcast(iconCx, iconCy, iconCol);
     else          drawIconBust(iconCx, iconCy, iconCol);
-
-    const int textX = CARD_X + 64;
-    const char* name = i==0 ? "LOCAL" : i==1 ? "REMOTE" : "IDENTITY";
-    fSet(F_BRAND_B14); spr.setTextColor(sel ? C_EB_INK : C_EB_GREY);
-    { int x = textX; for(const char* q = name; *q; q++){ char cs[2] = {*q, 0}; spr.drawString(cs, x, y + 14); x += spr.textWidth(cs) + 1; } }
-    fEnd();
-    fSet(F_BODY); spr.setTextColor(sel ? C_MUTED : C_EB_GREY);
-    spr.drawString(i==0 ? "Pair this KEY to a phone"
-                 : i==1 ? "Link this KEY to an app"
-                        : "Show your npub QR", textX, y + 38);
-    fEnd();
   };
 
   auto drawMenu = [&](){
     spr.fillSprite(C_BG);
+    uiTrackLabel("NOSTR", 120, 14, C_EB_BRASS);
     drawCard(0);
     drawCard(1);
     drawCard(2);
@@ -10363,13 +11110,25 @@ void runNostrMenu(){
         if(showJoin) dispApJoinQr(); else dispIPScreen();
         clearButtonPending();   // the press that chose LOCAL may still be down
         bool advanced = false;
+        // 11ew: the app download, as it happens (only one that starts after this page opened)
+        uint32_t shellSeen = g_shellStartAt; int shellPct = -1; bool shellDone = false, shellShown = false;
 
         // Step 1 — waiting for the phone to open the page.
         while(true){
           pumpInputs(); btn4.poll();
           if(btn4.isPressed()) break;                 // BACK → Nostr cards
           if(btn2.isPressed()) { advanced = true; break; }  // let them skip ahead
-          if(effectiveMode==MODE_HOTSPOT){
+          if(g_shellStartAt != shellSeen){ shellSeen = g_shellStartAt; shellShown = true; shellPct = -1; shellDone = false; }   // 11ew: a download started
+          if(shellShown){
+            const uint32_t len = g_shellLen, sent = g_shellSent, endAt = g_shellEndAt;
+            const bool full = len && sent >= len;
+            if(endAt && !full){ shellShown = false; if(showJoin) dispApJoinQr(); else dispIPScreen(); }   // it stopped: back to the QR to try again
+            else {
+              const int pct = len ? (int)((uint64_t)sent * 100 / len) : 0;
+              if(pct != shellPct || full != shellDone){ shellPct = pct; shellDone = full; dispShellProgress(pct, full); }
+            }
+          }
+          if(effectiveMode==MODE_HOTSPOT && !shellShown){
             if(btn1.isPressed() || btn3.isPressed()){ showJoin = !showJoin; if(showJoin) dispApJoinQr(); else dispIPScreen(); }
             else if(showJoin && WiFi.softAPgetStationNum()>0){ showJoin = false; dispIPScreen(); buzzerOK(); }
           }
@@ -10388,7 +11147,7 @@ void runNostrMenu(){
         // (the installed app relaunching) must not skip this or bounce us on.
         if(advanced){
           const bool alreadyPaired = pwaHelloPaired;
-          dispPairAddHome();
+          dispPairAddHome(alreadyPaired);
           clearButtonPending();   // don't let the press that got us here advance again
           while(true){
             pumpInputs(); btn4.poll();
@@ -10590,11 +11349,11 @@ static void dispCardList(const char* title, const char* const* names, const char
                          int count, int sel, uint16_t accent, bool upper = true,
                          int checkIdx = -1, int dangerIdx = -1){
   spr.fillSprite(C_BG);
-  if(devUnitUnlocked() && !strcmp(title, "Device")) uiTrackLabel(DEV_UNIT_BANNER, 120, 14, C_RED, uiTrackWidth(DEV_UNIT_BANNER, 3) <= 228 ? 3 : 1);   // v19: Settings > Device
+  if(devUnitUnlocked() && !strcmp(title, "Device")) uiTrackLabel(devUnitBanner(), 120, 14, C_RED, uiTrackWidth(devUnitBanner(), 3) <= 228 ? 3 : 1);   // v19: Settings > Device
   else { char up[28]; uiTrackLabel(uiUpper(title, up, sizeof up), 120, 14, C_EB_BRASS); }   // 11cy: centred, no ember
   static const void* lastKey = nullptr; static int off = 0;
   if(lastKey != (const void*)title){ lastKey = (const void*)title; off = 0; }
-  // 11cy: plain rows (uiRows) instead of cards; the names as given (no caps)
+  // 11cy: plain rows (uiRows) instead of cards; 11go: uiRows puts the names in caps
   (void)upper; (void)accent;
   uiRows(title, names, descs, count, sel, off, "LEAVE", checkIdx, dangerIdx, true);
   dispPush();
@@ -11296,6 +12055,50 @@ void runFeedbackMenu() {
   }
 }
 
+// ── Device menu -> UI (11gn, 28 Nov 2026, Josh) ──────────────────────────────
+// BRASS (the default): every grid's selected tile in the Favilla brass.
+// COLOUR: each tile in its own colour, as before 11gn. The tick marks the one
+// in use; ENTER picks and saves at once, BACK leaves.
+// 11hu (2 Dec 2026, Josh): LIGHT MODE, a third row with its own tick. ENTER
+// turns it on or off at once (the page itself is the preview) and saves it.
+// Rows as every menu (uiListCard: 44 px rows at 44 + 48 n), the four-tile
+// preview of the grid style under them.
+static void dispUiColour(int sel){
+  spr.fillSprite(C_BG);
+  uiHeader("UI", C_EB_BRASS);
+  static const char* const nm[3] = { "BRASS", "COLOUR", "LIGHT MODE" };
+  static const char* const ds[3] = { "Every menu in Favilla brass", "Each tile in its own colour", "Dark text on a light screen" };
+  for(int i = 0; i < 3; i++){
+    const int y = 44 + i * 48;
+    uiListCard(12, y, 216, 44, i == sel, C_EB_BRASS, nm[i], ds[i], 24);
+    if(i < 2 ? i == (int)g_uiColour : g_uiLight != 0) fbkDrawCheck(210, y + 22, i == sel ? C_EB_BRASS : C_EB_GREY);
+  }
+  // A small preview of the four main menu colours in the picked style.
+  { const uint16_t own[4] = { C_GREEN, C_PURPLE, C_EB_BRASS, C_BLUE };
+    const int style = sel < 2 ? sel : g_uiColour;
+    for(int k = 0; k < 4; k++){
+      const uint16_t c = style == 1 ? own[k] : C_EB_BRASS;
+      spr.drawRoundRect(72 + k * 26, 200, 20, 20, 4, c); spr.fillRoundRect(75 + k * 26, 203, 14, 14, 3, ebMix(C_BG, c, 60)); } }
+  dispPush();
+}
+void runUiColourMenu(){
+  int sel = g_uiColour;
+  dispUiColour(sel);
+  while(true){
+    btn1.poll(); btn2.poll(); btn3.poll(); btn4.poll();
+    tickStatusBarInMenu(false);
+    if(btn1.isPressed()){ sel = (sel + 1) % 3; dispUiColour(sel); }
+    if(btn3.isPressed()){ sel = (sel + 2) % 3; dispUiColour(sel); }
+    if(btn4.isPressed()) return;
+    if(btn2.isPressed()){
+      if(sel == 2){ g_uiLight = g_uiLight ? 0 : 1; uiLightSave(); uiLightApply(); }   // 11hu: at once, the page is the preview
+      else if(g_uiColour != (uint8_t)sel){ g_uiColour = (uint8_t)sel; uiColourSave(); }
+      dispUiColour(sel); buzzerOK();
+    }
+    delay(10);
+  }
+}
+
 // ── Device menu -> Brightness (5 Oct 2026) ──────────────────────────────────
 // Backlight level 1..10, applied LIVE so the screen itself is the preview:
 // the lit ember as the swatch, the percentage, a 10-segment bar. btn1 = up,
@@ -11347,7 +12150,7 @@ static void dispQrBrightness(){
     int qm=sc*2;                         // quiet-zone margin, rounded card
     spr.fillRoundRect(ox-qm,oy-qm,dim+2*qm,dim+2*qm,qm,C_QR_WHITE);
     for(int y=0;y<(int)q.size;y++) for(int x=0;x<(int)q.size;x++)
-      if(qrcode_getModule(&q,x,y)) spr.fillRect(ox+x*sc,oy+y*sc,sc,sc,TFT_BLACK);
+      if(qrcode_getModule(&q,x,y)) spr.fillRect(ox+x*sc,oy+y*sc,sc,sc,C_QR_DARK);
   }
   // Level bar, motion-sensitivity style: 8 segments (levels 3..10), lit up to
   // the current level, numeric value on the right.
@@ -11746,7 +12549,7 @@ void runBatteryPage(){
 //
 // Lab notes: production firmware limits transmit power to WIFI_TX_CAP_Q/4 dBm
 // (8.5 dBm) on every radio start; this page applies the same cap. Frames are
-// 1086 bytes with a pseudo-random payload. At 1 Mbps that is ~9 ms on air per
+// 1064 bytes with a pseudo-random payload. At 1 Mbps that is ~9 ms on air per
 // frame, so the duty cycle is close to 100 %; at MCS7 the frame is ~0.2 ms and
 // inter-frame spacing brings the duty cycle to roughly 50 %.
 //
@@ -11771,6 +12574,7 @@ enum { RF_IDLE = 0, RF_TX, RF_RX, RF_BLE };
 #ifdef FAVILLA_BLE_KBD
 static const uint16_t rfBleMhz[] = {2402, 2440, 2480};
 static int  rfBleI = 0;              // which row is running
+static bool rfBleRx = false;         // 11fy: the row is a receiver test (no transmission)
 static int  rfBleDbm = -99;          // read back at the start
 static bool rfWifiStopped = false;
 // Bluetooth up for the lab pages. In a NOSTR Wi-Fi life that needs one restart
@@ -11787,6 +12591,16 @@ static bool rfBtEnsure(){
     }
     return false;
   }
+  // 11ga (bench 27 Nov): with the hotspot and its web server up, the largest
+  // internal block was 12 KB and the controller init hit the interrupt
+  // watchdog. Refuse with a message rather than crash.
+  { const size_t big = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if(big < 40000){
+      LOG_NET("[RFTEST] Bluetooth not started: largest internal block %u B with Wi-Fi up (needs 40000)\n", (unsigned)big);
+      dispError("Not enough memory for Bluetooth with Wi-Fi on. Choose LAB MODE > BLUETOOTH.");
+      errorPause();
+      return false;
+    } }
   spr.fillSprite(C_BG); uiHeader("BLUETOOTH", C_EB_BRASS);
   fSet(F_BODY); spr.setTextColor(C_EB_INK); fDrawCentre("Starting Bluetooth", 120, 110); fEnd(); dispPush();
   blek::startAsync();
@@ -11794,22 +12608,170 @@ static bool rfBtEnsure(){
   LOG_NET("[RFTEST] Bluetooth %s\n", blek::s_up ? "up" : "did not start");
   return blek::s_up;
 }
+// 11hg (lab, 30 Nov 2026, issue #105): BLE LOW said ON, the analyser saw
+// nothing, while mode F's advertising showed on all three channels. NimBLE's
+// ble_gap_dtm_* send the LE test commands WITHOUT waiting for the controller's
+// answer (ble_hs_hci_cmd_tx_no_rsp), so "rc 0" only meant "queued": a refusal
+// (most likely Command Disallowed, the link layer not idle) was never seen.
+// Now each command waits for the controller's status, advertising is stopped
+// with the host call and confirmed off, the KEY's own advertising restarts
+// (screen dim/wake, the 30 s step) are held while a test runs, the enhanced
+// (v2) command falls back to the original (v1, 37 B), and the page says ON
+// only when the controller accepted. A refusal is shown with its code.
+// 11hi (30 Nov 2026, #105): 11hg sent these with ble_hs_hci_cmd_tx and waited
+// for the answer, but ESP's NimBLE hands the answer to every LE test command
+// to the GAP event listeners (BLE_GAP_EVENT_TEST_UPDATE), not to the waiting
+// command. The wait ran out after 2 s, NimBLE reset the host, and every test
+// command after it was turned away as "not synced" (rc 22). Now the stock
+// ble_gap_dtm_* calls send them and a GAP listener catches the controller's
+// status. Test End's packet count comes up through NimBLE as its low 8 bits
+// only (it reads one byte), so the receive count shows "heard" vs "none".
+static struct ble_gap_event_listener rfDtmL;
+static bool rfDtmLOn = false;
+static volatile int rfDtmSt = -1, rfDtmEvt = -1;
+static volatile uint16_t rfDtmPkts = 0;
+static int rfDtmCb(struct ble_gap_event* e, void*){
+  if(e->type == BLE_GAP_EVENT_TEST_UPDATE){ rfDtmPkts = e->dtm_state.num_pkt; rfDtmEvt = e->dtm_state.update_evt; rfDtmSt = e->dtm_state.status; }
+  return 0;
+}
+static void rfDtmArm(){
+  if(!rfDtmLOn){ ble_gap_event_listener_register(&rfDtmL, rfDtmCb, nullptr); rfDtmLOn = true; }
+  rfDtmSt = -1; rfDtmEvt = -1;
+}
+// The controller's status for the command just sent: 0 accepted, 0x01-0xFF its
+// HCI error, 0x1000 + rc when NimBLE would not send it, -1 when no answer came.
+static int rfDtmWait(int rc, int want){
+  if(rc != 0) return 0x1000 + rc;
+  for(int k = 0; k < 100; k++){ if(rfDtmSt >= 0 && rfDtmEvt == want) return rfDtmSt; delay(5); }
+  return -1;
+}
+// 11hk (#105): 11hj still got 0x0C with advertising, scan and links all off in
+// the host's view. Two further steps, each only when the controller says 0x0C:
+// first switch advertising and scanning off at the controller directly (in case
+// the controller's state and the host's differ), then an HCI Reset, which puts
+// the controller in standby whatever it was doing. After a reset the host's
+// picture is stale, so Bluetooth only works again after a restart (leaving the
+// page restarts the KEY already). These commands are not LE test commands, so
+// their answers do come back to the waiting call.
+extern "C" int ble_hs_hci_cmd_tx(uint16_t opcode, const void* cmd, uint8_t cmd_len, void* rsp, uint8_t rsp_len);
+static bool rfCtrlWasReset = false;
+static int rfCtrlRaw(uint16_t op, const uint8_t* cp, uint8_t n){ return ble_hs_hci_cmd_tx(op, cp, n, nullptr, 0); }
+static void rfCtrlQuiet(){
+  const uint8_t off = 0; const uint8_t scanOff[2] = {0, 0};
+  const int a = rfCtrlRaw(0x200A, &off, 1);      // LE Set Advertising Enable: off
+  const int b = rfCtrlRaw(0x200C, scanOff, 2);   // LE Set Scan Enable: off
+  LOG_NET("[RFTEST] controller told directly: advertising off (rc 0x%X), scan off (rc 0x%X)\n", a, b);
+}
+static void rfCtrlReset(){
+  const int rc = rfCtrlRaw(0x0C03, nullptr, 0);  // HCI Reset
+  rfCtrlWasReset = (rc == 0);
+  LOG_NET("[RFTEST] controller reset (rc 0x%X)%s\n", rc, rc == 0 ? ": Bluetooth comes back when the KEY restarts" : "");
+  blek::rfPowerSet();
+}
+static char rfBleHow[32] = "";
+// LE Test End: also returns the packets the receiver test heard (low 8 bits).
+static int rfBleEnd(uint16_t* pkts = nullptr){
+  rfDtmArm(); rfDtmPkts = 0;
+  const int st = rfDtmWait(ble_gap_dtm_stop(), BLE_GAP_DTM_END_EVT);
+  if(pkts) *pkts = rfDtmPkts;
+  return st;
+}
+// 11hj (#105): 11hi's answer was 0x0C, Command Disallowed: the link layer was
+// not idle with advertising off. In the NOSTR Bluetooth life the paired iPhone
+// is usually connected (the app channel), and a connection keeps the link layer
+// busy. The phone's links are now closed and any scan cancelled; advertising
+// stays off (restarts held), so the phone cannot come back until the test ends.
+extern "C" void ble_gap_conn_foreach_handle(int (*cb)(uint16_t, void*), void* arg);
+struct RfConns { uint16_t h[8]; int n; };
+static int rfConnCb(uint16_t h, void* a){ RfConns* c = (RfConns*)a; if(c->n < 8) c->h[c->n++] = h; return 0; }
+static int rfConnList(RfConns& c){ c.n = 0; ble_gap_conn_foreach_handle(rfConnCb, &c); return c.n; }
+// The link layer idle: advertising off (host call, then confirmed), no scan,
+// no connections, any earlier test ended.
+static bool rfBleIdle(){
+  blek::rfDtm(true);
+  BLEDevice::getAdvertising()->stop();
+  ble_gap_adv_stop();
+  if(ble_gap_disc_active()) ble_gap_disc_cancel();
+  RfConns c;
+  const int had = rfConnList(c);
+  for(int k = 0; k < c.n; k++) ble_gap_terminate(c.h[k], BLE_ERR_REM_USER_CONN_TERM);
+  for(int k = 0; k < 300 && (ble_gap_adv_active() || ble_gap_disc_active() || rfConnList(c) > 0); k++) delay(10);
+  rfBleEnd();
+  const int left = rfConnList(c);
+  LOG_NET("[RFTEST] link layer: advertising %s, scan %s, links %d closed, %d left\n",
+          ble_gap_adv_active() ? "ON" : "off", ble_gap_disc_active() ? "ON" : "off", had, left);
+  if(ble_gap_adv_active() || ble_gap_disc_active() || left > 0){ LOG_NET("[RFTEST] the link layer would not go idle: LE test not started\n"); return false; }
+  return true;
+}
+static void rfBleRefused(const char* what, int st){
+  char why[40];
+  if(st == -1) strlcpy(why, "no answer", sizeof why);
+  else if(st == -2) strlcpy(why, "Bluetooth would not go idle", sizeof why);
+  else if(st >= 0x1000) snprintf(why, sizeof why, "not sent, NimBLE rc %d", st - 0x1000);
+  else snprintf(why, sizeof why, "HCI status 0x%02X", st);
+  LOG_NET("[RFTEST] %s refused (%s)\n", what, why);
+  char m[112]; snprintf(m, sizeof m, "The Bluetooth chip refused the %s (%s). Send the serial log.", what, why);
+  dispError(m); errorPause();
+  blek::rfDtm(false);
+}
 static void rfBleStop(){
-  int rc = ble_gap_dtm_stop();
-  LOG_NET("[RFTEST] BLE test stop (rc %d)\n", rc);
+  uint16_t n = 0;
+  int rc = rfBleEnd(&n);
+  if(rfBleRx) LOG_NET("[RFTEST] BLE test stop (status %d): test packets heard, low 8 bits %u (%s)\n", rc, (unsigned)n, n ? "HEARD" : "0: none, or a multiple of 256");
+  else LOG_NET("[RFTEST] BLE test stop (status %d)\n", rc);
+  // 11hm (#105): after a controller reset the host's picture is stale, and the
+  // advertising watchdog then "restarted" advertising every 2 s for nothing (bench
+  // 1 Dec: 40 times in two minutes). Advertising stays held until the KEY restarts,
+  // which leaving the page does.
+  if(!rfCtrlWasReset) blek::rfDtm(false);
 }
 static bool rfBleStart(int i){
   if(!rfBtEnsure()) return false;
-  BLEDevice::getAdvertising()->stop();          // the LE test needs the link layer idle
-  ble_gap_dtm_stop();
   if(!rfWifiStopped){ esp_wifi_stop(); rfWifiStopped = true; }
+  if(!rfBleIdle()){ rfBleRefused("transmit test", -2); return false; }
   blek::rfPowerSet();
   rfBleDbm = blek::rfPowerDbm();
   const uint8_t ch = (uint8_t)((rfBleMhz[i] - 2402) / 2);
-  int rc = ble_gap_dtm_enh_tx_start(ch, 255, 0x00 /* PRBS9 */, 0x01 /* 1M PHY */);
-  LOG_NET("[RFTEST] BLE TX %u MHz (channel %u) PRBS9 255 B 1M PHY, %+d dBm: rc %d\n", rfBleMhz[i], ch, rfBleDbm, rc);
-  if(rc != 0) return false;
-  rfBleI = i;
+  int rc = -1;
+  for(int pass = 0; pass < 3; pass++){
+    if(pass == 1) rfCtrlQuiet();
+    if(pass == 2) rfCtrlReset();
+    rfDtmArm();
+    rc = rfDtmWait(ble_gap_dtm_enh_tx_start(ch, 255, 0x00 /* PRBS9 */, 0x01 /* 1M PHY */), BLE_GAP_DTM_TX_START_EVT);
+    strlcpy(rfBleHow, "LE test  PRBS9  255 B  1M PHY", sizeof rfBleHow);
+    if(rc != 0){
+      LOG_NET("[RFTEST] BLE TX v2 (255 B) refused (status %d): trying the original command, 37 B\n", rc);
+      rfDtmArm();
+      rc = rfDtmWait(ble_gap_dtm_tx_start(ch, 37, 0x00 /* PRBS9 */), BLE_GAP_DTM_TX_START_EVT);
+      strlcpy(rfBleHow, "LE test  PRBS9  37 B  1M", sizeof rfBleHow);
+    }
+    if(rc != 0x0C) break;   // only Command Disallowed is worth the next step
+  }
+  LOG_NET("[RFTEST] BLE TX %u MHz (channel %u) %s, %+d dBm: controller status %d (0 = transmitting)\n", rfBleMhz[i], ch, rfBleHow, rfBleDbm, rc);
+  if(rc != 0){ rfBleRefused("transmit test", rc); return false; }
+  rfBleI = i; rfBleRx = false;
+  return true;
+}
+// 11fy (26 Nov 2026, AS/NZS 4268 receiver spurious emissions): the controller's
+// LE receiver test on one fixed channel, 1M PHY, standard modulation index. The
+// radio listens continuously and transmits nothing. Wi-Fi is stopped as for TX.
+static bool rfBleStartRx(int i){
+  if(!rfBtEnsure()) return false;
+  if(!rfWifiStopped){ esp_wifi_stop(); rfWifiStopped = true; }
+  if(!rfBleIdle()){ rfBleRefused("receive test", -2); return false; }
+  const uint8_t ch = (uint8_t)((rfBleMhz[i] - 2402) / 2);
+  int rc = -1;
+  for(int pass = 0; pass < 3; pass++){
+    if(pass == 1) rfCtrlQuiet();
+    if(pass == 2) rfCtrlReset();
+    rfDtmArm();
+    rc = rfDtmWait(ble_gap_dtm_enh_rx_start(ch, 0x00 /* standard modulation index */, 0x01 /* 1M PHY */), BLE_GAP_DTM_RX_START_EVT);
+    if(rc != 0){ LOG_NET("[RFTEST] BLE RX v2 refused (status %d): trying the original command\n", rc); rfDtmArm(); rc = rfDtmWait(ble_gap_dtm_rx_start(ch), BLE_GAP_DTM_RX_START_EVT); }
+    if(rc != 0x0C) break;
+  }
+  LOG_NET("[RFTEST] BLE RX %u MHz (channel %u) 1M PHY, receive only: controller status %d (0 = listening)\n", rfBleMhz[i], ch, rc);
+  if(rc != 0){ rfBleRefused("receive test", rc); return false; }
+  rfBleI = i; rfBleRx = true;
   return true;
 }
 static void rfWifiBack(){ if(rfWifiStopped){ esp_wifi_start(); delay(200); esp_wifi_set_max_tx_power(WIFI_TX_CAP_Q); rfWifiStopped = false; } }
@@ -11831,7 +12793,7 @@ static void rfBuildFrame(){
   static const uint8_t rates[] = {0x01,0x08,0x82,0x84,0x8b,0x96,0x0c,0x12,0x18,0x24};
   memcpy(rfFrame + n, rates, sizeof rates); n += sizeof rates;
   // Vendor IEs carrying a pseudo-random payload, so the spectrum is that of
-  // data rather than a repeating pattern. 4 x 257 B brings the frame to 1086 B.
+  // data rather than a repeating pattern. 4 x 257 B brings the frame to 1064 B ([RFTEST] entered prints it).
   uint32_t x = 0x9E3779B9;
   while(n + 2 + 255 <= sizeof(rfFrame)){
     rfFrame[n++] = 0xdd; rfFrame[n++] = 255;
@@ -11839,9 +12801,29 @@ static void rfBuildFrame(){
   }
   rfFrameLen = n;
 }
+// 11hh (lab, 30 Nov 2026): Parvin's Ch6 scan showed bursts around 2412 MHz
+// (channel 1's centre), not a solid block at 2437. The set result was never
+// checked, so a refused set left the radio on channel 1 unseen. Now the set is
+// checked and read back; the page and the log show the channel the radio reports.
+static uint8_t rfChNow = 0;
 static void rfApplyChannel(uint8_t ch){
-  esp_wifi_set_channel(ch, WIFI_SECOND_CHAN_NONE);
+  const esp_err_t e = esp_wifi_set_channel(ch, WIFI_SECOND_CHAN_NONE);
+  uint8_t pri = 0; wifi_second_chan_t sec = WIFI_SECOND_CHAN_NONE;
+  esp_wifi_get_channel(&pri, &sec);
+  rfChNow = pri;
+  if(e != ESP_OK || pri != ch) LOG_NET("[RFTEST] channel %u asked, radio reports %u (%s)\n", ch, pri, esp_err_to_name(e));
 }
+#ifdef FAVILLA_BLE_KBD
+// 11hh: with Bluetooth up in this life (a BLE row was used), its advertising
+// shares the radio with the Wi-Fi rows, so the coexistence scheduler cuts the
+// Wi-Fi test into bursts and adds Bluetooth to a Wi-Fi receive scan. Advertising
+// is stopped and its restarts held while a Wi-Fi row runs.
+static void rfBtQuiet(){
+  if(!blek::s_up) return;
+  const bool ok = rfBleIdle();
+  LOG_NET("[RFTEST] Bluetooth advertising %s for the Wi-Fi rows\n", ok ? "stopped" : "would NOT stop");
+}
+#endif
 static void rfStop(int& state){
   if(state == RF_RX){ esp_wifi_set_promiscuous(false); }
 #ifdef FAVILLA_BLE_KBD
@@ -11853,6 +12835,7 @@ static void rfStartTx(int& state, uint8_t ch, const RfMode& m){
   rfStop(state);
 #ifdef FAVILLA_BLE_KBD
   rfWifiBack();
+  rfBtQuiet();
 #endif
   rfApplyChannel(ch);
   esp_wifi_set_bandwidth(WIFI_IF_STA, WIFI_BW_HT20);
@@ -11865,6 +12848,7 @@ static void rfStartRx(int& state, uint8_t ch){
   rfStop(state);
 #ifdef FAVILLA_BLE_KBD
   rfWifiBack();
+  rfBtQuiet();
 #endif
   rfApplyChannel(ch);
   rfRxCount = 0;
@@ -11886,8 +12870,8 @@ static void rfTxBurst(uint32_t ms){
 // LOW, MID, HIGH, then STOP. Five show at once; the window follows the
 // selection, same card size and type as before.
 #ifdef FAVILLA_BLE_KBD
-static const int RF_ROWS = 8, RF_ROW_STOP = 7;
-static const char* const rfRows[RF_ROWS] = {"CHANNEL", "MODE", "TRANSMIT", "RECEIVE", "BLE LOW", "BLE MID", "BLE HIGH", "STOP"};
+static const int RF_ROWS = 11, RF_ROW_STOP = 10;   // 11fy: + BLE RX LOW / MID / HIGH
+static const char* const rfRows[RF_ROWS] = {"CHANNEL", "MODE", "TRANSMIT", "RECEIVE", "BLE LOW", "BLE MID", "BLE HIGH", "BLE RX LOW", "BLE RX MID", "BLE RX HIGH", "STOP"};
 #else
 static const int RF_ROWS = 5, RF_ROW_STOP = 4;
 static const char* const rfRows[RF_ROWS] = {"CHANNEL", "MODE", "TRANSMIT", "RECEIVE", "STOP"};
@@ -11908,28 +12892,34 @@ static void dispRfTest(int sel, int state, int chI, int modeI){
     else if(i == 2 && state == RF_TX) val = "ON";
     else if(i == 3 && state == RF_RX) val = "ON";
 #ifdef FAVILLA_BLE_KBD
-    else if(i >= 4 && i <= 6){ if(state == RF_BLE && rfBleI == i - 4) val = "ON"; else { snprintf(v, sizeof v, "%u MHz", rfBleMhz[i - 4]); val = v; } }
+    else if(i >= 4 && i <= 6){ if(state == RF_BLE && !rfBleRx && rfBleI == i - 4) val = "ON"; else { snprintf(v, sizeof v, "%u MHz", rfBleMhz[i - 4]); val = v; } }
+    else if(i >= 7 && i <= 9){ if(state == RF_BLE && rfBleRx && rfBleI == i - 7) val = "ON"; else { snprintf(v, sizeof v, "%u MHz", rfBleMhz[i - 7]); val = v; } }
 #endif
     if(val){ fSet(F_MONO); spr.setTextColor(sel == i ? C_EB_INK : C_EB_GREY); fDrawRight(val, 218, y + 9); fEnd(); }
   }
   fSet(F_BODY);
   char st[40];
 #ifdef FAVILLA_BLE_KBD
-  if(state == RF_BLE){
+  if(state == RF_BLE && rfBleRx){
+    spr.setTextColor(C_AMBER);
+    snprintf(st, sizeof st, "BLE RX ch %u  %u MHz", (unsigned)((rfBleMhz[rfBleI] - 2402) / 2), rfBleMhz[rfBleI]);
+    fDrawCentre(st, 120, 216);
+    snprintf(st, sizeof st, "LE receiver test  1M PHY");
+  } else if(state == RF_BLE){
     spr.setTextColor(C_GREEN);
     snprintf(st, sizeof st, "BLE ch %u  %u MHz  %+d dBm", (unsigned)((rfBleMhz[rfBleI] - 2402) / 2), rfBleMhz[rfBleI], rfBleDbm);
     fDrawCentre(st, 120, 216);
-    snprintf(st, sizeof st, "LE test  PRBS9  255 B  1M PHY");
+    snprintf(st, sizeof st, "%s", rfBleHow);
   } else
 #endif
   if(state == RF_TX){
     spr.setTextColor(C_GREEN);
-    snprintf(st, sizeof st, "TX ch %u  %s  8.5 dBm", rfChans[chI], rfModes[modeI].name);
+    snprintf(st, sizeof st, "TX ch %u  %s  8.5 dBm", rfChNow, rfModes[modeI].name);
     fDrawCentre(st, 120, 216);
     snprintf(st, sizeof st, "%lu frames  %lu err", (unsigned long)rfTxCount, (unsigned long)rfTxErr);
   } else if(state == RF_RX){
     spr.setTextColor(C_AMBER);
-    snprintf(st, sizeof st, "RX ch %u", rfChans[chI]);
+    snprintf(st, sizeof st, "RX ch %u", rfChNow);
     fDrawCentre(st, 120, 216);
     snprintf(st, sizeof st, "%lu packets heard", (unsigned long)rfRxCount);
   } else {
@@ -11947,11 +12937,24 @@ void runRfTest(){
     static const char* d[] = {"Back to Device", "Radio runs continuously"};
     if(ebCardChoice("RF TEST MODE", n, d, 2, C_EB_BRASS, 1) != 1) return;
   }
+  // 27 Nov 2026 (11ga, bench): in the NOSTR Bluetooth life the page runs the
+  // Bluetooth rows only. Bluetooth is already up there and Wi-Fi never starts,
+  // so no restart and no shared RAM: starting Bluetooth on top of a running
+  // hotspot (the Wi-Fi life route) left 12 KB contiguous and the controller
+  // init hit the interrupt watchdog (crash at Bluetooth stage 2).
+  const bool btOnly = g_nostrBtLife;
+  pmHoldWake();
+  pmLabHold();   // 11ho: its own lock as well (the shared count was found at 0 on battery)
+  if(btOnly){
+#ifdef FAVILLA_BLE_KBD
+    rfWifiStopped = true;                    // never started this life
+#endif
+    LOG_NET("[RFTEST] entered in the NOSTR Bluetooth life: Bluetooth rows only (Wi-Fi is off this power-on)\n");
+  } else {
   // Take the radio away from everything else. Bunker, PWA links and the
   // network state machine are all off; leaving restarts the KEY.
   if(wsStarted){ webSocket.disconnect(); webSocket2.disconnect(); }
   wsStarted = false; wsInitialised = false; ws2Initialised = false; bunkerActive = false;
-  pmHoldWake();
   WiFi.setAutoReconnect(false);
   WiFi.disconnect(true, false);
   delay(100);
@@ -11968,6 +12971,7 @@ void runRfTest(){
   esp_wifi_set_max_tx_power(WIFI_TX_CAP_Q);
   rfBuildFrame();
   LOG_NET("[RFTEST] entered: cap=%d (%.2f dBm) frame=%u B\n", WIFI_TX_CAP_Q, WIFI_TX_CAP_Q * 0.25f, (unsigned)rfFrameLen);
+  }
 
   int sel = 2, state = RF_IDLE, chI = 1, modeI = 0;
   dispRfTest(sel, state, chI, modeI);
@@ -11986,8 +12990,20 @@ void runRfTest(){
         if(rfBleStart(sel - 4)) state = RF_BLE;
         dispRfTest(sel, state, chI, modeI); clearButtonPending(); continue;
       }
+      if(sel >= 7 && sel <= 9){   // 11fy
+        rfStop(state);
+        if(rfBleStartRx(sel - 7)) state = RF_BLE;
+        dispRfTest(sel, state, chI, modeI); clearButtonPending(); continue;
+      }
 #endif
       if(sel == RF_ROW_STOP){ rfStop(state); LOG_NET("[RFTEST] stop\n"); repaint = true; }
+      else if(btOnly && sel <= 3){   // 11ga: a Wi-Fi row in the Bluetooth life
+        rfStop(state);
+        LOG_NET("[RFTEST] Wi-Fi rows need Hotspot mode (this life is Bluetooth only)\n");
+        dispError("Wi-Fi is off in Bluetooth mode. For the Wi-Fi rows choose LAB MODE > WI-FI.");
+        errorPause();
+        repaint = true;
+      }
       else switch(sel){
         case 0: chI = (chI + 1) % (int)(sizeof rfChans / sizeof rfChans[0]);
                 if(state == RF_TX) rfStartTx(state, rfChans[chI], rfModes[modeI]);
@@ -11997,9 +13013,9 @@ void runRfTest(){
                 if(state == RF_TX) rfStartTx(state, rfChans[chI], rfModes[modeI]);
                 break;
         case 2: rfStartTx(state, rfChans[chI], rfModes[modeI]);
-                LOG_NET("[RFTEST] TX ch %u %s\n", rfChans[chI], rfModes[modeI].name); break;
+                LOG_NET("[RFTEST] TX ch %u (radio reports %u) %s\n", rfChans[chI], rfChNow, rfModes[modeI].name); break;
         case 3: rfStartRx(state, rfChans[chI]);
-                LOG_NET("[RFTEST] RX ch %u\n", rfChans[chI]); break;
+                LOG_NET("[RFTEST] RX ch %u (radio reports %u)\n", rfChans[chI], rfChNow); break;
       }
       repaint = true;
     }
@@ -12012,6 +13028,28 @@ void runRfTest(){
       repaint = true;
     }
     if(state == RF_TX) rfTxBurst(100);
+    { static uint32_t tRun = 0, since = 0;   // 11ho: proof in the log that a long run kept going
+      if(state == RF_IDLE){ since = 0; }
+      else {
+        if(!since){ since = millis(); tRun = millis(); }
+        if(millis() - tRun >= 60000){
+          tRun = millis();
+          LOG_NET("[RFTEST] still running %lu min: %s | battery %.0f mA %s | sleep lock %s | %d%%\n",
+                  (unsigned long)((millis() - since) / 60000), state == RF_TX ? "Wi-Fi TX" : state == RF_RX ? "Wi-Fi RX" :
+#ifdef FAVILLA_BLE_KBD
+                  (rfBleRx ? "BLE RX" : "BLE TX"),
+#else
+                  "BLE",
+#endif
+                  fabsf(battAmps) * 1000.0f, battAmps < 0 ? "charging" : "from the battery", pmLabHoldState() == 1 ? "held" : pmLabHoldState() == 0 ? "NOT held" : "n/a", (int)battPercent);
+        }
+      } }
+    { static uint32_t tLog = 0, lastN = 0, lastE = 0;   // 11hh: how continuous the transmit really is
+      if(rfTxCount < lastN || rfTxErr < lastE){ lastN = 0; lastE = 0; }   // 11hn: a new TRANSMIT zeroes the counters (bench 1 Dec: 4294888653)
+      if(state == RF_TX && millis() - tLog >= 2000){
+        LOG_NET("[RFTEST] TX ch %u: %lu frames, %lu refused in the last 2 s\n", rfChNow, (unsigned long)(rfTxCount - lastN), (unsigned long)(rfTxErr - lastE));
+        tLog = millis(); lastN = rfTxCount; lastE = rfTxErr;
+      } else if(state != RF_TX){ lastN = rfTxCount; lastE = rfTxErr; } }
     if(repaint || millis() - lastPaint > 500){ lastPaint = millis(); dispRfTest(sel, state, chI, modeI); }
     delay(state == RF_TX ? 1 : 10);
   }
@@ -12044,7 +13082,7 @@ static void emcDrawList(int sel){
 // 20 to 30 ms and held there.
 static bool emcBleAdvStart(){
   if(!rfBtEnsure()) return false;
-  ble_gap_dtm_stop();
+  rfBleEnd(); blek::rfDtm(false);   // 11hg: any LE test ended, the controller's answer awaited
   blek::rfHoldFast(true);
   blek::advFast();
   LOG_NET("[EMC] BLE advertising held at 20-30 ms, %+d dBm\n", blek::rfPowerDbm());
@@ -12128,6 +13166,12 @@ static void emcCameraLive(){
 // up (station, or the hotspot which transmits broadcast frames with no client
 // attached). Brings the hotspot up if nothing is.
 static void emcRadioTraffic(bool withBle = false){
+  if(g_nostrBtLife){   // 11ga: Wi-Fi never starts in the Bluetooth life (the air-gap guard would halt)
+    LOG_NET("[EMC] %s needs Wi-Fi: not in the Bluetooth life\n", withBle ? "G" : "D");
+    dispError("Wi-Fi is off in Bluetooth mode. For D choose LAB MODE > WI-FI.");
+    errorPause();
+    return;
+  }
 #ifdef FAVILLA_BLE_KBD
   if(withBle && !emcBleAdvStart()) return;
 #else
@@ -12178,6 +13222,54 @@ static void emcRadioTraffic(bool withBle = false){
   if(withBle) emcBleAdvStop();
 #endif
   pmReleaseWake();
+}
+// ── 11gb (27 Nov 2026, the lab's ask: "an easy mode-change option to switch
+// between Wi-Fi, BT and Camera + screen"). The home tile opens this list. Each
+// of the first three is a power-on life of its own; picking one the KEY is not
+// in saves that mode and restarts (one confirm), and picking it again after
+// the restart opens its page. The tick marks the life the KEY is in now.
+//   Wi-Fi           Hotspot mode   -> RF test (Wi-Fi rows)
+//   Bluetooth       NOSTR Bluetooth -> RF test (Bluetooth rows)
+//   Camera + screen Offline mode   -> EMC C, live preview, no radio
+static int labLifeNow(){
+  if(g_nostrBtLife) return 1;
+  if(g_airgapLife)  return 2;
+  return 0;
+}
+static bool labRestartInto(int which){
+  static const char* titles[] = {"WI-FI MODE", "BLUETOOTH MODE", "CAMERA MODE"};
+  static const char* n[] = {"Cancel", "Restart"};
+  static const char* d[] = {"Back to the list", "Then choose it again"};
+  if(ebCardChoice(titles[which], n, d, 2, C_EB_BRASS, 1) != 1) return false;
+  if(which == 1) nbtSave(true);                                    // the Wi-Fi mode stays saved for the way back
+  else { saveDeviceMode(which == 0 ? MODE_HOTSPOT : MODE_OFFLINE); nbtSave(false); }
+  LOG_BOOT("[LAB] restarting into %s\n", which == 0 ? "Wi-Fi (Hotspot)" : which == 1 ? "Bluetooth" : "camera + screen (Offline)");
+  delay(120); cleanRestart();
+  return true;
+}
+void runEmcTests();
+void runLabMode(){
+  static const char* n[] = {"Wi-Fi", "Bluetooth", "Camera + screen", "EMC tests"};
+  static const char* d[] = {"Hotspot, RF test Wi-Fi rows", "RF test Bluetooth rows", "Live preview, radios off", "Operating modes A to F"};
+  const int N = 4;
+  int sel = labLifeNow();
+  dispCardList("Lab mode", n, d, N, sel, C_EB_BRASS, true, labLifeNow());
+  clearButtonPending();
+  while(true){
+    btn1.poll(); btn2.poll(); btn3.poll(); btn4.poll();
+    esp_task_wdt_reset(); delay(10);
+    if(btn4.isPressed()) return;
+    if(btn1.isPressed()){ sel = (sel + 1) % N; dispCardList("Lab mode", n, d, N, sel, C_EB_BRASS, true, labLifeNow()); }
+    if(btn3.isPressed()){ sel = (sel + N - 1) % N; dispCardList("Lab mode", n, d, N, sel, C_EB_BRASS, true, labLifeNow()); }
+    if(btn2.isPressed()){
+      if(sel == 3) runEmcTests();
+      else if(sel != labLifeNow()){ if(labRestartInto(sel)) return; }
+      else if(sel == 2){ LOG_NET("[LAB] camera + screen\n"); emcCameraLive(); }
+      else runRfTest();                                            // leaving it restarts the KEY
+      drainButtonsAfterTransition();
+      dispCardList("Lab mode", n, d, N, sel, C_EB_BRASS, true, labLifeNow());
+    }
+  }
 }
 void runEmcTests(){
   int sel = 0;
@@ -12268,6 +13360,93 @@ void runCoverModeMenu(){
 static void runFlashModePage();   // 11ci: defined after work_page.inc, which it draws with
 #endif
 
+// ── 11gc (27 Nov 2026): the electronic label. ACMA lets a product with a
+// built-in display show the RCM mark on it, and the FCC allows e-labelling of
+// the FCC ID; the printed instructions must say where it is (Settings >
+// Device > Regulatory, three presses from the home grid). Page 1: the RCM
+// mark, product, model and supplier, and the module's FCC ID (reusing the
+// ESP32-S3-WROOM-1U grant). Page 2: the Part 15 statement. Mocked first.
+// The mark is Favilla's SVG of the RCM (docs/rcm-mark.svg), 43 px tall, about
+// 4.8 mm on this panel; ACMA's minimum is 3 mm.
+// 11gd: the RCM mark as Favilla's SVG (docs/rcm-mark.svg, viewBox 200 x 130):
+// a rounded triangle, an open circle (gap at the upper right) and a tick.
+// Drawn here from the same coordinates, scaled; wide lines with round ends
+// keep the joins smooth. x, y: the viewBox's top-left; sc: pixels per unit.
+static void drawRcmMark(int x, int y, float sc, uint16_t col){
+  auto L = [&](float x0, float y0, float x1, float y1, float w){
+    spr.drawWideLine(x + x0 * sc, y + y0 * sc, x + x1 * sc, y + y1 * sc, w, col);
+  };
+  auto Q = [&](float x0, float y0, float cx, float cy, float x1, float y1, float w){   // quadratic, 8 steps
+    float px = x0, py = y0;
+    for(int i = 1; i <= 8; i++){ float t = i / 8.0f, u = 1 - t;
+      float nx = u*u*x0 + 2*u*t*cx + t*t*x1, ny = u*u*y0 + 2*u*t*cy + t*t*y1;
+      L(px, py, nx, ny, w); px = nx; py = ny; }
+  };
+  const float wt = 11 * sc, wc = 9 * sc;
+  // triangle: corners (100,8) (192,122) (8,122), each rounded over 16 units
+  L(110.05f, 20.45f, 181.95f, 109.55f, wt); Q(181.95f, 109.55f, 192, 122, 176, 122, wt);
+  L(176, 122, 24, 122, wt);                 Q(24, 122, 8, 122, 18.05f, 109.55f, wt);
+  L(18.05f, 109.55f, 89.95f, 20.45f, wt);   Q(89.95f, 20.45f, 100, 8, 110.05f, 20.45f, wt);
+  // circle: centre (98,76), r 30, from -5 deg clockwise round to 288 deg (gap upper right)
+  { const float cx = 98, cy = 76, r = 30; float a = -5 * DEG_TO_RAD, px = cx + r * cosf(a), py = cy + r * sinf(a);
+    for(int i = 1; i <= 36; i++){ float b = (-5 + i * (293.0f / 36)) * DEG_TO_RAD; float nx = cx + r * cosf(b), ny = cy + r * sinf(b); L(px, py, nx, ny, wc); px = nx; py = ny; } }
+  // tick
+  L(85, 75, 94, 87, wc); L(94, 87, 114, 61, wc);
+}
+static void regTracked(const char* t, int x, int y, uint16_t col){   // tracked caps, left aligned (spaces 5 px)
+  spr.setTextColor(col);
+  for(const char* q = t; *q; q++){ if(*q == ' '){ x += 5; continue; } char c[2] = {*q, 0}; spr.drawString(c, x, y); x += spr.textWidth(c) + 1; }
+}
+static void regDots(int page){
+  for(int i = 0; i < 2; i++) spr.fillSmoothCircle(114 + i * 12, 221, 3, i == page ? C_EB_BRASS : C_EB_LINE, C_BG);
+}
+static void regDraw(int page){
+  spr.fillSprite(C_BG); uiHeader("REGULATORY", C_EB_BRASS);
+  if(page == 0){
+    drawRcmMark(18, 48, 0.33f, C_EB_INK);   // 66 x 43 px (about 4.8 mm tall)
+    fSet(F_BRAND_B14); regTracked("FAVILLA KEY", 96, 44, C_EB_INK); fEnd();
+    fSet(F_BODY); spr.setTextColor(C_MUTED);
+    spr.drawString("Model FK V4 2026-09", 96, 66);
+    spr.drawString("Favilla Pty Ltd", 96, 84);
+    fEnd();
+    spr.drawFastHLine(22, 110, 196, C_EB_LINE);
+    fSet(F_BRAND_B12); regTracked("FCC", 24, 122, C_EB_BRASS); fEnd();
+    fSet(F_BODY); spr.setTextColor(C_MUTED); spr.drawString("Contains FCC ID:", 24, 140); fEnd();
+    fSet(F_MONO); spr.setTextColor(C_EB_INK); spr.drawString("2AC7Z-ESPS3WROOM1U", 24, 160); fEnd();
+  } else {
+    fSet(F_BRAND_B12); regTracked("FCC PART 15", 24, 40, C_EB_BRASS); fEnd();
+    static const char* txt = "This device complies with part 15 of the FCC Rules. Operation is subject to "
+      "the following two conditions: (1) this device may not cause harmful interference, and (2) this "
+      "device must accept any interference received, including interference that may cause undesired operation.";
+    fSet(F_BODY); spr.setTextColor(C_EB_INK);
+    char line[64]; int ll = 0, y = 58; const char* p = txt;
+    while(*p){
+      const char* e = p; while(*e && *e != ' ') e++;               // next word
+      char trial[64]; int wl = (int)(e - p);
+      snprintf(trial, sizeof trial, "%.*s%s%.*s", ll, line, ll ? " " : "", wl, p);
+      if(ll && spr.textWidth(trial) > 196){ line[ll] = 0; spr.drawString(line, 24, y); y += 15; snprintf(line, sizeof line, "%.*s", wl, p); ll = wl; }
+      else { strlcpy(line, trial, sizeof line); ll = strlen(line); }
+      p = *e ? e + 1 : e;
+    }
+    if(ll){ line[ll] = 0; spr.drawString(line, 24, y); }
+    fEnd();
+  }
+  regDots(page);
+  uiCornerAnswers("BACK", "MORE");
+  dispPush();
+}
+void runRegulatory(){
+  int page = 0;
+  regDraw(page);
+  clearButtonPending();
+  while(true){
+    btn1.poll(); btn2.poll(); btn3.poll(); btn4.poll();
+    esp_task_wdt_reset(); delay(10);
+    if(btn4.isPressed()) return;
+    if(btn1.isPressed() || btn2.isPressed() || btn3.isPressed()){ page ^= 1; regDraw(page); }
+  }
+}
+
 void runDeviceMenu(){
   int idx=0;
   int sz=(int)(sizeof(settingsItemsDev)/sizeof(settingsItemsDev[0])); // tracks the optional Dice roll item
@@ -12334,6 +13513,16 @@ void runDeviceMenu(){
           break;
         case DEVI_WIFIPWR:
           runWifiPowerMenu();
+          drainButtonsAfterTransition();
+          dispCardList("Device", settingsItemsDev, settingsDescDev, sz, idx, C_EB_BRASS);
+          break;
+        case DEVI_UI:   // 11gn: brass or colour grids
+          runUiColourMenu();
+          drainButtonsAfterTransition();
+          dispCardList("Device", settingsItemsDev, settingsDescDev, sz, idx, C_EB_BRASS);
+          break;
+        case DEVI_REGULATORY: // 11gc: the electronic label (RCM, FCC)
+          runRegulatory();
           drainButtonsAfterTransition();
           dispCardList("Device", settingsItemsDev, settingsDescDev, sz, idx, C_EB_BRASS);
           break;
@@ -12814,7 +14003,7 @@ void dispSettingsGrid(int sel){
       int cx0 = MXg + cCol[i] * (cw + gap);
       int cy0 = gridTop + cRow[i] * (chh + gap);
       bool gsel = (sel == i);
-      uint16_t accent = kSetAccent[i];
+      uint16_t accent = uiAcc(kSetAccent[i]);   // 11gn
       int icx, icy;
       uint16_t cardBg = uiGridTile(cx0, cy0, cw, chh, gsel, accent, kSetLabel[i], &icx, &icy);
       uint16_t icol = gsel ? accent : C_EB_GREY;
@@ -12837,14 +14026,15 @@ void dispSettingsGrid(int sel){
 // as a small list so the wipe stays visually separated under a red header.
 // 11bz: Lock shortcut joins the list; four cards fit the screen, so the list
 // scrolls (Delete key stays last, alone in red).
-static const char* securityItems[] = { "Motion-lock", "Lock shortcut", "Cover mode", "Reconnect confirm", "Delete key" };
+static const char* securityItems[] = { "Motion-lock", "Lock shortcut", "Cover mode", "Reconnect confirm", "Reading limit", "Delete key" };
 static void runLockChordMenu();
+static void runReadLimitMenu();
 void runSecurityMenu(){
   int idx = 0;
-  const int sz = 5, DEL = 4, ROWS = 4;
+  const int sz = 6, DEL = 5, ROWS = 4;
   // 7 Oct 2026 (Entropy Ember): list cards with a one-line description each;
   // the one destructive row carries red.
-  static const char* secDesc[5] = { "Lock when it is moved", "ENTER + DOWN together lock", "Boot into the CIPHER game", "Approve each new phone", "Erase the key for good" };
+  static const char* secDesc[6] = { "Lock when it is moved", "ENTER + DOWN together lock", "Boot into the CIPHER game", "Approve each new phone", "Ask if an app reads a lot", "Erase the key for good" };
   auto drawSec = [&](){
     spr.fillSprite(C_BG);
     uiHeader("SECURITY", C_EB_BRASS);
@@ -12887,7 +14077,12 @@ void runSecurityMenu(){
           drainButtonsAfterTransition();
           drawSec();
           break;
-        case 4: { // DELETE KEY (relocated from runKeyMenu)
+        case 4: // READING LIMIT (11fz)
+          runReadLimitMenu();
+          drainButtonsAfterTransition();
+          drawSec();
+          break;
+        case 5: { // DELETE KEY (relocated from runKeyMenu)
           // ── Screen 1: confirm ──────────────────────────────────────────
           // No footer (this is a serious page), no divider. Warning in F_HEAD
           // (bolder + larger). Cancel = BACK (btn4, the natural decline),
@@ -12915,20 +14110,18 @@ void runSecurityMenu(){
 
           // ── Screen 2: hold-to-erase (5s) ───────────────────────────────
           // Deliberate, abortable: hold ENTER (btn2) for 5s. Releasing or BACK
-          // aborts. 5 Oct 2026: the progress IS the ember - it goes out one
-          // cell per ~385 ms, outside-in, with a falling tick for each; let go
-          // and it relights. When the core dies the key is gone.
-          const int EB_HOLD_OX = 96, EB_HOLD_OY = 48;
-          auto drawHoldScreen = [&](float pct){
-            spr.fillSprite(C_BG); uiHeader("DELETE KEY",C_RED);
-            int out = ebMarkExtinguish(EB_HOLD_OX, EB_HOLD_OY, pct);
-            pinDrawLabel(out ? "ERASING" : "HOLD TO ERASE", 112, out ? C_RED : C_EB_GREY);
-            fSet(F_BODY); spr.setTextColor(C_MUTED);
-            fDrawCentre("Release to cancel", 120, 140); fEnd();
-            dispPush();
-            return out;
-          };
-          drawHoldScreen(0.0f);
+          // aborts. 11hd (Josh, 30 Nov 2026): the red hold bar, not the ember
+          // going out; drawn once, then only the bar moves. The falling tick
+          // per 13th of the hold stays.
+          HoldBar hb; holdBarBegin(hb, "HOLD ENTER TO ERASE", C_RED);
+          spr.fillSprite(C_BG); uiHeader("DELETE KEY", C_RED);
+          fEndHard(); spr.loadFont(FONT_Archivo_Bold_20_full); spr.setTextColor(C_EB_INK);
+          { const char* a1 = "Permanently"; const char* a2 = "erase this key?";
+            spr.drawString(a1, 120 - spr.textWidth(a1) / 2, 62); spr.drawString(a2, 120 - spr.textWidth(a2) / 2, 88); }
+          fEndHard();
+          fSet(F_BODY); spr.setTextColor(C_EB_GREY); fDrawCentre("This cannot be undone.", 120, 124); fEnd();
+          uiHoldFooter("HOLD ENTER TO ERASE", "BACK cancels", 0.0f, C_RED);
+          dispPush(); holdBarDrawn(hb);
 
           const unsigned long HOLD_MS = 5000;
           unsigned long holdStart = 0;
@@ -12939,30 +14132,26 @@ void runSecurityMenu(){
             btn2.poll(); btn4.poll();
             tickStatusBarInMenu(false);
             if(btn4.isPressed()){ break; }                 // BACK aborts
-            bool down = (btn2.stable == LOW);
-            if(down){
+            float pct = 0.0f;
+            if(btn2.stable == LOW){
               if(holdStart==0) holdStart = millis();
-              float pct = (float)(millis()-holdStart)/(float)HOLD_MS;
+              pct = (float)(millis()-holdStart)/(float)HOLD_MS;
               if(pct>1.0f) pct=1.0f;
               int out = (int)(pct * EB_HOLD_CELLS + 0.0001f); if(out > EB_HOLD_CELLS) out = EB_HOLD_CELLS;
               if(out != lastOut){
                 lastOut = out;
-                drawHoldScreen(pct);
-                // falling ladder: 1800 Hz down to ~600 Hz across the 13 cells
+                // falling ladder: 1800 Hz down to ~600 Hz across the 13 steps
                 if(feedbackMode >= FEEDBACK_NORMAL) buzzerTone(1800 - (uint32_t)(out * 92), 18);
               }
-              if(millis()-holdStart >= HOLD_MS){ committed=true; break; }
-            } else {
-              if(holdStart!=0){   // released early — relight the ember
-                holdStart=0; lastOut=0;
-                drawHoldScreen(0.0f);
-              }
-            }
-            delay(10);
+            } else { holdStart = 0; lastOut = 0; }   // released early: the bar empties
+            holdBarTick(hb, pct, "BACK cancels", "Let go to cancel");
+            if(holdStart && millis()-holdStart >= HOLD_MS){ committed=true; break; }
+            delay(5);
           }
+          holdBarLog(hb, "delete key", committed ? "erase" : "cancelled");
 
           if(!committed){ drawSec(); break; }
-          delay(400);   // let the dead ember sit for a beat before the wipe screen
+          delay(400);   // let the full bar sit for a beat before the wipe screen
 
           // ── Commit ─────────────────────────────────────────────────────
           deleteSlot(0);
@@ -13063,21 +14252,29 @@ void dispMenu(){
 
     const int    cCol[4]   = {0, 1, 1, 0};
     const int    cRow[4]   = {0, 0, 1, 1};
+#ifdef FAVILLA_RF_TEST
+    const char*  cLabel[4] = {"SCAN", "NOSTR", "LAB MODE", "SETTINGS"};   // 11gb: the lab hub in CIPHER's place
+#else
     const char*  cLabel[4] = {"SCAN", "NOSTR", "CIPHER", "SETTINGS"};   // 23 Sep 2026: BTC tile retired — Bitcoin lives behind its own door
+#endif
     const uint16_t cAcc[4] = {C_GREEN, C_PURPLE, C_EB_BRASS, C_BLUE};   // function accents (cipher = brass, the game is the brand's)
 
     for(int i=0;i<4;i++){
       int cx0 = MXg + cCol[i] * (cw + gap);
       int cy0 = gridTop + cRow[i] * (chh + gap);
       bool sel = (menuIndex == i);
-      uint16_t accent = cAcc[i];
+      uint16_t accent = uiAcc(cAcc[i]);   // 11gn: brass unless Settings > Device > UI says colour
       int icx, icy;
       uint16_t cardBg = uiGridTile(cx0, cy0, cw, chh, sel, accent, cLabel[i], &icx, &icy);
       uint16_t icol = sel ? accent : C_EB_GREY;
       switch(i){
         case 0: drawScanLogo(icx, icy, icol, cardBg); break;
         case 1: drawNostrLogo(icx, icy, icol, cardBg); break;
+#ifdef FAVILLA_RF_TEST
+        case 2: drawRfTestLogo(icx, icy, icol, cardBg); break;
+#else
         case 2: drawCipherLogo(icx, icy, icol, cardBg); break;
+#endif
         case 3: drawSettingsLogo(icx, icy, icol, cardBg); break;
       }
     }
@@ -13313,7 +14510,39 @@ void dispPin(){
 // when the bus is free (a haptic write under the SE's T=1 frame would break
 // it); the door's draw function pushes under DISP_LOCK itself. Cancel and the
 // sleep chord are left to the real pad.
-struct PrePin { volatile bool on, running; char pin[9]; int digit; bool armed, submitted; void (*draw)(const char* pin, int digit, bool armed); };
+// 11gs (28 Nov 2026, Josh: "laggy sometimes and even crashes" between the door
+// and the PIN): every start-up step from the door to the PIN check logs its time,
+// so the slow parts are fixed with real numbers. bootMark("x") prints
+// "[BOOT-T] +total ms | x took n ms"; the clock starts at the door (bootMarkStart).
+static uint32_t g_bootT0 = 0, g_bootTLast = 0;
+static void bootMarkStart(){ g_bootT0 = g_bootTLast = millis(); LOG_BOOT("[BOOT-T] +0 ms | door chosen, timing the start-up to the PIN check\n"); }
+static void bootMark(const char* what){
+  if(!g_bootT0) return;
+  const uint32_t now = millis();
+  LOG_BOOT("[BOOT-T] +%lu ms | %s took %lu ms\n", (unsigned long)(now - g_bootT0), what, (unsigned long)(now - g_bootTLast));
+  g_bootTLast = now;
+}
+static void bootMarkEnd(const char* what){ bootMark(what); g_bootT0 = 0; }
+// 11gs: every task's stack headroom (bytes never used at its deepest point),
+// lowest first, for `status` (and `stacks` in VAULT mode).
+static void printTaskStacks(){
+  const UBaseType_t n = uxTaskGetNumberOfTasks();
+  TaskStatus_t* ts = (TaskStatus_t*)malloc(sizeof(TaskStatus_t) * (n + 4));
+  if(!ts){ Serial.println("[STATUS] stacks: no memory to list them"); return; }
+  const UBaseType_t got = uxTaskGetSystemState(ts, n + 4, nullptr);
+  for(UBaseType_t a = 0; a < got; a++) for(UBaseType_t b = a + 1; b < got; b++)
+    if(ts[b].usStackHighWaterMark < ts[a].usStackHighWaterMark){ TaskStatus_t t = ts[a]; ts[a] = ts[b]; ts[b] = t; }
+  Serial.printf("[STATUS] stacks (bytes never used, lowest first):");
+  for(UBaseType_t a = 0; a < got; a++) Serial.printf(" %s %u%s", ts[a].pcTaskName, (unsigned)ts[a].usStackHighWaterMark, ts[a].usStackHighWaterMark < 512 ? " LOW" : "");
+  Serial.printf("\n");
+  free(ts);
+}
+// 11gs, corrected 11gt: the SE library already holds the bus lock for each
+// whole APDU exchange (se_set_bus_lock -> sendAPDU), so these reads were safe
+// one by one. Holding I2C_LOCK across them as well is harmless (recursive)
+// and keeps the start-up reads together.
+static bool seG0ObjectsLocked(){ I2C_LOCK(); const bool r = favilla::se_is_ready() && favilla::se_g0_objects_present(); I2C_UNLOCK(); return r; }
+struct PrePin { volatile bool on, running; char pin[9]; int digit; bool armed, submitted; void (*draw)(const char* pin, int digit, bool armed); uint32_t presses, stackLeft, autoAt; };   // autoAt: 11gv (#96)
 static PrePin g_prePin = {};
 static void prePinClick(){ if(!i2cMutex || xSemaphoreTakeRecursive(i2cMutex, 0) != pdTRUE) return; buzzerClick(); xSemaphoreGiveRecursive(i2cMutex); }
 static void prePinTask(void*){
@@ -13322,20 +14551,24 @@ static void prePinTask(void*){
     btn1.poll(); btn2.poll(); btn3.poll(); btn4.poll();
     bool redraw = false;
     if(!P.submitted){
-      if(btn3.isPressedSilent()){ if(!P.armed){ P.pin[P.digit] = ((P.pin[P.digit]-'0'+1)%10)+'0'; redraw = true; } }
-      else if(btn1.isPressedSilent()){ if(!P.armed){ P.pin[P.digit] = ((P.pin[P.digit]-'0'+9)%10)+'0'; redraw = true; } }
-      else if(btn4.isPressedSilent()){ if(P.armed){ P.armed = false; P.digit = PIN_NEW_LEN-1; redraw = true; } else if(P.digit > 0){ P.digit--; redraw = true; } }
+      // 11gv (#96): the sixth digit goes in by itself after PIN_AUTO_MS
+      if(P.autoAt && (int32_t)(millis() - P.autoAt) >= 0){ P.autoAt = 0; P.armed = true; P.submitted = true; }
+      else if(btn3.isPressedSilent()){ if(!P.armed && !P.autoAt){ P.pin[P.digit] = ((P.pin[P.digit]-'0'+1)%10)+'0'; redraw = true; } }
+      else if(btn1.isPressedSilent()){ if(!P.armed && !P.autoAt){ P.pin[P.digit] = ((P.pin[P.digit]-'0'+9)%10)+'0'; redraw = true; } }
+      else if(btn4.isPressedSilent()){ if(P.autoAt){ P.autoAt = 0; redraw = true; } else if(P.armed){ P.armed = false; P.digit = PIN_NEW_LEN-1; redraw = true; } else if(P.digit > 0){ P.digit--; redraw = true; } }
       else if(btn2.isPressedSilent()){
-        if(!P.armed){ if(++P.digit == PIN_NEW_LEN){ P.digit = PIN_NEW_LEN-1; P.armed = true; } redraw = true; }
+        if(P.autoAt){ P.autoAt = 0; P.armed = true; P.submitted = true; }   // a second ENTER in the wait: at once
+        else if(!P.armed){ if(++P.digit == PIN_NEW_LEN){ P.digit = PIN_NEW_LEN-1; P.autoAt = pinAutoStart(); } redraw = true; }
         else P.submitted = true;   // the real pad checks it the moment it starts
       }
     }
     // The draw functions push through dispPush, which takes DISP_LOCK itself (a
     // plain mutex, not re-entrant): taking it here as well deadlocked the task
     // on the first press and froze every door's pad (bench, 11 Nov 2026).
-    if(redraw){ lastActivity = millis(); if(P.draw) P.draw(P.pin, P.digit, P.armed); prePinClick(); }
+    if(redraw){ lastActivity = millis(); P.presses++; if(P.draw) P.draw(P.pin, P.digit, P.armed); prePinClick(); }
     vTaskDelay(pdMS_TO_TICKS(10));
   }
+  P.stackLeft = uxTaskGetStackHighWaterMark(nullptr);   // 11gs: bytes never used at the deepest point
   P.running = false;
   g_prePinTaskH = nullptr;
   vTaskDelete(nullptr);
@@ -13347,7 +14580,11 @@ static void prePinStart(void (*draw)(const char*, int, bool)){
   for(int i = 0; i < PIN_NEW_LEN; i++) P.pin[i] = '0'; P.pin[PIN_NEW_LEN] = 0;
   P.draw = draw; P.on = true; P.running = true;
   clearButtonPending();
-  if(xTaskCreatePinnedToCore(prePinTask, "prepin", 3072, nullptr, 2, &g_prePinTaskH, 1) != pdPASS){ P.on = false; P.running = false; g_prePinTaskH = nullptr; }
+  // 11gs: 3072 -> 6144 bytes. Each press redraws the whole pad (ember, squares,
+  // smooth fonts) on this task; a stack overflow here would panic the KEY only
+  // when a press lands in the gap, which fits the rare crash. prePinStop logs
+  // how much was actually used.
+  if(xTaskCreatePinnedToCore(prePinTask, "prepin", 6144, nullptr, 2, &g_prePinTaskH, 1) != pdPASS){ P.on = false; P.running = false; g_prePinTaskH = nullptr; }
 }
 // Ends the gap. true when the pad was touched: pin, digit, armed and submitted
 // are the user's; false when nothing was pressed (start clean as before).
@@ -13356,9 +14593,13 @@ static bool prePinStop(char pin[9], int* digit, bool* armed, bool* submitted){
   if(!P.on && !P.running) return false;
   P.on = false;
   const uint32_t t0 = millis(); while(P.running && millis() - t0 < 200) vTaskDelay(1);
-  bool touched = P.digit != 0 || P.armed || P.submitted;
+  bool touched = P.digit != 0 || P.armed || P.submitted || P.autoAt;
   for(int i = 0; !touched && i < PIN_NEW_LEN; i++) if(P.pin[i] != '0') touched = true;
-  if(touched){ memcpy(pin, P.pin, 9); *digit = P.digit; *armed = P.armed; *submitted = P.submitted; }
+  LOG_BOOT("[PREPIN] real pad takes over: %lu press(es) in the gap%s, pad task stack %lu of 6144 bytes never used\n",
+           (unsigned long)P.presses, P.submitted ? ", PIN already confirmed" : "", (unsigned long)(P.running ? 0 : P.stackLeft));
+  bootMark(P.submitted ? "start-up until the real pad (PIN waiting)" : "start-up until the real pad");
+  if(g_doorChoice != DOOR_PASSKEY) g_bootT0 = 0;   // NOSTR and BITCOIN: their timing ends here; VAULT carries on to the open vault
+  if(touched){ memcpy(pin, P.pin, 9); *digit = P.digit; *armed = P.armed || P.autoAt != 0; *submitted = P.submitted; }   // 11gv: a sixth digit still in its wait counts as armed; each pad restarts the wait
   mbedtls_platform_zeroize(&P, sizeof P);
   return touched;
 }
@@ -13391,11 +14632,11 @@ void motionLockTick(){
 
   if(wallet.unlocked && accel.tickMotion()){
     clearKeyCache();
-    memset(wallet.seed,0,64);
+    fav_wipe(wallet.seed, 64);
     wallet.hasSeed=false;
     wallet.unlocked=false;
     UV_FORGET();
-    memset(pinBuf,0,sizeof(pinBuf));
+    fav_wipe(pinBuf, sizeof(pinBuf));
     for(int _i=0;_i<6;_i++) pinBuf[_i]='0'; pinBuf[6]=0;  // displayable '0's (not null)
     pinDigit=0; pinConfirm=false; pinModeNew=false; restoringKey=false;
     prevUnlocked=false;
@@ -13423,11 +14664,11 @@ void lockChordTick(){
   unsigned long w = millis();   // wait for release so the lifting fingers act on nothing
   while((btn1.stable == LOW || btn2.stable == LOW) && millis() - w < 3000){ esp_task_wdt_reset(); delay(10); }
   clearKeyCache();
-  memset(wallet.seed,0,64);
+  fav_wipe(wallet.seed, 64);
   wallet.hasSeed=false;
   wallet.unlocked=false;
   UV_FORGET();
-  memset(pinBuf,0,sizeof(pinBuf));
+  fav_wipe(pinBuf, sizeof(pinBuf));
   for(int _i=0;_i<6;_i++) pinBuf[_i]='0'; pinBuf[6]=0;
   pinDigit=0; pinConfirm=false; pinModeNew=false; restoringKey=false;
   clearButtonPending();
@@ -13465,7 +14706,7 @@ void remoteLockTick(){
     // Remote LOCK: drop to the PIN entry (lock) screen. Mirror the motion-lock
     // reset so PIN entry starts clean and any open submenu breaks out.
     pinDigit=0; pinConfirm=false; pinModeNew=false; restoringKey=false;
-    memset(pinBuf,0,sizeof(pinBuf));
+    fav_wipe(pinBuf, sizeof(pinBuf));
     for(int _i=0;_i<6;_i++) pinBuf[_i]='0'; pinBuf[6]=0;  // displayable '0's (not null)
     clearButtonPending();
     buzzerSignRequest();
@@ -14163,11 +15404,26 @@ void ebSignWorkingTick(){
   g_ebMarkOX = 96; g_ebMarkOY = 32;
 }
 void bunkerSignFlash(int kind);   // REMOTE page in-place burst (defined with dispBunkerStatus)
+// 11he (#52 bench, 30 Nov 2026): the success animation blocks the main loop
+// for about 1.9 s ([STALL] after every auto-sign), and bunker and app
+// requests wait behind it. When more signing work is already queued, the
+// KEY shows the finished frame at once (one push) with the usual beep, and
+// the caller's autoSignDoneAt timer takes it back to the home screen.
+static bool signWorkQueued(){
+  return (int32_t)(g_btbTaken - g_btbDone) > 0 || g_btbJobs > 0 ||
+         (g_nip46JobQ && uxQueueMessagesWaiting(g_nip46JobQ) > 0) || pendingAutoSign;
+}
 void dispSignSuccessFor(const char* title, const char* msg){
   g_signWorkingArmed = false;
   const int kind = g_signKind;
   if(currentState == ST_BUNKER_STATUS && bunkerActive){ bunkerSignFlash(kind); return; }   // 5 Oct 2026: no page change while listening
   char done[24]; snprintf(done, sizeof(done), "%s SIGNED", ebSignKindWord(kind));
+  if(signWorkQueued()){
+    buzzerOK();
+    ebSignFrame(title, done, msg, 1.0f, 1.0f, 255, C_EB_INK);   // the burst's last frame, no animation
+    LOG_BOOT("[UI] signed with more work queued: no animation\n");
+    return;
+  }
   const uint32_t ARC_MS = 320, BURST_MS = 600, HOLD_MS = 450, FADE_MS = 280;
   uint32_t t0 = millis(), el;
   // resolve from noise
@@ -14611,7 +15867,7 @@ void dispBunkerStatus(){
     for(int i=0;i<2;i++){
       int cx = MX + i*(cw+gap);
       bool sel = (bunkerStatusSel == i);
-      uint16_t accent = (i==0) ? C_EB_BRASS : C_PURPLE;
+      uint16_t accent = uiAcc((i==0) ? C_EB_BRASS : C_PURPLE);   // 11gn
       int icx, icy;
       uiGridTile(cx, y, cw, ch, sel, accent, (i==0) ? "FAVILLA" : "NOSTR APP", &icx, &icy);
       uint16_t icol = sel ? accent : C_EB_GREY;
@@ -14745,8 +16001,25 @@ void dispApprovalScroll(int scroll){
   uiTrackLabel("SIGNING", 120, y, C_EB_GREY);
   y += 20;
   fEndHard(); spr.loadFont(FONT_Archivo_Bold_28_full); spr.setTextColor(C_EB_INK);
-  if(spr.textWidth(approvalLine1) <= 216){ spr.drawString(approvalLine1, 120 - spr.textWidth(approvalLine1)/2, y); fEndHard(); y += 40; }
+  const bool hasSub = approvalSub[0][0] || approvalSub[1][0] || approvalSub[2][0];
+  if(spr.textWidth(approvalLine1) <= 216){ spr.drawString(approvalLine1, 120 - spr.textWidth(approvalLine1)/2, y); fEndHard(); y += hasSub ? 36 : 40; }
   else { fEndHard(); char up[48]; uiTrackLabel(uiUpper(approvalLine1, up, sizeof up), 120, y + 4, C_EB_BRASS, 2); y += 28; }
+
+  // 11hb: what the tags do, in the KEY's words, centred above the rule (the
+  // event's own text only ever starts below it). "+..." lines are brass.
+  if(hasSub){
+    fSet(F_BODY);
+    for(int i = 0; i < 3; i++){
+      if(!approvalSub[i][0]) continue;
+      char ln[64]; snprintf(ln, sizeof ln, "%s", approvalSub[i]);
+      for(size_t L = strlen(ln); L > 4 && spr.textWidth(ln) > 216; ){ L--; ln[L] = 0; if(L > 3) memcpy(ln + L - 3, "...", 3); }
+      spr.setTextColor(ln[0] == '+' ? C_EB_BRASS : C_EB_GREY);
+      spr.drawString(ln, 120 - spr.textWidth(ln)/2, y);
+      y += 16;
+    }
+    fEnd();
+    y += 6;
+  }
 
   // separator
   spr.drawFastHLine(x, y, contentW, C_EB_LINE); y += 12;
@@ -14754,6 +16027,15 @@ void dispApprovalScroll(int scroll){
   fSet(F_BODY); spr.setTextColor(C_FG);
   y = apvDrawWrapped(approvalBody, x, y, contentW, lineH);
   fEnd();
+  // 11hb: DETAILS, grey, after the text: kind, tag count, every tag.
+  if(approvalDetails && approvalDetails[0]){
+    y += 14;
+    uiTrackLabel("DETAILS", x + uiTrackWidth("DETAILS", 3) / 2, y, C_EB_GREY);
+    y += 20;
+    fSet(F_BODY); spr.setTextColor(C_EB_GREY);
+    y = apvDrawWrapped(approvalDetails, x, y, contentW, lineH);
+    fEnd();
+  }
   y += 8;
 
   // record content height for scroll clamping (mirror g_psbt_content_h)
@@ -15387,7 +16669,7 @@ public:
     for(int y=0;y<(int)qr.size;y++)
       for(int x=0;x<(int)qr.size;x++)
         if(qrcode_getModule(&qr,x,y))
-          s.fillRect(ox+x*sc, oy+y*sc, sc, sc, TFT_BLACK);
+          s.fillRect(ox+x*sc, oy+y*sc, sc, sc, C_QR_DARK);
 
     DISP_LOCK(); s.pushSprite(0,0); DISP_UNLOCK();
   }
@@ -15418,7 +16700,7 @@ public:
     s.fillRect(0,0,240,240,C_QR_WHITE);   // full-bleed quiet zone
     for(int y=0;y<(int)qr.size;y++)
       for(int x=0;x<(int)qr.size;x++)
-        if(qrcode_getModule(&qr,x,y)) s.fillRect(ox+x*sc,oy+y*sc,sc,sc,TFT_BLACK);
+        if(qrcode_getModule(&qr,x,y)) s.fillRect(ox+x*sc,oy+y*sc,sc,sc,C_QR_DARK);
     DISP_LOCK(); s.pushSprite(0,0); DISP_UNLOCK();
   }
 };
@@ -15923,9 +17205,10 @@ void subscribeOnConnect(WebSocketsClient& ws,const char* subId){
     // Use since=now-60 to catch recent requests but ignore old cached ones
     time_t nowT; time(&nowT);
     long since=(nowT>1700000000L)?(long)nowT-60:0;
-    char req[256];
-    snprintf(req,sizeof(req),"[\"REQ\",\"%s\",{\"kinds\":[24133],\"#p\":[\"%.64s\"],\"since\":%ld}]",subId,h,since);
-    ws.sendTXT(req);
+    // 11hf (#91): the Nostr key and every bunker key
+    String req = String("[\"REQ\",\"") + subId + "\",{\"kinds\":[24133],\"#p\":[" + bkPFilter() + "],\"since\":" + since + "}]";
+    (void)h;
+    ws.sendTXT(req.c_str());
     LOG_WS("[WS] Subscribed since=%ld\n",since);
   }
 }
@@ -17868,6 +19151,55 @@ bool enterOneWord(int word_num, int total_words, char* word_out){
 // nsec" in ONE list and presets the method here (0 words, 1 seed QR, 2 nsec),
 // so the restore flow skips its own method screen. -1 = ask (other callers).
 static int g_restoreMethodPreset = -1;
+
+// 11fp (26 Nov 2026): restore's NOSTR ACCOUNT page. Shows the npub these words
+// give on the standard NIP-06 path, the same four-line layout as the signer
+// image. YES keeps it, BACK abandons the restore. Holding UP for 5 s (no word,
+// no menu, on purpose) switches to the pre-Dec 2026 Favilla path, marked
+// "Before Dec 2026"; another 5 s hold switches back. On YES the chosen key is
+// left in priv/pub. Returns false on BACK.
+static void restoreNostrDraw(const uint8_t pub[32], bool old){
+  char np[100]; bech32Encode("npub", pub, 32, np);
+  fEnd(); spr.fillSprite(C_BG);
+  uiTrackLabel("NOSTR ACCOUNT", 120, 40, C_EB_GREY);
+  fEndHard(); fSet(F_BRAND_B14); spr.setTextColor(C_EB_BRASS);
+  const size_t n = strlen(np);
+  const size_t cut[5] = { 0, 16, 32, 48, n };   // "npub1" + 11, then 16, 16, the rest
+  for(int r = 0; r < 4; r++){
+    char t[20] = {0}; const size_t a = cut[r] < n ? cut[r] : n, b = cut[r + 1] < n ? cut[r + 1] : n;
+    memcpy(t, np + a, b - a);
+    spr.drawString(t, 120 - spr.textWidth(t) / 2, 62 + r * 24);
+  }
+  fEnd(); fEndHard(); spr.loadFont(FONT_Archivo_Regular_13);
+  if(old){ spr.setTextColor(C_EB_GREY); const char* t = "Before Dec 2026"; spr.drawString(t, 120 - spr.textWidth(t) / 2, 162); }
+  spr.setTextColor(C_EB_INK);
+  { const char* t = "Is this your account?"; spr.drawString(t, 120 - spr.textWidth(t) / 2, old ? 180 : 168); }
+  fEndHard();
+  uiCornerAnswers("BACK", "YES");
+  dispPush();
+}
+static bool restoreNostrPick(uint8_t priv[32], uint8_t pub[32], const uint8_t privOld[32], const uint8_t pubOld[32]){
+  bool old = false;
+  restoreNostrDraw(pub, false); clearButtonPending();
+  unsigned long since = millis();
+  for(;;){
+    btn1.poll(); btn2.poll(); btn3.poll(); btn4.poll(); esp_task_wdt_reset();
+    if(holdSince(btn3, since, 5000) >= 1.0f){
+      old = !old; since = millis();   // the next switch needs a fresh hold
+      restoreNostrDraw(old ? pubOld : pub, old);
+      LOG_KEY("[NOSTR] restore page: %s path\n", old ? "pre-Dec 2026 Favilla" : "standard NIP-06");
+    }
+    if(btn4.isPressed()){ LOG_KEY("[NOSTR] restore page: BACK, restore abandoned\n"); return false; }
+    if(btn2.isPressed()){
+      if(old){ memcpy(priv, privOld, 32); memcpy(pub, pubOld, 32); }
+      LOG_KEY("[NOSTR] restore: %s path kept\n", old ? "pre-Dec 2026 Favilla" : "standard NIP-06");
+      return true;
+    }
+    btn1.isPressed(); btn3.isPressed();
+    delay(10);
+  }
+}
+
 bool runRestoreFlow(int word_count, uint8_t* priv_out, uint8_t* pub_out){
   // Method selection as a proper highlighted-pill selector (scroll to choose,
   // ENTER to select, BACK to cancel). Replaces the old hold-BTN1-for-nsec
@@ -18197,13 +19529,19 @@ bool runRestoreFlow(int word_count, uint8_t* priv_out, uint8_t* pub_out){
   }
 
   dispEmberWorking("Restoring","DERIVING KEY",nullptr);
+  // 11fp (26 Nov 2026): both Nostr keys from the words, the standard NIP-06
+  // one and the pre-Dec 2026 Favilla one, then the owner sees the npub before
+  // anything is saved. The old one is reached only by holding UP for 5 s.
+  uint8_t pOld[32], pubOld[32];
+  struct OldWipe { uint8_t* a; uint8_t* b; ~OldWipe(){ fav_wipe(a, 32); fav_wipe(b, 32); } } _oldWipe{ pOld, pubOld };
   {
-    // Live spinner during NIP-06 derive. return false on any failure
+    // Live spinner during the derivation. return false on any failure
     // unwinds this scope (stopping the spinner) before returning from the fn.
     BgSpin _spin(C_EB_BRASS);
-    if(!nip06_derive(seed,priv_out)){ dispError("Derive failed");errorPause(); return false; }
-    if(!bip340_make_key(priv_out,pub_out)){ dispError("Key setup failed (E3)");errorPause(); return false; }
+    if(!nostr_key_from_seed(seed, false, priv_out) || !nostr_key_from_seed(seed, true, pOld)){ dispError("Derive failed");errorPause(); return false; }
+    if(!bip340_make_key(priv_out,pub_out) || !bip340_make_key(pOld,pubOld)){ dispError("Key setup failed (E3)");errorPause(); return false; }
   }
+  if(!restoreNostrPick(priv_out, pub_out, pOld, pubOld)) return false;   // BACK: the restore is abandoned, nothing saved
   keyIsNsecImport=false;
   // Stash the seed for the ST_PIN_ENTRY save step. We can't save now
   // because the new PIN (needed to encrypt) hasn't been chosen yet. The
@@ -18211,7 +19549,7 @@ bool runRestoreFlow(int word_count, uint8_t* priv_out, uint8_t* pub_out){
   // abort path (see calls to memset(pendingRestoreSeed,...)).
   memcpy(pendingRestoreSeed, seed, 64);
   pendingRestoreSeedValid = true;
-  memset(seed,0,sizeof(seed)); memset(mnemonic_in,0,sizeof(mnemonic_in));
+  fav_wipe(seed, sizeof(seed)); fav_wipe(mnemonic_in, sizeof(mnemonic_in));
   return true;
 }
 
@@ -18409,13 +19747,13 @@ void runOnboarding(){
           delay(200);
         }
       }
-      memset(pinBuf,0,sizeof(pinBuf)); pinDigit=0; pinConfirm=false;
+      fav_wipe(pinBuf, sizeof(pinBuf)); pinDigit=0; pinConfirm=false;
       pinModeNew=true; restoringKey=false; prefer24Words=true;
       // Two-door: begin the 4-phase PIN capture (daily set/confirm, spend
       // set/confirm). Clear captured-PIN buffers so a re-entered onboarding
       // never inherits stale digits.
       pinPhase=PINPHASE_DAILY_SET; spendExplainerShown=false;
-      memset(dailyPinBuf,0,sizeof(dailyPinBuf)); memset(spendPinBuf,0,sizeof(spendPinBuf)); memset(passkeyPinBuf,0,sizeof(passkeyPinBuf));
+      fav_wipe(dailyPinBuf, sizeof(dailyPinBuf)); fav_wipe(spendPinBuf, sizeof(spendPinBuf)); fav_wipe(passkeyPinBuf, sizeof(passkeyPinBuf));
       clearButtonPending();
       nextState=ST_PIN_ENTRY;
       return;
@@ -18468,11 +19806,11 @@ void runOnboarding(){
     if(runRestoreFlow(rwc,rpriv,rpub)){
       memcpy(pendingRestoreKey,rpriv,32);
       memcpy(wallet.pub,rpub,32);
-      memset(wallet.priv,0,32);
+      fav_wipe(wallet.priv, 32);
       wallet.exists=false; wallet.unlocked=false; UV_FORGET();
-      memset(pinBuf,0,sizeof(pinBuf)); pinDigit=0; pinConfirm=false; pinModeNew=true; restoringKey=true;
+      fav_wipe(pinBuf, sizeof(pinBuf)); pinDigit=0; pinConfirm=false; pinModeNew=true; restoringKey=true;
       pinPhase=PINPHASE_DAILY_SET; spendExplainerShown=false;
-      memset(dailyPinBuf,0,sizeof(dailyPinBuf)); memset(spendPinBuf,0,sizeof(spendPinBuf)); memset(passkeyPinBuf,0,sizeof(passkeyPinBuf));
+      fav_wipe(dailyPinBuf, sizeof(dailyPinBuf)); fav_wipe(spendPinBuf, sizeof(spendPinBuf)); fav_wipe(passkeyPinBuf, sizeof(passkeyPinBuf));
       clearButtonPending();
       nextState=ST_PIN_ENTRY;
       return;
@@ -18538,6 +19876,7 @@ static void quircScanDestroy(){
 #ifdef FAVILLA_BENCH_PROBES
 #include "rce_sim.h"         // 19 Oct 2026: Settings > Device > RCE sim (bench env only)
 #include "ram_test.h"        // 19 Oct 2026: Settings > Device > RAM test (bench env only)
+#include "memscan.h"        // 11fk (issue #77): mem scan <words> (bench env only)
 #endif
 bool qrScanOnce(){
   // 10q: the scan record. One call = one grab (+ decode + preview).
@@ -19073,10 +20412,11 @@ void apiAddCORS(){
 // (deleteSlot), the PIN recovery wipe and the PIN-less recovery wipe. Never
 // from inside an HTTP handler (it zeroes the session keys that seal replies).
 static bool (*g_appForgetAllHook)() = nullptr;   // 11ah: ag::forgetAll (ble_app.inc, included later), set by its Reg
-void wipeWalletLinkedState(){
-#ifdef FAVILLA_PASSKEY_DOOR
-  pkFailsClear();   // 30 Oct 2026: the passkey PIN's count goes with the wallet
-#endif
+// Every phone, app and remote app the KEY knows: the Bluetooth bonds (with a
+// new Bluetooth address and name), the paired app installs, the trusted
+// phones and their live sessions, the bunker (NIP-46) pairings and the NWC
+// string. Part of every wipe, and (11fs) run again as each new wallet is born.
+void forgetLinkedDevices(){
   // 11ah (issue #22): the Bluetooth bonds and the paired app installs go too.
   // Until now a wipe kept both and regenerated the pairing identity under
   // them, so the next wallet's phone was half paired three different ways.
@@ -19089,12 +20429,38 @@ void wipeWalletLinkedState(){
   fsec::phonesClearAll();      // trusted phones + any half-finished pairing
   fsec::sessionsWipeAll();     // live sealed sessions
   { Preferences p; if(p.begin("bpair", false, NVSPART_SEC)){ p.clear(); p.end(); } }
-  { Preferences p; if(p.begin("coinmem", false, NVSPART_SEC)){ p.clear(); p.end(); } }   // 23 Nov 2026 (#57): coin memory goes with the wallet
   memset(bpTokens, 0, sizeof(bpTokens));
   memset(bpClients, 0, sizeof(bpClients));
+  memset(g_bk, 0, sizeof(g_bk)); bkForget();   // 11hf: the bunker keys went with the namespace
   ecdhCacheClear();
   memset(bpGrace, 0, sizeof(bpGrace));
   { Preferences p; if(p.begin("nwc", false, NVSPART_SEC)){ p.clear(); p.end(); } }
+}
+// 11fs (26 Nov 2026, the pair-twice bench): a new wallet starts knowing no
+// phone, whichever way the KEY reached onboarding. The wipe paths already did
+// this; a KEY whose G0 was erased (readout lock undone, or reflashed) came to
+// onboarding without a wipe, kept the old wallet's phones and Bluetooth name,
+// and the first PAIR A PHONE after setup got no connection. Called once the
+// new wallet's SE generation is taken (11ft: not before, so a refused
+// generation forgets nothing), on both routes (new words and restore).
+// Nothing onboarding itself sets is touched.
+void forgetLinkedDevicesForNewWallet(){
+#if defined(FAVILLA_FIDO_PROBE) && defined(FAVILLA_BLE_KBD)
+  const int bonds = blek::peersCount();
+  const int apps = blek::s_appCount ? blek::s_appCount() : 0;
+#else
+  const int bonds = 0, apps = 0;
+#endif
+  forgetLinkedDevices();
+  LOG_BOOT("[ONBOARD] new wallet: every phone forgotten (%d Bluetooth, %d app installs were left from before)\n", bonds, apps);
+  (void)bonds; (void)apps;   // release builds log nothing
+}
+void wipeWalletLinkedState(){
+#ifdef FAVILLA_PASSKEY_DOOR
+  pkFailsClear();   // 30 Oct 2026: the passkey PIN's count goes with the wallet
+#endif
+  forgetLinkedDevices();
+  { Preferences p; if(p.begin("coinmem", false, NVSPART_SEC)){ p.clear(); p.end(); } }   // 23 Nov 2026 (#57): coin memory goes with the wallet
   favilla::mode_btc_value_erase();
 #ifdef FAVILLA_PK_RESTORABLE
   { Preferences p; if (p.begin("pkr", false)) { p.clear(); p.end(); } }   // the one-time warning is asked again for the next wallet
@@ -19193,28 +20559,30 @@ void dispSasConfirm(const char* code){ dispSasConfirmPct(code, 0.0f, 90); }
 // key is pinned client-side, so the security is PHYSICAL PRESENCE. Approve is a
 // deliberate LONG-PRESS on ENTER (a reflexive tap can't consent); BACK declines.
 // Green hold bar fills as ENTER is held.
-void dispReconnectApprove(float pct){
-  // 7 Oct 2026 (Entropy Ember): holding ENTER RESOLVES the ember (noise -> lit);
-  // when it is whole the caller fires the burst. Let go and it scatters again.
-  if(pct < 0.0f) pct = 0.0f; if(pct > 1.0f) pct = 1.0f;
+static HoldBar g_rcHold;
+static uint32_t g_rcFullAt = 0;
+static bool g_rcDrawn = false;
+static void dispReconnectApproveFull(){
   spr.fillSprite(C_BG);
   uiHeader("CONNECTION", C_EB_BRASS);
-  g_ebMarkOX = 96; g_ebMarkOY = 44;
-  g_pinMark = { pct, 0.0f, 255, false, 0 };
-  ebMarkDraw(g_pinMark);
-  pinDrawLabel(pct > 0.02f ? "APPROVING" : "APPROVE PHONE?", 104, pct > 0.02f ? C_EB_INK : C_EB_GREY);
-  fSet(F_BODY); spr.setTextColor(C_MUTED);
-  fDrawCentre("A paired phone wants", 120, 132);
-  fDrawCentre("to start a session.", 120, 149); fEnd();
-  // Two lines of instruction: the action in brass, the way out in grey.
-  spr.drawFastHLine(24, 178, 192, C_EB_LINE);
-  fSet(F_BODY); spr.setTextColor(C_EB_BRASS);
-  fDrawCentre("Hold ENTER to approve", 120, 188); fEnd();
-  fSet(F_BODY); spr.setTextColor(C_EB_GREY);
-  fDrawCentre("BACK to decline", 120, 210); fEnd();
-  g_ebMarkOX = 96; g_ebMarkOY = 32;
+  fEndHard(); spr.loadFont(FONT_Archivo_Bold_28_full); spr.setTextColor(C_EB_INK);
+  { const char* t = "Paired phone"; spr.drawString(t, 120 - spr.textWidth(t) / 2, 72); }
+  fEndHard();
+  fSet(F_BODY); spr.setTextColor(C_EB_GREY); fDrawCentre("wants to start a session.", 120, 114); fEnd();
+  uiHoldFooter("HOLD ENTER TO APPROVE", "BACK declines", 0.0f);
   dispPush();
+  holdBarDrawn(g_rcHold); g_rcFullAt = millis();
 }
+// 11hd (Josh, 30 Nov 2026): the sign screen's hold bar, not the ember. The
+// whole screen is drawn when the question comes up, and again each half
+// second while ENTER is up (this runs inside submenus too, whose own repaints
+// it has to cover); while ENTER is held only the bar moves.
+void dispReconnectApprove(float pct){
+  if(!g_rcDrawn){ holdBarBegin(g_rcHold, "HOLD ENTER TO APPROVE", C_EB_BRASS); g_rcDrawn = true; dispReconnectApproveFull(); }
+  else if(pct <= 0.0f && millis() - g_rcFullAt > 500) dispReconnectApproveFull();
+  holdBarTick(g_rcHold, pct, "BACK declines", "Let go to stop");
+}
+static void dispReconnectApproveEnd(const char* how){ if(g_rcDrawn){ holdBarLog(g_rcHold, "reconnect", how); g_rcDrawn = false; } }
 
 
 // ── Non-blocking state for reconnect approve ────────────────────────────────
@@ -19241,6 +20609,7 @@ void sasConfirmTick(){
       clearButtonPending();
       btn2.resetHold(); btn4.resetHold();
       g_rcApprove = {true, true, false, -1.0f};
+      g_rcDrawn = false;   // 11hd: a fresh screen and count
       dispReconnectApprove(0.0f);
       return;                        // return now — web server can tick
     }
@@ -19254,6 +20623,7 @@ void sasConfirmTick(){
     bool approve = (pct >= 1.0f);
 
     if(approve || decline || timeout){
+      dispReconnectApproveEnd(approve ? "approved" : timeout ? "timed out" : "declined");
       fsec::sasResolve(approve);
       clearButtonPending();
       g_rcApprove = {};
@@ -19269,10 +20639,9 @@ void sasConfirmTick(){
       return;
     }
 
-    // Bug fix: always redraw the approve screen on every tick so it overwrites
-    // any menu repaint that loop()/runStateMachine() did before this call.
-    // The 2% progress gate was an efficiency opt that caused the menu to show
-    // through. At loop() speeds the constant repaint is invisible to the user.
+    // Bug fix: the menu used to show through when this screen was gated on
+    // progress. 11hd: dispReconnectApprove redraws the whole screen each half
+    // second while ENTER is up and moves only the bar while it is held.
     dispReconnectApprove(pct);
     g_rcApprove.lastPct = pct;
     return;                          // return — web server gets to tick
@@ -19336,6 +20705,28 @@ static void runLockChordMenu(){
         g_lockChordOn = (sel == 1); saveLockChord();
         dispSuccessFor(sel==1 ? "Shortcut on" : "Shortcut off",
                        sel==1 ? "ENTER + DOWN locks" : "No button shortcut", C_EB_BRASS);
+        return;
+      }
+      delay(10);
+    }
+  }
+}
+// 11fz: Settings > Security > Reading limit, on or off (on by default).
+static void runReadLimitMenu(){
+  int sel = g_readLimitOn ? 1 : 0;
+  while(true){
+    secToggleDraw("READING LIMIT", sel, "Apps read without a limit", "Ask past 100 in 10 minutes",
+                  "Each app is counted alone.",
+                  "Allowing gives 10 minutes.",
+                  "Refusing stops it 10 minutes.");
+    while(true){
+      pumpInputs(); btn4.poll();
+      if(btn4.isPressed()) return;                        // BACK, no change
+      if(btn1.isPressed() || btn3.isPressed()){ sel ^= 1; break; }
+      if(btn2.isPressed()){
+        g_readLimitOn = (sel == 1); saveReadLimit(); readMeterReset();
+        dispSuccessFor(sel==1 ? "Limit on" : "Limit off",
+                       sel==1 ? "Asks past 100 in 10 min" : "Apps read without a limit", C_EB_BRASS);
         return;
       }
       delay(10);
@@ -19438,21 +20829,66 @@ void handleApiDmCacheKey(){
   // same derivation this handler used to run here, so existing caches still
   // decrypt. HKDF is one-way, so the returned key exposes nothing about the
   // scalar, and the scalar itself never comes to this processor.
+  // 11fu (#78): a wallet with the DM key never uses the G0 route: its cache
+  // opens with the SE's answer (/api/dm/answer). Only a wallet set up before
+  // 11fu (no DM key) still gets the G0's key here, until it is set up again.
+  { bool dm; I2C_LOCK(); dm = favilla::se_dm_key_exists(); I2C_UNLOCK();
+    if(dm){ fsec::apiSend(410,"{\"error\":\"Use /api/dm/answer\",\"answer\":true}"); return; } }
   uint8_t cacheKey[32];
   if(!g0_get_cache_key(cacheKey)){
     // No Nostr key (G0 absent / no session / not provisioned) — fail closed;
     // the PWA treats a non-200 as "cache key not available yet" and skips caching.
-    memset(cacheKey, 0, sizeof(cacheKey));
+    fav_wipe(cacheKey, sizeof(cacheKey));
     fsec::apiSend(409,"{\"error\":\"No Nostr key\"}");
     return;
   }
 
   char hexKey[65];
   toHex(cacheKey, 32, hexKey);
-  memset(cacheKey, 0, sizeof(cacheKey));
+  fav_wipe(cacheKey, sizeof(cacheKey));
 
   fsec::apiSend(200, String("{\"cache_key\":\"") + hexKey + "\"}");
-  memset(hexKey, 0, sizeof(hexKey));
+  fav_wipe(hexKey, sizeof(hexKey));
+}
+
+// ── 11fu (26 Nov 2026, issue #78): the DM cache answer ─────────────────────
+// The phone keeps its DM cache under a random key of its own, wrapped by the
+// KEY's answer to a challenge it stores beside it. To open the cache it sends
+// that challenge; the SE encrypts it with the DM key (made from the Nostr key
+// at setup, so restorable) and this returns the hash of that. The phone then
+// re-wraps under a fresh challenge, so an answer seen once is spent. The G0
+// is not asked. Paired page, sealed channel, unlocked KEY (the SE also refuses
+// once the daily session is closed by a lock).
+// POST {"c":"<64 hex>"} -> {"a":"<64 hex>"}; 404 {"answer":false} on a wallet
+// set up before 11fu (the page then uses /api/dm/cache-key).
+void handleApiDmAnswer(){
+  apiAddCORS();
+  if(!fsec::apiCheckAuth2()){ fsec::apiSend(401,"{\"error\":\"Unauthorized\"}"); return; }
+  if(!fsec::apiReqSealed()){ fsec::apiSend(403,"{\"error\":\"Requires the encrypted session channel\"}"); return; }
+  if(!wallet.unlocked){ fsec::apiSend(403,"{\"error\":\"Locked\"}"); return; }
+  String body = fsec::apiReadBody();
+  const int k = body.indexOf("\"c\":\"");
+  uint8_t chal[32]; bool ok = k >= 0 && body.length() >= (unsigned)(k + 5 + 64 + 1) && body[k + 5 + 64] == '"';
+  for(int i = 0; ok && i < 64; i++){
+    const char c = body[k + 5 + i]; int v = (c >= '0' && c <= '9') ? c - '0' : (c >= 'a' && c <= 'f') ? c - 'a' + 10 : (c >= 'A' && c <= 'F') ? c - 'A' + 10 : -1;
+    if(v < 0) ok = false; else if(i & 1) chal[i / 2] |= (uint8_t)v; else chal[i / 2] = (uint8_t)(v << 4);
+  }
+  body = String();
+  if(!ok){ fsec::apiSend(400,"{\"error\":\"bad challenge\"}"); return; }
+  uint8_t ans[32]; bool have, got = false;
+  I2C_LOCK();
+  have = favilla::se_dm_key_exists();
+  if(have) got = favilla::se_dm_answer(chal, ans);
+  I2C_UNLOCK();
+  fav_wipe(chal, sizeof chal);
+  if(!have){ fav_wipe(ans, sizeof ans); fsec::apiSend(404,"{\"error\":\"No DM key on this wallet\",\"answer\":false}"); return; }
+  if(!got){ fav_wipe(ans, sizeof ans); LOG_BOOT("[DM] cache answer refused by the SE (no daily session?)\n"); fsec::apiSend(409,"{\"error\":\"The KEY could not answer\"}"); return; }
+  char out[80]; int o = snprintf(out, sizeof out, "{\"a\":\"");
+  for(int i = 0; i < 32; i++) o += snprintf(out + o, sizeof out - o, "%02x", ans[i]);
+  snprintf(out + o, sizeof out - o, "\"}");
+  fav_wipe(ans, sizeof ans);
+  fsec::apiSend(200, out);
+  fav_wipe(out, sizeof out);
 }
 
 // ── 11ee (24 Nov 2026): a TURN login for calls, for genuine KEYs only ───────
@@ -19633,7 +21069,7 @@ void handleApiUnlock(){
   // remote spend path). Flag seed existence for watch-only/xpub routing.
   if (favilla::seed_is_provisioned()) {
     wallet.hasSeed = true;        // wrapped seed exists; not resident
-    memset(wallet.seed, 0, 64);   // never hold the seed on a daily unlock
+    fav_wipe(wallet.seed, 64);   // never hold the seed on a daily unlock
     LOG_KEY("[API] Door 1: Nostr + watch-only; seed NOT loaded (spend-bound)\n");
   } else {
     wallet.hasSeed = false;
@@ -19663,10 +21099,10 @@ void handleApiLock(){
   apiAddCORS();
   if(!fsec::apiCheckAuth2()){fsec::apiSend(401,"{\"error\":\"Unauthorized\"}");return;}
   clearKeyCache();
-  memset(pinBuf,0,sizeof(pinBuf));
+  fav_wipe(pinBuf, sizeof(pinBuf));
   // Zeroise the BIP-39 seed alongside the Nostr key — both are equally
   // sensitive (the seed actually derives more, including the Nostr key).
-  memset(wallet.seed, 0, 64);
+  fav_wipe(wallet.seed, 64);
   wallet.hasSeed = false;
   wallet.unlocked=false;
   UV_FORGET();
@@ -19696,7 +21132,7 @@ void handleApiSigDirect(){
   const char* idHex = doc["id"]|"";
   int evKind = doc["kind"]|1;
   if(strlen(idHex)!=64){fsec::apiSend(400,"{\"error\":\"id must be 64 hex chars\"}");return;}
-  if(!signingModeAutoApprove(evKind)){
+  if(!signingModeAutoApproveHash(evKind)){   // 11ev (#76): the kind is the client's word
     fsec::apiSend(403,"{\"error\":\"Manual approval required — use /api/sign\"}");
     return;
   }
@@ -19769,11 +21205,14 @@ void handleApiNip44Decrypt() {
     fsec::apiSend(403, "{\"error\":\"Keys locked\"}");
     pwrIdle(); return;
   }
-  if (!readGateOpen()) {   // 11au: Manual mode asks before reading
-    if (readGateRefusedRecently()) { fsec::apiSend(403, "{\"error\":\"Reading refused on the KEY\"}"); pwrIdle(); return; }
-    readGateAsk("Your phone", false);
-    fsec::apiSend(202, "{\"status\":\"read-approval\",\"retry_ms\":1500}");
-    pwrIdle(); return;
+  {   // 11au: Manual mode asks before reading; 11fz: so does the reading limit
+    int rc = readCheck(READ_PHONE);
+    if (rc == READ_NO) { fsec::apiSend(403, "{\"error\":\"Reading refused on the KEY\"}"); pwrIdle(); return; }
+    if (rc == READ_ASK) {
+      readGateAsk("Your phone", false, readAskFor(READ_PHONE));
+      fsec::apiSend(202, "{\"status\":\"read-approval\",\"retry_ms\":1500}");
+      pwrIdle(); return;
+    }
   }
 
   // Body: {their_pubkey: "<64hex>", ciphertext: "<NIP-04 or NIP-44 encoded>"}
@@ -20094,9 +21533,26 @@ void handleApiNip17SealBuild() {
              "DM to %s", sealBuildRecipShort);
   } else {
     // Manual approval — engage the device approval flow
-    pendingApproval = true;
-    snprintf(approvalLine1, sizeof(approvalLine1), "DM (encrypted)");
+    // 11hb: the screen shows the message itself and who it goes to. Until now
+    // this path set only the title, so the body still held the PREVIOUS sign
+    // request's text (or nothing) under "DM (encrypted)".
+    approvalExtrasClear();
+    approvalBody[0] = 0;
+    g_approval_scroll = 0;
+    g_signKind = 13;
+    snprintf(approvalLine1, sizeof(approvalLine1), "Private message");
     snprintf(approvalLine2, sizeof(approvalLine2), "to %s", sealBuildRecipShort);
+    if(!apvShortBech("npub", recipientHex, approvalSub[0] + 3, sizeof approvalSub[0] - 3)) snprintf(approvalSub[0] + 3, sizeof approvalSub[0] - 3, "%s", sealBuildRecipShort);
+    memcpy(approvalSub[0], "to ", 3);
+    {
+      JsonDocument rdoc;
+      if(deserializeJson(rdoc, sealBuildRumor) == DeserializationError::Ok){
+        const char* c = rdoc["content"] | "";
+        if(c[0]) apvAppendContent(c); else approvalBodyAppend("(no text)");
+        char h[48]; int n = rdoc["tags"].size(); snprintf(h, sizeof h, "Kind %d message, %d tag%s", (int)(rdoc["kind"] | 14), n, n == 1 ? "" : "s");
+        approvalDetailsAppend(h);
+      } else approvalBodyAppend("(the message could not be read)");
+    }
     lastActivity = millis();
     buzzerSignRequest();
   }
@@ -20174,11 +21630,14 @@ void handleApiNip17WrapDecrypt() {
     fsec::apiSend(403, "{\"error\":\"Keys locked\"}");
     return;
   }
-  if (!readGateOpen()) {   // 11au: Manual mode asks before reading
-    if (readGateRefusedRecently()) { fsec::apiSend(403, "{\"error\":\"Reading refused on the KEY\"}"); return; }
-    readGateAsk("Your phone", false);
-    fsec::apiSend(202, "{\"status\":\"read-approval\",\"retry_ms\":1500}");
-    return;
+  {   // 11au: Manual mode asks before reading; 11fz: so does the reading limit
+    int rc = readCheck(READ_PHONE);
+    if (rc == READ_NO) { fsec::apiSend(403, "{\"error\":\"Reading refused on the KEY\"}"); return; }
+    if (rc == READ_ASK) {
+      readGateAsk("Your phone", false, readAskFor(READ_PHONE));
+      fsec::apiSend(202, "{\"status\":\"read-approval\",\"retry_ms\":1500}");
+      return;
+    }
   }
   if (wrapDecryptPending) {
     // 10 Oct 2026: a finished result the phone never collected (its poll timed
@@ -20447,6 +21906,7 @@ void handleApiSignHash(){
   g_signKind = evKind;   // carry kind to the contextual success icon
   approvalLine1[0] = 0;
   approvalLine2[0] = 0;
+  approvalExtrasClear();
   snprintf(approvalLine1, sizeof(approvalLine1), "Hash only");
   const char* kindName = evKind == 3 ? "contact list" : evKind == 0 ? "profile update" : evKind == 1 ? "note"
                        : evKind == 30023 ? "long-form post" : "event";
@@ -20463,7 +21923,7 @@ void handleApiSignHash(){
     snprintf(b, sizeof(b), "\n\nid %.16s...", preId); approvalBodyAppend(b);
   }
 
-  if (signingModeAutoApprove(evKind)) {
+  if (signingModeAutoApproveHash(evKind)) {   // 11ev (#76): the kind is the client's word
     // Auto-sign path — sign the hash directly, no approval screen needed.
     iosSignPending = true;
     uint8_t msg[32];
@@ -20663,7 +22123,7 @@ void handleApiBunkerMint(){
 void handleApiBunkerPairings(){
   if(!apiBunkerGate()) return;
   int pending = 0; for(int i = 0; i < BP_TOK_MAX; i++) if(bpTokens[i].secretHex[0] && !bpTokens[i].consumed && bpTokens[i].role == BP_ROLE_SLAVE) pending++;
-  String resp = String("{\"active\":") + ((bunkerActive || btbOn()) ? "true" : "false") + ",\"pending\":" + pending + ",\"pairings\":" + bpPairingsJson() + "}";
+  String resp = String("{\"active\":") + ((bunkerActive || btbOn()) ? "true" : "false") + ",\"pending\":" + pending + ",\"pairings\":" + bpPairingsJson() + ",\"waiting\":" + bpWaitingJson() + "}";   // 11hy: waiting links
   fsec::apiSend(200, resp);
 }
 void handleApiBunkerRevoke(){
@@ -20675,6 +22135,34 @@ void handleApiBunkerRevoke(){
   bool ok = bpRevokeSlaveByPubkey(pk);   // slaves only: a master is never revoked remotely
   if(ok){ bunkerSetBanner("Revoked pairing"); LOG_NIP46("[BPAIR] local revoke %.12s\n", pk); }
   fsec::apiSend(ok ? 200 : 404, ok ? "{\"ok\":true}" : "{\"error\":\"Not a slave pairing\"}");
+}
+// 11hx (3 Dec 2026): messages on or off for one paired app. Body
+// {"pubkey":<64 hex>,"on":true|false}. Same gates as revoke (sealed channel,
+// unlocked). Off: the KEY answers that app's encrypt, decrypt and unwrap
+// requests with an error; it can still sign.
+// 11hy (3 Dec 2026): cancel a waiting link. Body {"id":<12 hex from "waiting">}.
+void handleApiBunkerCancel(){
+  if(!apiBunkerGate()) return;
+  String body = fsec::apiReadBody();
+  JsonDocument d; deserializeJson(d, body);
+  const char* id = d["id"].as<const char*>();
+  if(!id || strlen(id) != 12){ fsec::apiSend(400,"{\"error\":\"id required\"}"); return; }
+  const bool ok = bpCancelWaiting(id);
+  if(ok) LOG_NIP46("[BPAIR] waiting link %s cancelled\n", id);
+  fsec::apiSend(ok ? 200 : 404, ok ? "{\"ok\":true}" : "{\"error\":\"No waiting link with that id\"}");
+}
+void handleApiBunkerDms(){
+  if(!apiBunkerGate()) return;
+  String body = fsec::apiReadBody();
+  JsonDocument d; deserializeJson(d, body);
+  const char* pk = d["pubkey"].as<const char*>();
+  if(!pk || strlen(pk) != 64 || !d["on"].is<bool>()){ fsec::apiSend(400,"{\"error\":\"pubkey and on required\"}"); return; }
+  const int i = bpClientFind(pk);
+  if(i < 0 || bpClients[i].role != BP_ROLE_SLAVE){ fsec::apiSend(404,"{\"error\":\"Not a paired app\"}"); return; }
+  const bool on = d["on"].as<bool>();
+  if(!bpDmSet(pk, !on)){ fsec::apiSend(500,"{\"error\":\"Could not save\"}"); return; }
+  LOG_NIP46("[BPAIR] messages %s for %.12s (%s)\n", on ? "on" : "off", pk, bpClients[i].label);
+  fsec::apiSend(200, on ? "{\"ok\":true,\"dms\":true}" : "{\"ok\":true,\"dms\":false}");
 }
 
 void handleApiNwcGet(){
@@ -20807,7 +22295,7 @@ static void pwaGrowSend(NetworkClient& c){
 // after the window raise) always arrived. This writes with send(MSG_DONTWAIT)
 // and polls every 5 ms instead of waiting on select(), allows 30 s without
 // progress, and logs the longest gap so the bench shows which side stalls.
-static void bigSendP(int code, const char* type, const uint8_t* p, size_t len, const char* tag){
+static void bigSendP(int code, const char* type, const uint8_t* p, size_t len, const char* tag, volatile uint32_t* prog = nullptr){
   camServer.setContentLength(len);
   camServer.send(code, type, "");               // status line + headers, Content-Length = len
   NetworkClient c = camServer.client();
@@ -20817,7 +22305,7 @@ static void bigSendP(int code, const char* type, const uint8_t* p, size_t len, c
   while(done < len){
     size_t n = len - done; if(n > 8192) n = 8192;
     int r = ::send(fd, p + done, n, MSG_DONTWAIT);
-    if(r > 0){ uint32_t now = millis(), gap = now - lastProg; if(gap > maxGap) maxGap = gap; lastProg = now; done += (size_t)r; continue; }
+    if(r > 0){ uint32_t now = millis(), gap = now - lastProg; if(gap > maxGap) maxGap = gap; lastProg = now; done += (size_t)r; if(prog) *prog = (uint32_t)done; continue; }
     if(r < 0 && errno != EAGAIN && errno != EWOULDBLOCK){ err = errno; break; }
     if(millis() - lastProg > 30000UL){ err = -1; break; }
     waits++; vTaskDelay(pdMS_TO_TICKS(5));
@@ -20889,7 +22377,9 @@ void handleRoot(){
   pwrBoostHold(30000);   // 3 Nov 2026: 850 KB took 9.2 s at 80 MHz (the 10 s send limit is close); full speed for the copy + TCP work
   httpIo.sendHeader("Content-Encoding","gzip");
   { NetworkClient c = camServer.client(); pwaGrowSend(c); }   // 8z: 11 segments in flight, not 4
-  bigSendP(200,"text/html",(const uint8_t*)PWA_HTML_GZ,PWA_HTML_GZ_LEN,"PWA shell");
+  g_shellLen = PWA_HTML_GZ_LEN; g_shellSent = 0; g_shellEndAt = 0; g_shellStartAt = millis() | 1;   // 11ew: the pairing page shows the download
+  bigSendP(200,"text/html",(const uint8_t*)PWA_HTML_GZ,PWA_HTML_GZ_LEN,"PWA shell",&g_shellSent);
+  g_shellEndAt = millis() | 1;
   g_bigSendUntil = 0; pwrHoldEnd();
 }
 
@@ -21009,9 +22499,15 @@ void apiServerBegin_register(){
   apiOn("/api/bunker/pairings",HTTP_OPTIONS,handleApiOptions);
   apiOn("/api/bunker/revoke",HTTP_POST,handleApiBunkerRevoke);
   apiOn("/api/bunker/revoke",HTTP_OPTIONS,handleApiOptions);
+  apiOn("/api/bunker/dms",HTTP_POST,handleApiBunkerDms);           // 11hx
+  apiOn("/api/bunker/cancel",HTTP_POST,handleApiBunkerCancel);     // 11hy
+  apiOn("/api/bunker/cancel",HTTP_OPTIONS,handleApiOptions);
+  apiOn("/api/bunker/dms",HTTP_OPTIONS,handleApiOptions);
   apiOn("/api/unlock",HTTP_POST,handleApiUnlock);
   apiOn("/api/dm/cache-key",HTTP_GET,handleApiDmCacheKey);
   apiOn("/api/dm/cache-key",HTTP_OPTIONS,handleApiOptions);
+  apiOn("/api/dm/answer",HTTP_POST,handleApiDmAnswer);          // 11fu (#78)
+  apiOn("/api/dm/answer",HTTP_OPTIONS,handleApiOptions);
   apiOn("/api/turn/sign",HTTP_POST,handleApiTurnSign);      // 11ee: a TURN login for calls, genuine KEYs only
   apiOn("/api/turn/sign",HTTP_OPTIONS,handleApiOptions);
   apiOn("/api/lock",HTTP_POST,handleApiLock);
@@ -21850,7 +23346,7 @@ void autoNetCancel(){
 // sees the new state right away. dispMenu() if we're on the main menu,
 // otherwise just the status bar strip.
 static void autoNetRefreshUI(){
-  if(currentState == ST_MENU && nextState == ST_MENU && millis() >= blockingMenuScreenUntil){
+  if(currentState == ST_MENU && nextState == ST_MENU && !msPending(blockingMenuScreenUntil)){   // 11gv: wrap-safe
     // Only repaint the home grid if we're actually settled on ST_MENU. If a
     // transition is pending (e.g. just left the Nostr menu via REMOTE, heading
     // to ST_BUNKER_STATUS), a relay/network event firing here would otherwise
@@ -23052,6 +24548,7 @@ void offerWifiSetup(){
     Preferences p; p.begin("device", false, NVSPART_SEC);
     p.putBool("provision",true);
     p.end();
+    nbtSave(false);   // 11fr (bench 26 Nov): a NOSTR Bluetooth life left from before the wipe made the next boot air-gap, and the guard refused WiFi setup
     spr.fillSprite(C_BG);
     uiTrackLabel("CONNECT", 120, 14, C_EB_GREY);
     ebMarkSmall(101, 40, 6, 2);
@@ -23066,6 +24563,7 @@ void offerWifiSetup(){
   // Skip → run offline for now. Commit OFFLINE so boot is deterministic and the
   // first-boot mode prompt doesn't fire; the user can switch modes in Settings.
   saveDeviceMode(MODE_OFFLINE);
+  nbtSave(false);   // 11fr: offline means offline, not a Bluetooth life left from before the wipe
 }
 
 // ── WiFi setup screens (29 Oct 2026, Emberwill page language) ───────────────
@@ -23094,7 +24592,7 @@ static void apDrawSetup(bool joined){
       spr.fillRoundRect(ox-BORDER, oy-BORDER, dim+BORDER*2, dim+BORDER*2, 6, C_QR_WHITE);
       for(int y=0; y<(int)qr.size; y++)
         for(int x=0; x<(int)qr.size; x++)
-          if(qrcode_getModule(&qr,x,y)) spr.fillRect(ox+x*sc, oy+y*sc, sc, sc, TFT_BLACK);
+          if(qrcode_getModule(&qr,x,y)) spr.fillRect(ox+x*sc, oy+y*sc, sc, sc, C_QR_DARK);
     }
     uiTrackLabel("SCAN WITH YOUR PHONE", 120, 146, C_EB_BRASS);
     apUseFont(FONT_Archivo_Regular_13); spr.setTextColor(C_EB_GREY);
@@ -23368,17 +24866,17 @@ void goSleep(bool alreadyDimmed){
   // and any plaintext Bitcoin state; take it out here, regardless of which
   // path (chord, leave-confirm, ceremonyFinish) called us.
   if(g_ceremonyBoot) btcSleepWipe();
-  memset(pinBuf,0,sizeof(pinBuf));
-  memset(wallet.priv,0,32);
+  fav_wipe(pinBuf, sizeof(pinBuf));
+  fav_wipe(wallet.priv, 32);
   // Wipe the BIP-39 seed too — same sensitivity as priv, same lifecycle.
-  memset(wallet.seed, 0, 64);
+  fav_wipe(wallet.seed, 64);
   wallet.hasSeed = false;
   wallet.unlocked=false;
   UV_FORGET();
   // Also wipe any in-flight restore state (user started typing seed words
   // but hadn't entered a PIN yet when device went to sleep).
   memset(pendingRestoreKey, 0, sizeof(pendingRestoreKey));
-  memset(pendingRestoreSeed, 0, sizeof(pendingRestoreSeed));
+  fav_wipe(pendingRestoreSeed, sizeof(pendingRestoreSeed));
   mbedtls_platform_zeroize(pendingRestoreEntropy, sizeof(pendingRestoreEntropy)); pendingRestoreMode=0; pendingRestoreWc=0;
   pendingRestoreSeedValid = false;
 #ifdef FAVILLA_PK_RESTORABLE
@@ -23984,9 +25482,9 @@ void runStateMachine(){
           }
           if(wallet.exists){
             clearKeyCache();
-            memset(pinBuf, 0, sizeof(pinBuf));
-            memset(wallet.priv, 0, 32);
-            memset(wallet.seed, 0, 64);
+            fav_wipe(pinBuf, sizeof(pinBuf));
+            fav_wipe(wallet.priv, 32);
+            fav_wipe(wallet.seed, 64);
             wallet.hasSeed = false;
             wallet.unlocked = false; UV_FORGET();
             LOG_BOOT("[CIPHER] cover exit - locked, PIN required\n");
@@ -24041,6 +25539,12 @@ void runStateMachine(){
             runNostrMenu();
             if(nextState==ST_MENU){ drainButtonsAfterTransition(); dispMenu(); }
             break;
+#ifdef FAVILLA_RF_TEST
+          case 2: // 11gb: the lab hub (lab build): Wi-Fi, Bluetooth, camera + screen
+            runLabMode();
+            if(nextState==ST_MENU){ drainButtonsAfterTransition(); dispMenu(); }
+            break;
+#else
           case 2: // CIPHER — the game, as a front tile (23 Sep 2026).
             // Replaces the BTC tile: in a Nostr life Bitcoin lives behind its
             // own door, so that tile could only open the "power off and choose
@@ -24054,6 +25558,7 @@ void runStateMachine(){
             drainButtonsAfterTransition();
             nextState = ST_CIPHER;
             break;
+#endif
           case 3: // SETTINGS
             runSettingsMenu();
             if(nextState==ST_MENU){ drainButtonsAfterTransition(); dispMenu(); }
@@ -24139,6 +25644,7 @@ void runStateMachine(){
           char pp[9]; int pd = 0; bool pa = false, ps = false;
           if(!pinModeNew && prePinStop(pp, &pd, &pa, &ps)){
             memcpy(pinBuf, pp, PIN_NEW_LEN); pinBuf[PIN_NEW_LEN] = 0; pinDigit = pd; pinConfirm = pa; pinFxMs = 0;
+            if(pa && !ps){ pinConfirm = false; pinDigit = pinTargetLen-1; g_pinAutoAt = pinAutoStart(); }   // 11gv: still in the sixth digit's wait
             mbedtls_platform_zeroize(pp, sizeof pp);
             dispPin();
             if(ps){ btn2.pending = true; btn2.pressEdge = millis(); btn2.armed = true; }   // submitted in the gap: the ENTER below runs now
@@ -24179,12 +25685,15 @@ void runStateMachine(){
       // (no local variable here: this is a switch case, and a later case label
       // may not jump past an initialised declaration)
       if(pinVerifyChord()){ dispPin(); break; }
+      if(g_pinAutoAt && pinDigit != pinTargetLen-1) g_pinAutoAt = 0;   // 11gv: only ever for the sixth digit on screen
+      if(pinAutoDue(g_pinAutoAt)) pinConfirm = true;                  // 11gv (#96): the queued ENTER below submits
       if(btn3.isPressed()){            // physical BTN4 = SCROLL UP
-        if(!pinConfirm){pinBuf[pinDigit]=((pinBuf[pinDigit]-'0'+1)%10)+'0';dispPin();}
+        if(!pinConfirm && !g_pinAutoAt){pinBuf[pinDigit]=((pinBuf[pinDigit]-'0'+1)%10)+'0';dispPin();}
       } else if(btn1.isPressed()){     // physical BTN3 = SCROLL DOWN
-        if(!pinConfirm){pinBuf[pinDigit]=((pinBuf[pinDigit]-'0'+9)%10)+'0';dispPin();}
+        if(!pinConfirm && !g_pinAutoAt){pinBuf[pinDigit]=((pinBuf[pinDigit]-'0'+9)%10)+'0';dispPin();}
       } else if(!pinChordDefer() && btn4.isPressed()){     // physical BTN2 = BACK
-        if(pinConfirm){
+        if(g_pinAutoAt){ g_pinAutoAt = 0; dispPin(); }   // 11gv: BACK stops the wait
+        else if(pinConfirm){
           // Un-arm: come back out of the "ready to submit" state to re-edit
           // the last digit.
           pinConfirm=false; pinDigit=pinTargetLen-1; dispPin();
@@ -24193,12 +25702,13 @@ void runStateMachine(){
         }
         // pinDigit==0 and not armed → no-op (stay on first digit).
       } else if(!pinChordDefer() && btn2.isPressed()){     // physical BTN1 = ENTER
+        if(g_pinAutoAt){ g_pinAutoAt = 0; pinConfirm = true; }   // 11gv: a second ENTER in the wait submits at once
         if(!pinConfirm){
           // Stamp the commit pulse for the digit that just locked in (effect
           // E): ring expands from the hero-digit centre + brief glyph flare.
           pinFxDigit = pinBuf[pinDigit];
           pinFxMs    = millis(); if(pinFxMs == 0) pinFxMs = 1;  // 0 = idle sentinel
-          if(++pinDigit==pinTargetLen){pinDigit=pinTargetLen-1;pinConfirm=true; pinFxMs=0;}
+          if(++pinDigit==pinTargetLen){pinDigit=pinTargetLen-1; g_pinAutoAt=pinAutoStart();}   // 11gv (#96): the digit stays (its commit pulse plays) and goes in after PIN_AUTO_MS
           dispPin();
         }
         else{
@@ -24220,7 +25730,7 @@ void runStateMachine(){
               if(pinPhase==PINPHASE_DAILY_CONFIRM){
                 if(memcmp(dailyPinBuf,pinBuf,pinTargetLen)!=0){
                   dispError("PINs did not match"); errorPause();
-                  memset(dailyPinBuf,0,sizeof(dailyPinBuf));
+                  fav_wipe(dailyPinBuf, sizeof(dailyPinBuf));
                   pinPhase=PINPHASE_DAILY_SET; resetEntryForNextPhase(); dispPin(); break;
                 }
                 // Daily confirmed. Show the spend-PIN explainer once, then enter.
@@ -24254,7 +25764,7 @@ void runStateMachine(){
               if(pinPhase==PINPHASE_SPEND_CONFIRM){
                 if(memcmp(spendPinBuf,pinBuf,pinTargetLen)!=0){
                   dispError("PINs did not match"); errorPause();
-                  memset(spendPinBuf,0,sizeof(spendPinBuf));
+                  fav_wipe(spendPinBuf, sizeof(spendPinBuf));
                   pinPhase=PINPHASE_SPEND_SET; resetEntryForNextPhase(); dispPin(); break;
                 }
                 // Both PINs captured + confirmed. Optional soft note if equal —
@@ -24291,7 +25801,7 @@ void runStateMachine(){
                   }
                   clearButtonPending();
                   if(!keep){
-                    memset(spendPinBuf,0,sizeof(spendPinBuf));
+                    fav_wipe(spendPinBuf, sizeof(spendPinBuf));
                     pinPhase=PINPHASE_SPEND_SET; resetEntryForNextPhase(); dispPin(); break;
                   }
                 }
@@ -24323,7 +25833,7 @@ void runStateMachine(){
               if(pinPhase==PINPHASE_PASSKEY_CONFIRM){
                 if(memcmp(passkeyPinBuf,pinBuf,pinTargetLen)!=0){
                   dispError("PINs did not match"); errorPause();
-                  memset(passkeyPinBuf,0,sizeof(passkeyPinBuf));
+                  fav_wipe(passkeyPinBuf, sizeof(passkeyPinBuf));
                   pinPhase=PINPHASE_PASSKEY_SET; resetEntryForNextPhase(); dispPin(); break;
                 }
                 if(memcmp(passkeyPinBuf,dailyPinBuf,pinTargetLen)==0 || memcmp(passkeyPinBuf,spendPinBuf,pinTargetLen)==0)
@@ -24365,10 +25875,11 @@ void runStateMachine(){
                 if(!favilla::se_begin_new_generation()){
                   LOG_BOOT("[onboard] WARN: no free SE object generation\n"); obOk=false;
                 }
+                if(obOk) forgetLinkedDevicesForNewWallet();   // 11fs/11ft: the new wallet knows no phone (only once its generation is taken)
                 if(obOk && !favilla::se_provision_recovery_auth()){
                   LOG_BOOT("[onboard] WARN: recovery auth object failed\n"); obOk=false;   // v4.1: must precede every policied object
                 }
-                if(!obOk) restoreWhy = "An old wallet is still on it.";
+                if(!obOk) restoreWhy = favilla::se_generations_full() ? "All 63 setup slots are used." : "An old wallet is still on it.";
                 if(obOk && !favilla::se_pin_provision_obj(favilla::SE_OBJ_PIN_DAILY,(const uint8_t*)dailyPinBuf,PIN_NEW_LEN)){
                   LOG_BOOT("[onboard] WARN: SE daily PIN provision failed\n"); obOk=false;
                 } else if(obOk && !favilla::se_pin_provision_obj(favilla::SE_OBJ_PIN_SPEND,(const uint8_t*)spendPinBuf,PIN_NEW_LEN)){
@@ -24448,6 +25959,11 @@ void runStateMachine(){
                     if(!favilla::se_provision_nostr_scalar(pendingRestoreKey)){
                       LOG_BOOT("[onboard] WARN: SE Nostr scalar provision failed\n"); obOk=false;
                     }
+                    // 11fu (#78): the DM key, from the same Nostr key (restorable). Not
+                    // fatal: without it the DM cache uses the old route until the next setup.
+                    if(obOk && !favilla::se_provision_dm_key(pendingRestoreKey)){
+                      LOG_BOOT("[onboard] WARN: DM key not made (the DM cache falls back to the G0 route)\n");
+                    }
 #ifdef FAVILLA_PK_RESTORABLE
                     if(obOk) pkrPendingStore(); else pkrPendingClear();
 #endif
@@ -24455,13 +25971,13 @@ void runStateMachine(){
                 }
                 memset(pendingRestoreKey,0,32);  // wipe pending key
                 PKR_OB_WIPE();                   // restorable passkeys: nothing pending survives onboarding
-                memset(dailyPinBuf,0,sizeof(dailyPinBuf)); memset(spendPinBuf,0,sizeof(spendPinBuf)); memset(passkeyPinBuf,0,sizeof(passkeyPinBuf));
+                fav_wipe(dailyPinBuf, sizeof(dailyPinBuf)); fav_wipe(spendPinBuf, sizeof(spendPinBuf)); fav_wipe(passkeyPinBuf, sizeof(passkeyPinBuf));
                 restoreOk = obOk;
                 if(!obOk){
                   // N11: nothing below may claim success. Wipe what RAM holds
                   // and let the failure screen offer the recovery wipe.
                   favilla::se_pin_session_close();
-                  memset(pendingRestoreSeed, 0, 64);
+                  fav_wipe(pendingRestoreSeed, 64);
                   mbedtls_platform_zeroize(pendingRestoreEntropy, sizeof(pendingRestoreEntropy)); pendingRestoreMode=0;
                   pendingRestoreSeedValid = false;
                   LOG_BOOT("[onboard] RESTORE FAILED - nothing was saved as a usable wallet; offering the recovery wipe\n");
@@ -24483,7 +25999,7 @@ void runStateMachine(){
                   if(!btc_persist_account_xpub(pendingRestoreSeed)){
                     LOG_BOOT("[onboard] WARN: account xpub persist failed (watch-only will need seed)\n");
                   }
-                  memset(pendingRestoreSeed, 0, 64);
+                  fav_wipe(pendingRestoreSeed, 64);
                   mbedtls_platform_zeroize(pendingRestoreEntropy, sizeof(pendingRestoreEntropy)); pendingRestoreMode=0;
                   pendingRestoreSeedValid = false;
                 }
@@ -25106,7 +26622,7 @@ void runStateMachine(){
               // break on any failure unwinds this scope (stopping the
               // spinner) and exits the case with nextState=ST_MENU, as before.
               BgSpin _spin(C_GREEN);
-              if(!nip06_derive(seed,priv)){
+              if(!nostr_key_from_seed(seed, false, priv)){   // 11fo: a new wallet always takes the standard NIP-06 path
                 dispError("Key setup failed (E2)");errorPause(); nextState=ST_MENU; break;
               }
               if(!bip340_make_key(priv,pub)){
@@ -25118,7 +26634,7 @@ void runStateMachine(){
               // that previously ran AFTER the guard closed, leaving the dots
               // frozen at the end of generation. Now they animate the whole way.
               memcpy(wallet.pub,pub,32);
-              memset(wallet.priv,0,32);  // key lives in the SE only
+              fav_wipe(wallet.priv, 32);  // key lives in the SE only
               wallet.exists=true; wallet.unlocked=true;
 
               // ── SE051 provisioning — TWO-DOOR order (V1.x) ────────────────
@@ -25138,16 +26654,17 @@ void runStateMachine(){
               // a partial provision (v5.1: by wiping its secrets; the next onboarding runs on a fresh SE object generation).
               #define OB_FAIL(msg) do{ dispError(msg); errorPause(); \
                   favilla::se_pin_session_close(); \
-                  memset(priv,0,32); memset(seed,0,64); PKR_OB_WIPE(); \
-                  memset(dailyPinBuf,0,sizeof(dailyPinBuf)); memset(spendPinBuf,0,sizeof(spendPinBuf)); memset(passkeyPinBuf,0,sizeof(passkeyPinBuf)); \
+                  fav_wipe(priv, 32); fav_wipe(seed, 64); PKR_OB_WIPE(); \
+                  fav_wipe(dailyPinBuf, sizeof(dailyPinBuf)); fav_wipe(spendPinBuf, sizeof(spendPinBuf)); fav_wipe(passkeyPinBuf, sizeof(passkeyPinBuf)); \
                   nextState=ST_MENU; }while(0)
               // v4.1 BRICK GUARD: the recovery credential goes in FIRST - every
               // object written below names it (DELETE only) in its policy.
               // v5.1: a fresh SE object generation for this wallet (no PIN or
               // auth object is ever deleted, so the old ids are never reused).
               if(!favilla::se_begin_new_generation()){
-                OB_FAIL("Secure element full"); break;
+                OB_FAIL(favilla::se_generations_full() ? "All 63 setup slots are used. Wiping does not free one." : "An old wallet is still on it."); break;
               }
+              forgetLinkedDevicesForNewWallet();   // 11fs/11ft: the new wallet knows no phone (only once its generation is taken)
               if(!favilla::se_provision_recovery_auth()){
                 OB_FAIL("Recovery key failed"); break;
               }
@@ -25258,11 +26775,16 @@ void runStateMachine(){
               if(!favilla::se_provision_nostr_scalar(priv)){
                 OB_FAIL("Scalar provision failed"); break;
               }
+              // 11fu (#78): the DM key, from the same Nostr key (restorable). Not
+              // fatal: without it the DM cache uses the old route until the next setup.
+              if(!favilla::se_provision_dm_key(priv)){
+                LOG_BOOT("[onboard] WARN: DM key not made (the DM cache falls back to the G0 route)\n");
+              }
 #ifdef FAVILLA_PK_RESTORABLE
               pkrPendingStore();
 #endif
               #undef OB_FAIL
-              memset(priv,0,32); // scalar now in SE; zero the RAM copy
+              fav_wipe(priv, 32); // scalar now in SE; zero the RAM copy
               // Two-door: do NOT mirror the seed into wallet.seed. The device is
               // unlocked on Door 1 (daily session open), which grants Nostr +
               // watch-only BTC only. Spending requires a fresh spend session at
@@ -25276,9 +26798,9 @@ void runStateMachine(){
               if(!btc_persist_account_xpub(seed)){
                 LOG_BOOT("[onboard] WARN: account xpub persist failed (watch-only will need seed)\n");
               }
-              memset(seed,0,64);
+              fav_wipe(seed, 64);
               // Zero the captured PINs now that provisioning succeeded.
-              memset(dailyPinBuf,0,sizeof(dailyPinBuf)); memset(spendPinBuf,0,sizeof(spendPinBuf)); memset(passkeyPinBuf,0,sizeof(passkeyPinBuf));
+              fav_wipe(dailyPinBuf, sizeof(dailyPinBuf)); fav_wipe(spendPinBuf, sizeof(spendPinBuf)); fav_wipe(passkeyPinBuf, sizeof(passkeyPinBuf));
             }
 
             // ── Backup checked (29 Oct 2026, page language) ──────────────────
@@ -25376,7 +26898,7 @@ void runStateMachine(){
                 int q=sc*2; if(q>8) q=8;
                 spr.fillRoundRect(ox-q,oy-q,dim+2*q,dim+2*q,q,C_QR_WHITE);
                 for(int y=0;y<(int)qrB.size;y++) for(int x=0;x<(int)qrB.size;x++)
-                  if(qrcode_getModule(&qrB,x,y)) spr.fillRect(ox+x*sc,oy+y*sc,sc,sc,C_BG);
+                  if(qrcode_getModule(&qrB,x,y)) spr.fillRect(ox+x*sc,oy+y*sc,sc,sc,C_QR_DARK);
               } else {
                 fSet(F_BODY); spr.setTextColor(C_RED);
                 fDrawCentre("QR too large to render",120,120); fEnd();
@@ -25390,8 +26912,8 @@ void runStateMachine(){
             }
 
             // Wipe sensitive data
-            memset(mnemonic,0,sizeof(mnemonic)); memset(bwords,0,sizeof(bwords));
-            memset(entropy,0,sizeof(entropy)); memset(seed,0,sizeof(seed));
+            fav_wipe(mnemonic, sizeof(mnemonic)); fav_wipe(bwords, sizeof(bwords));
+            fav_wipe(entropy, sizeof(entropy)); fav_wipe(seed, sizeof(seed));
 
             // Final screen — the true "all set" close. Wallet is fully set up
             // and backed up at this point. No key shown: a full hex pubkey is
@@ -25462,7 +26984,7 @@ void runStateMachine(){
                 // the entry UI displays pinBuf[pinDigit] and scrolls via -'0',
                 // so a 0x00 buffer renders a blank hero digit. Match fresh-entry
                 // init exactly.
-                memset(pinBuf,0,sizeof(pinBuf));
+                fav_wipe(pinBuf, sizeof(pinBuf));
                 for(int _i=0;_i<pinTargetLen;_i++) pinBuf[_i]='0';
                 pinBuf[pinTargetLen]=0;
                 pinDigit=0; pinConfirm=false;
@@ -25477,7 +26999,7 @@ void runStateMachine(){
                 btc_erase_persisted();   // wipe watch-only xpub + recv index too
                 favilla::seed_erase_from_nvs();
                 wipeWalletLinkedState(); // 19 Oct 2026 (N10)
-                memset(pinBuf,0,sizeof(pinBuf));
+                fav_wipe(pinBuf, sizeof(pinBuf));
                 memset(&wallet,0,sizeof(wallet));
                 pinRecoveryWipe=false;
                 // 23 Sep 2026: a wipe must be followed by a REAL power cycle
@@ -25522,7 +27044,7 @@ void runStateMachine(){
               if(!g0_get_pubkey(wallet.pub)){
                 LOG_BOOT("[unlock] WARN: G0 pubkey fetch failed\n");
               }
-              memset(wallet.priv,0,32);  // no key in RAM
+              fav_wipe(wallet.priv, 32);  // no key in RAM
               wallet.exists=true; wallet.unlocked=true;
               pinResetFailState();   // correct PIN → clear attempt counter + any lockout
 #ifdef FAVILLA_FIDO_PROBE
@@ -25563,7 +27085,7 @@ void runStateMachine(){
               // whether a (wrapped) seed exists, for watch-only/xpub routing.
               if (favilla::seed_is_provisioned()) {
                 wallet.hasSeed = true;   // seed exists (wrapped, spend-bound) — not resident
-                memset(wallet.seed, 0, 64);   // ensure no stale seed lingers
+                fav_wipe(wallet.seed, 64);   // ensure no stale seed lingers
                 LOG_KEY("[UNLOCK] Door 1 (daily): Nostr + watch-only; seed NOT loaded (spend-bound)\n");
               } else {
                 wallet.hasSeed = false;
@@ -25578,7 +27100,7 @@ void runStateMachine(){
               // ~1.3 s, haptic at the burst). The lit ember is the last thing
               // shown on this screen before the menu.
               pinConfirm=false; pinDigit=0; pinFxMs=0;
-              memset(pinBuf,0,sizeof(pinBuf));
+              fav_wipe(pinBuf, sizeof(pinBuf));
               for(int _i=0;_i<pinTargetLen;_i++) pinBuf[_i]='0'; pinBuf[pinTargetLen]=0;
               bgSpinnerStop();
               pinAnimSuccess();
@@ -26458,7 +27980,7 @@ void runStateMachine(){
         buzzerFail(); // error haptic + (if NORMAL/LOUD) piezo
         // 11au: READ REQUEST refused
         if (g_readPending) {
-          pendingApproval = false; g_readPending = false; g_readRefusedAt = millis(); if(!g_readRefusedAt) g_readRefusedAt = 1;
+          pendingApproval = false; g_readPending = false; readGateRefuse();   // 11fz: one app only, at its reading limit
           if (g_readPendingNip46) { g_readPendingNip46 = false; sendNip46Response(g_readHeldId,"null",g_readHeldFrom,"reading refused on the KEY"); }
           dispFailureFor("Rejected", "Reading refused");
           delay(200);
@@ -26816,7 +28338,10 @@ static void runPasskeysPage(){
     // Review 2 Nov 2026: in a PASSKEY life the FIDO task takes the bus (window
     // batch) before the record lock; take them in the same order here, or the
     // two tasks deadlock. A no-op in other lives.
-    favilla::RkAcct a; int e; { g0_window_batch_begin(); e = favilla::rk_at(idx, &a); g0_window_batch_end(); }
+    // 11fc: the site, name and display name from the site index after an unlock
+    // (no OPEN, no passkey window); a record not indexed yet is opened once.
+    favilla::RkAcct a; memset(&a, 0, sizeof a); int e;
+    { g0_window_batch_begin(); e = favilla::rk_pk_label(idx, a.site, sizeof a.site, a.name, sizeof a.name, a.disp, sizeof a.disp, &a.slot); g0_window_batch_end(); }
     // Review 2 Nov 2026: a record that can never be opened (sealed under another
     // wallet's words, or altered in flash) can still be deleted, by slot.
     const bool bad = (e == favilla::RK_E_FORMAT) || (e == favilla::RK_E_G0 && favilla::rk_last_res() == 0xE6);
@@ -27669,7 +29194,7 @@ static void pkTripwire();
 #endif
 static uint8_t uvPinPrompt(uint32_t seq){
   char pin[PIN_NEW_LEN + 1]; for(int i = 0; i < PIN_NEW_LEN; i++) pin[i] = '0'; pin[PIN_NEW_LEN] = 0;
-  int digit = 0; bool armed = false; bool wrong = false;
+  int digit = 0; bool armed = false; bool wrong = false; uint32_t autoAt = 0;   // 11gv (#96)
   char label[40];
   auto draw = [&](){
     // Same chrome and type scale as every PIN screen (tracked grey label over the
@@ -27696,15 +29221,18 @@ static uint8_t uvPinPrompt(uint32_t seq){
 #ifdef FAVILLA_PASSKEY_DOOR
     if(g_passkeyLife){ pkSerialTick(); pkTripwire(); }   // the PASSKEY life's guards keep running while the PIN is typed
 #endif
-    if(btn3.isPressed()){ if(!armed){ pin[digit] = ((pin[digit]-'0'+1)%10)+'0'; draw(); } }
-    else if(btn1.isPressed()){ if(!armed){ pin[digit] = ((pin[digit]-'0'+9)%10)+'0'; draw(); } }
+    if(pinAutoDue(autoAt)) armed = true;   // 11gv (#96): the queued ENTER below submits
+    if(btn3.isPressed()){ if(!armed && !autoAt){ pin[digit] = ((pin[digit]-'0'+1)%10)+'0'; draw(); } }
+    else if(btn1.isPressed()){ if(!armed && !autoAt){ pin[digit] = ((pin[digit]-'0'+9)%10)+'0'; draw(); } }
     else if(btn4.isPressed()){
-      if(armed){ armed = false; digit = PIN_NEW_LEN-1; draw(); }
+      if(autoAt){ autoAt = 0; draw(); }
+      else if(armed){ armed = false; digit = PIN_NEW_LEN-1; draw(); }
       else if(digit > 0){ digit--; draw(); }
       else { mbedtls_platform_zeroize(pin, sizeof pin); return 3; }   // BACK on the first digit: cancel
     }
     else if(btn2.isPressed()){
-      if(!armed){ if(++digit == PIN_NEW_LEN){ digit = PIN_NEW_LEN-1; armed = true; } draw(); }
+      if(autoAt){ autoAt = 0; armed = true; }   // 11gv: a second ENTER in the wait submits at once (the old habit)
+      if(!armed){ if(++digit == PIN_NEW_LEN){ digit = PIN_NEW_LEN-1; autoAt = pinAutoStart(); } draw(); }
       else {
         int r = uvCheckPin(pin);
         mbedtls_platform_zeroize(pin, sizeof pin);
@@ -27738,7 +29266,7 @@ static int vaultLimitPin(const char* why, char* keepPin = nullptr){   // keepPin
   if(!g_passkeyLife && !g_uvSet){ LOG_BOOT("[VAULT] limit: no PIN entered on the KEY in this unlock - lock and unlock on the KEY\n"); return -1; }
   g_vlPinShowing = true;
   char pin[PIN_NEW_LEN + 1]; for(int i = 0; i < PIN_NEW_LEN; i++) pin[i] = '0'; pin[PIN_NEW_LEN] = 0;
-  int digit = 0; bool armed = false, wrong = false; char label[40];
+  int digit = 0; bool armed = false, wrong = false; char label[40]; uint32_t autoAt = 0;   // 11gv (#96)
   auto draw = [&](){
     if(wrong) snprintf(label, sizeof label, "WRONG PIN, %d LEFT", (int)(UV_MAX_WRONG - g_uvWrong));
     else      snprintf(label, sizeof label, "PIN TO CONTINUE");
@@ -27761,15 +29289,18 @@ static int vaultLimitPin(const char* why, char* keepPin = nullptr){   // keepPin
 #ifdef FAVILLA_PASSKEY_DOOR
     if(g_passkeyLife){ pkSerialTick(); pkTripwire(); }
 #endif
-    if(btn3.isPressed()){ if(!armed){ pin[digit] = ((pin[digit]-'0'+1)%10)+'0'; draw(); } }
-    else if(btn1.isPressed()){ if(!armed){ pin[digit] = ((pin[digit]-'0'+9)%10)+'0'; draw(); } }
+    if(pinAutoDue(autoAt)) armed = true;   // 11gv (#96): the queued ENTER below submits
+    if(btn3.isPressed()){ if(!armed && !autoAt){ pin[digit] = ((pin[digit]-'0'+1)%10)+'0'; draw(); } }
+    else if(btn1.isPressed()){ if(!armed && !autoAt){ pin[digit] = ((pin[digit]-'0'+9)%10)+'0'; draw(); } }
     else if(btn4.isPressed()){
-      if(armed){ armed = false; digit = PIN_NEW_LEN-1; draw(); }
+      if(autoAt){ autoAt = 0; draw(); }
+      else if(armed){ armed = false; digit = PIN_NEW_LEN-1; draw(); }
       else if(digit > 0){ digit--; draw(); }
       else { res = 0; break; }   // BACK on the first digit
     }
     else if(btn2.isPressed()){
-      if(!armed){ if(++digit == PIN_NEW_LEN){ digit = PIN_NEW_LEN-1; armed = true; } draw(); }
+      if(autoAt){ autoAt = 0; armed = true; }   // 11gv: a second ENTER in the wait submits at once (the old habit)
+      if(!armed){ if(++digit == PIN_NEW_LEN){ digit = PIN_NEW_LEN-1; autoAt = pinAutoStart(); } draw(); }
       else {
         int r = uvCheckPin(pin);
         if(r == 1){ g_uvAtUs = esp_timer_get_time(); g_uvWrong = 0; res = 1; if(keepPin) memcpy(keepPin, pin, PIN_NEW_LEN + 1); break; }
@@ -27799,6 +29330,20 @@ template<typename F> static int rkWithPin(F op, const char* why){
 static bool vaultRoomOrPin(int saves, int opens, const char* why){
   if(favilla::rk_save_room(saves, opens)) return true;
   return vaultLimitPin(why) == 1 && favilla::rk_save_room(saves, opens);
+}
+// 11eu (G0 v25): Settings > Readout lock. The PIN was typed on the pad already
+// (kept by vaultLimitPin), the owner then held LOCK. Now the G0's own PIN check
+// (it arms only the very next VAULT op) and RDPLOCK. 0 = the G0 answered (out
+// holds its result, now and next), 2 = the PIN check or the call failed.
+static int vaultRdpLock(const char* pin, uint8_t level, uint8_t out[3]){
+  uint8_t left = 0;
+  int c = g0_uv_check(pin, &left);
+  if(c != 1 && g0_uv_set(pin)) c = g0_uv_check(pin, &left);   // no reference on the G0: set it from the PIN just typed
+  if(c != 1){ LOG_BOOT("[RDP] lock: the G0 PIN check did not pass (%d)\n", c); return 2; }
+  const int r = favilla::rk_rdp_lock(level, out);   // straight after the right UVCHECK: nothing in between
+  LOG_BOOT("[RDP] lock level %u: %s, G0 0x%02X, result 0x%02X, now 0x%02X, next 0x%02X\n", (unsigned)level, favilla::rk_err_name(r), favilla::rk_last_res(),
+           r ? 0 : out[0], r ? 0 : out[1], r ? 0 : out[2]);
+  return r ? 2 : 0;
 }
 // 11ep: Settings > Open limit. The PIN on the KEY, then the G0's own PIN check
 // (it arms only the very next VAULT op), then SETLIM. 0 set, 1 BACK, 2 failed.
@@ -28209,6 +29754,31 @@ void handleSerialInput(){
       //   fido status         passkey door step 1: HID ready, packets in/out, getInfo count
       if(serialBuf.startsWith("fido status")){ fido::status(); serialBuf=""; continue; }
       if(serialBuf == "pm"){ pmCensusPrint(); serialBuf=""; continue; }   // 9w: the power census
+      // 11gi: `status`, one block a bench log can quote (read-only, no secrets).
+      if(serialBuf == "status"){
+        uint8_t stp = 0, stt = 0; g0_selftest_counts(&stp, &stt);
+        static const char* doorName[] = {"none", "NOSTR", "BITCOIN", "VAULT"};
+        Serial.printf("[STATUS] drop %s, up %lu s, reset reason %d\n", FAVILLA_BENCH_DROP, (unsigned long)(millis() / 1000), (int)esp_reset_reason());
+        Serial.printf("[STATUS] life: door %s%s, mode %d%s%s, %s\n",
+                      (g_doorChoice >= 0 && g_doorChoice <= 3) ? doorName[g_doorChoice] : "?",
+                      g_nostrBtLife ? " (Bluetooth)" : "", (int)deviceMode,
+                      g_airgapLife ? ", air-gap" : "", g_btLife ? ", Bluetooth up" : "",
+                      wallet.unlocked ? "unlocked" : "locked");
+        Serial.printf("[STATUS] G0: self-test v%u %u/%u, readout lock %s\n", g0_selftest_ver(), stp, stt,
+                      g_g0Rdp == 0 ? "unknown" : g_g0Rdp == 0xCC ? "level 2" : g_g0Rdp == 0xAA ? "none (dev unit)" : "level 1");
+        Serial.printf("[STATUS] boot RAM scrub: %s (internal %u B, PSRAM %u B, bad %u, %lu ms)\n",
+                      g_scrubOk ? "ok" : (g_scrubSkippedForTest ? "SKIPPED (test)" : "FAILED"),
+                      (unsigned)g_scrubInt, (unsigned)g_scrubPs, (unsigned)g_scrubBad, (unsigned long)g_scrubMs);
+        Serial.printf("[STATUS] reading limit %s: %d per 10 min per app\n", g_readLimitOn ? "on" : "off", READ_BURST_MAX);
+        for(int i = 0; i < READ_METERS; i++) if(g_rm[i].who[0])
+          Serial.printf("[STATUS]   %.16s: %u read%s%s\n", g_rm[i].who, (unsigned)g_rm[i].n,
+                        rmLive(g_rm[i].freeUntil) ? ", allowed (no count)" : "", rmLive(g_rm[i].shutUntil) ? ", SHUT OUT" : "");
+        Serial.printf("[STATUS] heap: internal free %u, largest %u, PSRAM free %u\n",
+                      (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+                      (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+        printTaskStacks();   // 11gs
+        serialBuf=""; continue;
+      }
       //   fido wipe           forget every bench passkey (NVS index + SE keys)
       if(serialBuf.startsWith("fido wipe")){ fido::wipe(); serialBuf=""; continue; }
       //   kbd status          phase 4 (3 Nov 2026): the keyboard interface, mounted, reports sent
@@ -28494,6 +30064,15 @@ void handleSerialInput(){
         Serial.printf("[PIN-BENCH] pinFails=%d saved (send budget %s)\n", n, pinSendBudgetSpent() ? "SPENT - PIN LOCKED at next PIN screen/boot" : "open");
         serialBuf=""; continue;
       }
+      // 11fk (issue #77): `mem scan <words>`, a throwaway seed's residue anywhere in RAM (memscan.h)
+      if(serialBuf.startsWith("mem scan")){
+        static char ms[24 * 9 + 8]; snprintf(ms, sizeof ms, "%s", serialBuf.c_str() + 8);
+        for(unsigned i = 0; i < serialBuf.length(); i++) serialBuf.setCharAt(i, ' ');   // the typed words leave the String's buffer
+        serialBuf = "";
+        { char* t = ms; while(*t == ' ') t++; memScanSerial(t); }
+        fav_wipe(ms, sizeof ms);
+        continue;
+      }
       if(serialBuf.startsWith("bst")){
         String a=serialBuf.substring(3); a.trim();
         Preferences p;
@@ -28682,6 +30261,23 @@ void pwrIdle()     { if(pwrHeld()) return; if(camOwnsClock()){ g_pwrIdleRefused+
 #endif
 void pwrBoostHold(uint32_t ms){ g_pwrHoldUntil = millis() + ms; pwrBoost(); }
 void pwrHoldEnd(){ g_pwrHoldUntil = millis(); }
+// 11ez (26 Nov 2026, Josh: "opening passkeys and codes and settings feels
+// delayed - boost to 240 for x time after any button press"): every press a
+// screen takes holds 240 MHz for 5 s, so the screen it opens (fonts, the
+// sprite push, record reads, crypto) runs at full speed; the clock drops back
+// to 80 MHz 5 s after the last press. A press while already held only moves
+// the end of the hold (no clock change).
+void pwrHoldAtLeast(uint32_t ms){
+  const uint32_t until = millis() + ms;
+  if(pwrHeld() && getCpuFrequencyMhz() >= 240){ if((int32_t)(until - g_pwrHoldUntil) > 0) g_pwrHoldUntil = until; return; }
+  pwrBoostHold(ms);
+}
+#define PRESS_BOOST_MS 5000
+void pressBoost(){
+  const uint32_t until = millis() + PRESS_BOOST_MS;
+  if(pwrHeld() && getCpuFrequencyMhz() >= 240){ if((int32_t)(until - g_pwrHoldUntil) > 0) g_pwrHoldUntil = until; return; }
+  pwrBoostHold(PRESS_BOOST_MS);
+}
 // 2 Oct 2026: the "boost-inversion safety net at the bottom of loop()" that
 // several comments rely on did not exist - loop() only LOGGED the clock. Every
 // relay sign request (processNip46Request -> pwrBoost) therefore left the chip
@@ -29366,6 +30962,29 @@ void pmReleaseWakeTag(const char* tag){
 #endif
   portEXIT_CRITICAL_SAFE(&s_pmHoldMux);
 }
+// 11ho (1 Dec 2026, #105): bench census of the receiving KEY after a 15-minute
+// BLE RX run on battery: light sleep 61.6 % of the time, "a wake hold on 0 %",
+// 25.7 mA average. The RF page's pmHoldWake shares one counted lock with every
+// other hold, and something released it unbalanced. The lab page now takes a
+// lock of its own that nothing else touches, kept until the KEY restarts.
+#if CONFIG_PM_ENABLE
+static esp_pm_lock_handle_t pmLabLock = nullptr;
+static bool pmLabHeld = false;
+#endif
+void pmLabHold(){
+#if CONFIG_PM_ENABLE
+  if(pmLabHeld) return;
+  if(!pmLabLock && esp_pm_lock_create(ESP_PM_NO_LIGHT_SLEEP, 0, "labpage", &pmLabLock) != ESP_OK){ pmLabLock = nullptr; LOG_NET("[PWR] lab page: could not make its sleep lock\n"); return; }
+  if(esp_pm_lock_acquire(pmLabLock) == ESP_OK){ pmLabHeld = true; LOG_NET("[PWR] lab page: light sleep off until restart\n"); }
+#endif
+}
+int pmLabHoldState(){
+#if CONFIG_PM_ENABLE
+  return pmLabHeld ? 1 : 0;
+#else
+  return -1;
+#endif
+}
 void pmInit(){
 #if CONFIG_PM_ENABLE
   if(pmLightSleepActive) return;   // 9n: the PASSKEY life calls this itself (it never reaches setup()'s call)
@@ -29698,7 +31317,8 @@ static void ceremonyEnterInPlace(const char* why){
 // an air-gapped life were readable by anything running in the next, radio-on
 // life. Fix: before anything else allocates, take every free block of internal
 // heap and PSRAM, zero it, give it back; then zero the unused part of this
-// task's own stack. Skipped on a true power-on (RAM starts blank anyway).
+// task's own stack. 11fv: on every start, a power-on included (an EN or USB
+// reset reports POWERON too, and keeps RAM).
 // Cost: ~100-250 ms on a soft boot (8 MB of PSRAM). RTC memory is not heap and
 // is left alone (rtcSoc* must survive deep sleep).
 size_t   g_scrubInt = 0, g_scrubPs = 0, g_scrubBad = 0;   // not static: g0DoorRadioGuard() (earlier in this file) logs them
@@ -29720,7 +31340,10 @@ static void __attribute__((noinline)) bootScrubStack(){
   for(size_t i = 0; i < n; i++) s[i] = 0;
 }
 static void bootRamScrub(){
-  if(esp_reset_reason() == ESP_RST_POWERON){ g_scrubOk = true; return; }
+  // 11fv (26 Nov 2026): no skip on ESP_RST_POWERON. The EN pin and a USB
+  // (DTR/RTS) reset also report POWERON, and RAM keeps its contents through
+  // them, so those starts used to skip the scrub. Every start is scrubbed now
+  // (about 0.1 to 0.25 s); on a true power-on it zeroes RAM that held nothing.
 #ifdef FAVILLA_BENCH_PROBES
   // Bench RAM test, CONTROL run only: skip the scrub for this one boot so the
   // test can show what survives without it. One-shot, bench env only. The
@@ -29876,6 +31499,17 @@ static void bootRadioNow(){
   if(want & BR_SCAN) netBootStartScan();
 #if defined(FAVILLA_BLE_KBD) && defined(FAVILLA_PK_RESTORABLE) && defined(FAVILLA_PASSKEY_DOOR)
   if(want & BR_BT){   // 23 Nov 2026 (#60 item 2): only once the G0 holds NOSTR; halts on the restart screen otherwise
+    // 11fr (bench 26 Nov): Bluetooth went up without the guard's other checks
+    // (g0DoorRadioGuard refuses an air-gap life, which the Bluetooth life is by
+    // design, so it cannot be called here). The same checks, less that one.
+    if(!g_scrubOk){
+      LOG_BOOT("[BOOT] Bluetooth refused: boot RAM scrub did not complete clean\n");
+      dispRestartForever("RESTART NEEDED", "Memory was not cleared at boot.", "Restart the key.");
+    }
+    if(g_ceremonyBoot || g_passkeyLife || !g_g0Probed){
+      LOG_BOOT("[BOOT] Bluetooth refused: %s\n", g_ceremonyBoot ? "a ceremony boot" : g_passkeyLife ? "a PASSKEY life (its own start)" : "before the G0 probe");
+      dispRestartForever("RESTART NEEDED", "Bluetooth cannot start now.", "Restart the key.");
+    }
     g0DoorCommitNostrOrHalt();
     blek::startAsync();
   }
@@ -30055,6 +31689,7 @@ void setup(){
   loadRelayPrefs();
   LOG_BOOT("[DBG] 06 loadSigningMode\n"); Serial.flush();
   loadSigningMode();
+  loadReadLimit();   // 11fz
   LOG_BOOT("[DBG] 07 (security mode retired — see motion auto-lock)\n"); Serial.flush();
   LOG_BOOT("[DBG] 08 loadDeviceMode\n"); Serial.flush();
   loadDeviceMode();
@@ -30151,6 +31786,8 @@ void setup(){
   // (4 Oct 2026: the RC_FAST + KEEP_ALIVE flicker fix from 2 Oct is gone - it broke
   // the camera XCLK; see pmBacklightTick for how flicker is prevented now.)
   blLoad();   // 5 Oct 2026: user brightness level, before the first backlight write
+  uiColourLoad();   // 11gn: brass or colour grids
+  uiLightLoad(); if(g_uiLight) uiLightApply();   // 11hu: light mode, before the first screen
   ledcAttachChannel(TFT_BL_PIN, BL_PWM_FREQ, BL_PWM_RES, 2);
   ledcWrite(TFT_BL_PIN, 0);     // keep BL OFF during panel init (avoid white flash)
   LOG_BOOT("[DBG] 13 (SPI bus owned by TFT_eSPI/HSPI)\n"); Serial.flush();
@@ -30432,6 +32069,9 @@ void setup(){
         // Only offer the fork on a fresh cold boot that is NOT already the
         // ceremony boot (the ceremony boot IS the BTC door — see below).
         g_doorChoice = runDoorSelection();
+        // 11gz (Josh, 30 Nov 2026): 11gt's reset to Manual at each new power-on
+        // life is off until ENTER is wired to the G0, when #85 is revisited
+        // with a G0-held record of the apps the owner confirmed.
         // 10i (Josh, 9 Nov 2026: "the end of the FAVILLA KEY boot animation
         // between door and PIN is weird and needs to go"): the boot animation's
         // hold and fade were still pending from before Select Mode, so the
@@ -30442,13 +32082,14 @@ void setup(){
         // 10j: fade Select Mode out while the boot carries on; the first screen
         // after it (the PIN pad) fades in from loop(). The PASSKEY life draws
         // its own screens outside loop(), so it keeps the straight cut.
+        bootMarkStart();      // 11gs
         blHandoffFadeOut();   // 10l: every door; the next screen pushed fades in (dispPush)
         // 10l: the NOSTR door's next screen is the PIN pad. Put it up now, so it
         // fades in at once and the SE051, G0 door and network start happen
         // underneath it; loop()'s state change redraws it and keeps any press
         // made meanwhile (g_pinPreDrawn).
         if(g_doorChoice == DOOR_NOSTR && pinLockoutRemaining() == 0){
-          memset(pinBuf,0,sizeof(pinBuf)); pinDigit=0; pinConfirm=false; pinModeNew=false;
+          fav_wipe(pinBuf, sizeof(pinBuf)); pinDigit=0; pinConfirm=false; pinModeNew=false;
           dispPin(); g_pinPreDrawn = true;
           prePinStart(prePinDrawNostr);   // 11w: the pad is live while the boot finishes
         }
@@ -30460,6 +32101,7 @@ void setup(){
 #ifdef FAVILLA_PASSKEY_DOOR
         else if(g_doorChoice == DOOR_PASSKEY){ pkPinPadPreview(); prePinStart(prePinDrawVault); }
 #endif
+        bootMark("fade to the PIN pad");
         doorSave(g_doorChoice);   // survives the soft resets of this power-on life
         LOG_BOOT("[BOOT] door choice=%d (1=NOSTR,2=BTC,3=PASSKEY)%s\n",(int)g_doorChoice, nbtLoad() ? " over Bluetooth (NOSTR BT)" : "");
         // 3 Nov 2026 (bench, Josh: "a long time from select door to the PIN"): setup
@@ -30544,6 +32186,7 @@ void setup(){
 #ifdef FAVILLA_BLE_KBD
   blekLifeDecide();   // 4 Nov 2026: the door is known; before any radio bring-up below
 #endif
+  bootMark("door saved, Bluetooth decided");
   LOG_BOOT("[DBG] 18a provision-flag check\n"); Serial.flush();
   {
     Preferences p; p.begin("device", true, NVSPART_SEC);
@@ -30679,9 +32322,16 @@ void setup(){
     g_netKickPending = true;
   }
   } // end if(!autoBootScanOwnsBringup) — AUTO defers all radio bringup to ANS_BOOT_SCAN
+  bootMark("settings and radio plan");
 
   Wire.begin(6,5);
   delay(100);
+  // 11gs (28 Nov 2026): the PIN pad's helper task (prePinTask) can click the
+  // haptic over I2C while this runs, and the haptic, motion sensor and battery
+  // monitor set-up below used the bus without the lock (each Wire transfer is
+  // atomic, but a driver's multi-register set-up is not). Held from here to
+  // battInit, so a click in the gap is skipped (it only tries the lock).
+  I2C_LOCK();
   // Haptic init runs after Wire — it's an I2C device. Defensive: if init
   // fails (chip absent / wrong address), haptic.ok stays false and all
   // play() calls become no-ops, so missing haptic doesn't affect boot.
@@ -30723,6 +32373,8 @@ void setup(){
   // Now that haptic + feedback mode are ready, play the actual boot feedback
   buzzerBoot();
   battInit();
+  I2C_UNLOCK();   // 11gs: end of the locked chip set-up
+  bootMark("haptic, motion sensor, battery monitor, boot hum");
   // ── SE051 init (migration Stage 1) ──────────────────────────────────────
   // Replaces ECCX08.begin(). se_init() does its own (idempotent) Wire.begin +
   // setClock; we still hold I2C_LOCK because the SE shares the main bus with
@@ -30746,20 +32398,27 @@ void setup(){
   }
   if(seOk){
     LOG_BOOT("[SE051] OK\n");
+    bootMark("secure element start");
     // ── Read-only slot-occupancy probe (diagnostic) ──────────────────────
     // Pure se_object_exists() reads — no writes, no deletes, no PIN counter.
     // Lets you SEE the SE object map at boot: a virgin chip shows all EMPTY;
     // an onboarded chip shows PIN/scalar/wrap PRESENT. Invaluable for telling
     // virgin-vs-provisioned-vs-stuck apart at a glance.
-    LOG_BOOT("[SE051] slot map:\n");
-    LOG_BOOT("  USER_PIN     0x70000003 : %s\n", favilla::se_object_exists(favilla::SE_OBJ_USER_PIN)     ? "PRESENT" : "empty");
-    LOG_BOOT("  PIN_SPEND    0x70000005 : %s\n", favilla::se_object_exists(favilla::SE_OBJ_PIN_SPEND)    ? "PRESENT" : "empty");
-    LOG_BOOT("  NOSTR_SCALAR 0x20000002 : %s\n", favilla::se_object_exists(favilla::SE_OBJ_NOSTR_SCALAR) ? "PRESENT" : "empty");
-    LOG_BOOT("  AES_WRAP_SEED  0x20000020 : %s\n", favilla::se_object_exists(favilla::SE_OBJ_AES_WRAP_SEED)  ? "PRESENT" : "empty");
-    LOG_BOOT("  AES_WRAP_DAILY 0x20000022 : %s\n", favilla::se_object_exists(favilla::SE_OBJ_AES_WRAP_DAILY) ? "PRESENT" : "empty");
-    LOG_BOOT("  PAIR_WRAP    0x20000021 : %s\n", favilla::se_object_exists(favilla::SE_OBJ_PAIR_WRAP)    ? "PRESENT" : "empty");
-    LOG_BOOT("  NSEC_IMPORT  0x20000003 : %s\n", favilla::se_object_exists(favilla::SE_OBJ_NSEC_IMPORT)  ? "PRESENT" : "empty");
+    // 11gs (28 Nov 2026): seven SE reads for the log alone, skipped on a door
+    // start-up (the PIN is waiting on it); every other boot still lists them.
+    I2C_LOCK();   // 11gs: held across the reads (each APDU already locks itself, see seG0ObjectsLocked)
+    if(!g_bootT0){
+      LOG_BOOT("[SE051] slot map:\n");
+      LOG_BOOT("  USER_PIN     0x70000003 : %s\n", favilla::se_object_exists(favilla::SE_OBJ_USER_PIN)     ? "PRESENT" : "empty");
+      LOG_BOOT("  PIN_SPEND    0x70000005 : %s\n", favilla::se_object_exists(favilla::SE_OBJ_PIN_SPEND)    ? "PRESENT" : "empty");
+      LOG_BOOT("  NOSTR_SCALAR 0x20000002 : %s\n", favilla::se_object_exists(favilla::SE_OBJ_NOSTR_SCALAR) ? "PRESENT" : "empty");
+      LOG_BOOT("  AES_WRAP_SEED  0x20000020 : %s\n", favilla::se_object_exists(favilla::SE_OBJ_AES_WRAP_SEED)  ? "PRESENT" : "empty");
+      LOG_BOOT("  AES_WRAP_DAILY 0x20000022 : %s\n", favilla::se_object_exists(favilla::SE_OBJ_AES_WRAP_DAILY) ? "PRESENT" : "empty");
+      LOG_BOOT("  PAIR_WRAP    0x20000021 : %s\n", favilla::se_object_exists(favilla::SE_OBJ_PAIR_WRAP)    ? "PRESENT" : "empty");
+      LOG_BOOT("  NSEC_IMPORT  0x20000003 : %s\n", favilla::se_object_exists(favilla::SE_OBJ_NSEC_IMPORT)  ? "PRESENT" : "empty");
+    }
     wallet.exists=favilla::se_object_exists(favilla::SE_OBJ_NOSTR_SCALAR);
+    I2C_UNLOCK();
 
     // 11eg (24 Nov 2026, the Forge): the device (attestation) key is made by the
     // KEY itself on its first boot, on the chip, once: the same one-time step as
@@ -30788,6 +32447,7 @@ void setup(){
     }
 
   } else LOG_BOOT("[SE051] not found\n");
+  bootMark("SE slot list and attestation self-test");
   heapIntegrity("post-SE051-init");   // DIAG: did SE051 setup corrupt the heap?
 
   // ── STM32G0 isolated Nostr signer ─────────────────────────────────────
@@ -30811,7 +32471,7 @@ void setup(){
       g_g0Rdp = g0_rdp_level();   // v19: SELFTEST byte 26
       LOG_BOOT("[G0] readout lock: %s\n", g_g0Rdp == 0 ? "not reported (G0 older than v19)" : g_g0Rdp == 0xCC ? "RDP level 2 (production)" : g_g0Rdp == 0xAA ? "none (DEV UNIT)" : "RDP level 1 (DEV UNIT)");
       if(favilla::se_is_ready())
-        LOG_BOOT("[G0] SE auth object %s\n", favilla::se_g0_objects_present() ? "present" : "absent (not yet onboarded)");
+        LOG_BOOT("[G0] SE auth object %s\n", seG0ObjectsLocked() ? "present" : "absent (not yet onboarded)");   // 11gs: under the lock
     }
     else    { LOG_BOOT("[G0] NOT FOUND at 0x%02X — Nostr signing/DMs DISABLED (fail-closed)\n", G0_I2C_ADDR); }
     // BRICK GUARD (24 Sep 2026): a spent PIN send budget stops here - SE and G0
@@ -30820,6 +32480,7 @@ void setup(){
     // counter is only ever incremented by a wrong PIN against an onboarded
     // wallet and is reset by every successful unlock, so a fresh device never
     // trips this.
+    bootMark("signer (G0) start and lock level");
     if(pinSendBudgetSpent()) dispPinBudgetSpentForever();   // never returns
 
 #ifdef FAVILLA_SE_FACTORY_RESET
@@ -30856,6 +32517,7 @@ void setup(){
         I2C_LOCK();
         bool ok = g0_door_commit((uint8_t)door, &held);
         I2C_UNLOCK();
+        bootMark("G0 door commit");
         if(ok){ if(door == DOOR_NOSTR) g_g0DoorNostrCommitted = true; }
         else if(held == DOOR_NOSTR || held == DOOR_BTC || held == DOOR_PASSKEY){
           LOG_BOOT("[BOOT] G0 door memory holds %d but this boot wants %d - restart required\n", (int)held, door);
@@ -30879,10 +32541,11 @@ void setup(){
     // G0 refuses every Nostr fetch until this has succeeded in its power-on
     // life, so skipping it (a modified ESP32) buys nothing. Only the daily
     // PIN can unlock again. A failure is retried at the next daily PIN entry.
-    if(g0Ok && favilla::se_is_ready() && favilla::se_g0_objects_present()){
+    if(g0Ok && seG0ObjectsLocked()){   // 11gs: the SE read under the lock
       I2C_LOCK();
       bool d1 = g0_door1_lock();
       I2C_UNLOCK();
+      bootMark("G0 Door 1 boot lock");
       if(!d1) LOG_BOOT("[BOOT] Door-1 boot lock did not land - Nostr stays off until the daily PIN retries it\n");
     }
     // ── Two-door: the power-cycle witness ──────────────────────────────
@@ -30893,10 +32556,11 @@ void setup(){
     // a soft reboot it is refused and the latch keeps the door already chosen.
     // MUST run before any PIN entry: a PIN can only extend FROM neutral.
     // Needs the G0 up (g0_init above) and the SE ready, so it lives here.
-    if(g0Ok && favilla::se_is_ready() && favilla::se_g0_objects_present()){
+    if(g0Ok && seG0ObjectsLocked()){   // 11gs: the SE read under the lock
       I2C_LOCK();
       bool mr = g0_mode_reset();
       I2C_UNLOCK();
+      bootMark("G0 mode reset");
       // 17 Sep 2026: refused reset (soft reboot) + a latch the chosen door
       // cannot use = stuck until a real power cycle. Say so now, before any
       // PIN screen, instead of letting the unlock "succeed" and every sign fail.
@@ -30958,7 +32622,7 @@ void setup(){
       nextState = ST_MENU;
       LOG_BOOT("[CEREMONY] Bitcoin door: spend PIN, then the Bitcoin menu - no daily unlock\n");
     } else {
-      memset(pinBuf,0,sizeof(pinBuf)); pinDigit=0; pinConfirm=false;
+      fav_wipe(pinBuf, sizeof(pinBuf)); pinDigit=0; pinConfirm=false;
       pinModeNew=false; nextState=ST_PIN_ENTRY;
     }
   } else if(favilla::se_object_exists(favilla::SE_OBJ_USER_PIN)){
@@ -30969,7 +32633,7 @@ void setup(){
     // the user enters their CURRENT pin, we open a session, run the in-session
     // wipe, then reboot to a clean onboard.
     LOG_BOOT("[BOOT] orphaned PIN object (scalar absent) -> recovery wipe via PIN entry\n");
-    memset(pinBuf,0,sizeof(pinBuf)); pinDigit=0; pinConfirm=false;
+    fav_wipe(pinBuf, sizeof(pinBuf)); pinDigit=0; pinConfirm=false;
     pinModeNew=false; pinRecoveryWipe=true; nextState=ST_PIN_ENTRY;
   } else {
     // No key → first-run onboarding screen (Create / Restore).
@@ -31855,6 +33519,13 @@ void loop(){
   }
 
   // ── NIP-17 wrap-decrypt — both stages in one main-loop pass ──────────────
+  // 11fw: buttons first. A gift-wrap decrypt holds this pass for over a
+  // second (two G0 layers); none starts within 2 s of a press, so moving
+  // through a menu during a DM backlog stays quick. The page waits on the
+  // result (20 s timeout), so a short hold costs nothing.
+  if (wrapDecryptPending && !wrapDecryptReady && !wrapDecryptFailed && (millis() - g_lastPressMs) < 2000UL && g_lastPressMs) {
+    static uint32_t heldLog = 0; if (millis() - heldLog > 5000) { heldLog = millis(); Serial.println("[wrap-dec] held 2 s after a button press (buttons first)"); }
+  } else
   if (wrapDecryptPending && !wrapDecryptReady && !wrapDecryptFailed) {
     // Reset watchdog before starting work. Bursts of wrap-decrypts (a
     // user scrolling into a DM thread with a long history) can keep
@@ -31999,7 +33670,7 @@ void loop(){
   // If bunker mode is active, return to ST_BUNKER_STATUS so the user
   // sees the request count tick up. Otherwise (transient nostrconnect
   // or PWA flow) return to main menu. Mirrors the manual approve path.
-  if(autoSignDoneAt>0 && millis()>autoSignDoneAt){
+  if(autoSignDoneAt>0 && !msPending(autoSignDoneAt)){   // 11gv: wrap-safe
     autoSignDoneAt=0;
     if(bunkerActive){
       nextState=ST_BUNKER_STATUS;

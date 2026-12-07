@@ -40,12 +40,41 @@ UTF-16 surrogate. No client is known to produce any of these.
 ## Messaging
 - NIP-17 messages have no forward secrecy by design of the NIP; the KEY adds
   none.
+- Reading limit (11fz, Settings > Security > Reading limit, on by default):
+  each app may decrypt 100 messages in 10 minutes without a prompt; the
+  101st puts READ REQUEST up for that app only. Allowing gives it 10 minutes
+  with no count; refusing shuts it out for 10 minutes. An app is a NIP-46
+  client (by its pubkey) or the paired phone (the `/api/` routes, over Wi-Fi
+  or the app channel). Counts are in RAM and start again at every lock. It
+  bounds a paired app reading the whole history quickly; an app that reads
+  slowly, under the limit, is not stopped (Manual mode asks before any
+  reading).
 
 ## Wi-Fi route
 - Internal RAM headroom is tight when the web server and TLS are both up
   (about 42 KB free after the camera reserve is released; a DM burst dipped to
   2.8 KB once and an allocation failed, 11am bench). The Bluetooth route has
   more room. Watch `[ALLOC] FAILED` in the log.
+
+## Secure element
+### A KEY can be set up 63 times
+Every new wallet, made or restored from words, goes into a fresh set of
+secure element objects (an object generation, 1 to 63, `SE_GEN_MAX` in
+`src/se_signer.h`). The old set is never deleted: from v5.1 only a PIN may
+delete its own PIN object and nobody may delete the G0's auth object,
+because an object someone else can delete can be recreated with values of
+their choosing, which for a PIN is a PIN reset. A wipe destroys the secrets
+of the old set; its empty objects stay and guard nothing.
+- What uses one: each setup or restore that gets as far as writing its first
+  object. A setup that fails before then leaves its slot free.
+- What does not free one: a wipe, Delete key, a recovery wipe, a reflash.
+- When all 63 are used: setup stops with "All 63 setup slots are used"
+  (11fz; the serial log says `no free object generation left`). Making room
+  needs a full secure element reset (DeleteAll), which also deletes the
+  KEY's device identity (the attestation key and the pairing wrap key), so it
+  is a factory job.
+- Bounded by: 63 is well past normal use; a bench unit that is wiped and set
+  up often is the one that can reach it.
 
 ## Backup and restore
 - A backup made with a passkey-protected record set (VBR_PASS) cannot be

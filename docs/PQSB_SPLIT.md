@@ -1,0 +1,376 @@
+# Quantum-safe vault spends with the search on the phone (design study)
+
+6 Dec 2026. Status: **proposal, not reviewed; a host test build exists (section 9).**
+Nothing here should hold coins until the authors of PQSB, or another reviewer, have
+checked section 4.
+
+## 1. In plain words
+
+PQSB ("Practical Quantum Safe Bitcoin", github.com/EspressoSystems/PQSB, Dec 2026)
+locks coins so that spending needs no signature a quantum computer can break. The
+lock holds the fingerprints (hashes) of many secret numbers. To spend, a computer
+tries billions of versions of the transaction until one lines up closely with a
+few of the secret numbers, then reveals exactly those few. Spends of both their
+designs have been mined on Bitcoin's main network.
+
+Their tool does the search on one computer that holds every secret in a file. Any
+device that can run that search can also make its own spend to any address.
+
+The proposal: the phone does the billions of tries, but it is only given the
+**top part** of each secret number. That is enough to spot a line-up, and nowhere
+near enough to open a fingerprint. The KEY keeps the whole numbers, rebuilds the
+transaction, shows where the coins go, and reveals the few openings only after
+ENTER. A hacked phone can waste time; it cannot spend.
+
+Like a locksmith given a photo of the key's outline: enough to find the right
+door, not enough to cut a key.
+
+## 2. Their design, as used here (theirs, unchanged)
+
+From `qsb2/predicate.py`, `docs/p2wsh.md`, `docs/pins.md`, `docs/legacy.md`,
+`docs/security.md` of that repository:
+
+- A secret is a scalar `s`, drawn in its own cell of the range
+  `L < s <= (q - 1) / 2`, with over 2^200 possible values of its own. The lock
+  commits to the opening `Sigma = (r, s)` (DER, type ALL) as HASH160 (SegWit) or
+  SHA1 (Legacy). `r` is fixed and public: the x-coordinate of `R = kG`,
+  `k = (q + 1) / 2`, 21 bytes.
+- A spend gives digest pairs `(z0, z1)` (sighashes at the script's code
+  separators). With `d = 2 (z0 - z1) mod q`, an opening passes a position of
+  length `D` when `t = d + e s` (e = +1 or -1), folded to `u = min(t, q - t)`,
+  lies in `[a, L]` with `b = D - 28`, `a = 2^(8b - 9)`, `L = 2^(8b - 1) - 1`.
+  For D = 55 to 59 that is `u` of 27 to 31 bytes.
+- The search varies the transaction's locktime and sequence number (SegWit, and
+  Legacy component 0) and, in Legacy components 1 to 3, which public dummy
+  signatures are deleted from the script. Every try only needs the public
+  transaction, the public script and the scalars.
+- The spend reveals, per position: `Sigma`, `T = (r, u)`, keys `A` and `B` made
+  from `s`, and (SegWit pins / Legacy lists) tags or list openings. Then the lock
+  is used up: a second, different spend would reveal more openings.
+
+## 3. The split (ours)
+
+### What the phone gets, once per lock
+
+- The lock's public data: the script, or what builds it (commitments, the
+  co-signature key, Legacy's public dummy signatures).
+- For every scalar, its **coarse value** `c = s >> P` with `P = 204`, and the
+  vector it belongs to. The phone learns the top 51 of `s`'s 255 bits; 2^204
+  values of each scalar stay unknown to it.
+- Not the list secrets `x_e` (Legacy), not the co-signature key.
+
+### The phone's search
+
+Exactly their search, with each scalar replaced by the interval
+`[c * 2^P, (c + 1) * 2^P)`. A candidate is **clear** when every value in that
+interval passes (or fails) the same way, and **unclear** when the interval
+straddles an edge `a` or `L`. The phone keeps only nonces where every chosen
+position is a clear pass. A hit is unclear with chance about
+`2 * 2^204 / 2^(8b - 1)`: about 1 in 1,000 at the strictest length used
+(D = 55), 1 in 260,000 at D = 56 and far less at 57 to 59. The search costs the
+same as theirs to within a fraction of a percent. Their GPU solvers already look scalars up in a
+sorted table with a coarse prefix filter first (`near_keys` in `predicate.py`).
+
+### What the KEY does
+
+1. Receive the spend request: inputs, outputs, fee, the nonce found, and for
+   each position the scalar index and sign (Legacy: also the subset ranks).
+   The request carries the deposit transaction itself; the KEY checks it hashes
+   to the input's txid, pays this vault, and takes the amount from it (audit F1).
+   The sequence and locktime must be the phone's fixed "no lock" values (audit V1).
+2. Rebuild the transaction itself and compute every digest itself.
+3. **Repeat the phone's coarse test** for every position. If any position is
+   unclear, refuse without running the exact test (see 4.3).
+4. Run the exact test with the whole scalars. Check the pins' or lists' rules
+   and the arrangements left (their figures).
+5. Show the destination, amount and fee. Wait for ENTER.
+6. Check this lock's record: never opened, or opened for this exact request
+   (every byte, the amount included). Write the record before revealing anything.
+7. Return the openings: per position `Sigma`, `T`, `A`, `B`, plus tags or list
+   openings and the co-signature. About 1.2 to 2 KB, ten or so QR frames. The
+   phone assembles the full transaction from the public script it holds.
+
+### Where the secrets live
+
+On the signer chip, next to the Bitcoin seed it already holds (the same chip
+answers G0_CMD_BTCSIGN today), behind the BITCOIN door's PIN. Each lock's
+scalars, list secrets and co-signature key are derived from the seed and a lock
+number (HMAC-SHA512 with a fixed label, mapped into the cells, drawn again on the
+cases their generator redraws), so every lock comes back from the recovery words.
+
+Exactly (`pqv_derive`, `draw` in `g0/src/pqv.c`): seed = the BIP-39 seed (PBKDF2-HMAC-SHA512
+of the words and the passphrase, 64 bytes); root = HMAC-SHA512(key "Favilla PQSB lock v1",
+seed); each value = the first 32 bytes of HMAC-SHA512(root, tag 4 | lock number u32 BE | level |
+item u32 BE | counter u32 BE). The lock number and level are in every input, so each vault (and
+each level) has its own values; the cell order, the scalars and the co-signature key come from
+different tags.
+
+What this rests on (raised on PQSB issue #7, 7 Dec 2026): PQSB's Proposition 1 assumes each
+secret is hard to guess given the others; derived secrets are determined by the seed, so the
+argument first replaces them by independent uniform values, at the cost of HMAC-SHA512 being a
+pseudorandom function (the same assumption as BIP-32). And the seed caps a vault at rest: a
+guessed seed can be checked against the commitments (and the coarse values, if the phone's
+copy is stolen). 12 words: 128 bits classically, about 2^64 Grover steps (each a whole
+PBKDF2 and derivation). 24 words: 256 and 2^128. Both caps apply to every coin the seed holds,
+not only vaults, but they sit below PQSB's own at-rest figures (about 150 bits, 2^75 quantum)
+for 12 words. Vaults for real funds: 24 words. A BIP-39 passphrase adds its own entropy.
+
+## 4. Why the phone cannot spend, and what it does leak
+
+### 4.1 Spending needs whole openings
+
+Every position checks `HASH160(Sigma)` (or SHA1) against a commitment.
+`Sigma` contains the whole `s`. The phone knows `s` only to within 2^204
+values. Finding the rest means inverting the hash on one of 2^204 candidates per
+scalar: their own assumption ("every opening has more than 2^200 values of its
+own, so guessing one is no easier than inverting the hash") still holds as
+written. The real floor is the hash itself: about 2^87 openings of the right
+shape match each commitment, so Grover's search needs about 2^80 steps, with or
+without the coarse values (audit V5; an earlier draft said 2^102, which was wrong).
+
+### 4.2 The forger in flight is unchanged
+
+Their bound for a forger who has seen one spend counts arrangements of the
+revealed openings and the chance of a digest landing near them. It does not
+depend on how much is known about the unrevealed scalars, provided those still
+cannot be opened (4.1). The coarse values give no way to open a new position.
+
+### 4.3 The KEY must not be a yes/no oracle
+
+If the KEY answered "passes" or "fails" on its exact test, a hacked phone could
+send candidates near an edge and learn the low bits of `s` one answer at a time.
+Step 3 stops that: the KEY only runs the exact test on candidates whose result
+the coarse value already decides, so its answer tells the phone nothing it did
+not know. Every answer also needs ENTER.
+
+### 4.4 Never twice
+
+The record in step 6 is enforced by the KEY, not by the phone. It is lost when a
+KEY is restored from the recovery words, so after a restore the app must look up
+every lock on the chain and the KEY must refuse a lock the app has not shown as
+unspent. A spend that was revealed but never broadcast can only be broadcast
+again as the same transaction; its fee cannot be raised.
+
+The record holds the SHA-256 of the whole request, the amount included, and the
+first bytes of the lock's program, so it belongs to one wallet: words restored on
+the same KEY are not blocked by another wallet's records (audit V4).
+
+A vault address takes one payment. A second coin sent to it can never be opened
+by the KEY (the record refuses), and after the first spend it rests at the 2^80
+level. The KEY says so when it shows the vault (audit V3); spending every coin of a
+vault in one request is not built.
+
+### 4.6 The window starts when the openings leave the KEY (audit V2)
+
+PQSB's level 80 is priced for a forger who sees the openings in the mempool and
+has until the next block. Here the openings exist from the moment the KEY shows
+its QR. A hacked phone can keep them and not broadcast: the coin is still unspent,
+and the forger has no deadline. At level 80 that is about 2^80 work, roughly 16
+BTC of mining by the earlier estimate, spread over as long as it likes.
+
+Scaled from the paper's own comparison (its 91-bit level is about 10,600 blocks of the
+whole network's hashing, two header hashes a trial; arithmetic posted on PQSB issue #7): about
+4 blocks at level 80, about 1,000 blocks (a week) at 88, about 128,000 blocks (2.4 years) at 95.
+
+The KEY makes and signs level 80 and level 88 (7 Dec 2026). The owner picks the level on the
+KEY's screen when the vault is made, never the phone: a hacked phone that asked for 64 would get
+a vault 65,536 times easier to forge. The level is part of the derivation, so vault n at 80 and
+vault n at 88 are two different vaults, both restorable from the words (try both levels). The
+level 88 script is PQSB's `p2wsh_pins.LEVELS[88]` byte for byte (checked against their
+`script_of` on the host). The search at 88 is 2^39.79 tries: about 18 minutes on an RTX 3070 Ti,
+5 hours on a MacBook M3's GPU (PQSB's figure), about 21 hours on an iPhone 11; the vault test
+page searches on the processor only, which is too slow for 88.
+
+So level 80 is a test level. Before real funds: a level whose long-window cost is
+out of reach (88 or more, about 256 times the search; 95 for openings that may be held for
+days), and a way to shorten the
+window that does not trust the phone. The KEY broadcasting itself would do it,
+but a Bitcoin life never starts the radios; that is the owner's decision. Until
+then: broadcast at once, and treat a vault whose spend was not seen on the chain
+within minutes as exposed.
+
+### 4.5 What is weaker than their design
+
+- If the phone is hacked, the attacker holds the top 51 bits of every scalar of
+  every lock exported to it. Coins at rest then rest on 2^204 unknown values per
+  scalar instead of about 2^247 (a cell's width at their largest vectors). Both are far above the hash's
+  own 160 bits.
+- More code: the KEY's checks (step 2 to 6) are new and must be right.
+- The openings pass through the phone before broadcast (4.6).
+
+### 4.7 Search on another computer (FVSJ, FVSR; 7 Dec 2026)
+
+The phone may hand the search, and only the search, to a computer with a graphics card. Nothing
+moves but public numbers, and nothing that comes back is trusted:
+
+- **The job (FVSJ), phone to computer**, an animated UR `bytes` code of plain parts (about 2.3 KB,
+  16 parts at 150 bytes):
+  `"FVSJ" | 1 | lock length u16 LE | FVPL | prev txid 32 (internal order) | prev vout u32 LE | amount u64 LE | n_out u8 | n_out x (value u64 LE | script length u8 | script)`.
+  It is what the search needs: the public lock (the top 51 bits of each secret, treated as public
+  since the phone is assumed hackable) and the payment. The computer learns the vault and where the
+  money goes; it never sees an opening, which the KEY gives only to the phone.
+- **The answer (FVSR), computer to phone**, one UR `bytes` code of 35 bytes:
+  `"FVSR" | 1 | program, first 4 bytes | sequence u32 LE | locktime u32 LE | 9 x (entry u8 | sign u8, 0 for +, 1 for -)`.
+- **The phone's check before it makes the request** (`checkSearchAnswer` in the vault page's core.js):
+  the program prefix is this vault's; the sequence has bit 31 and the locktime is in 500,000,000 to
+  +2^29-1; the phone's own `exactCheck` on its own payment with that sequence and locktime finds a
+  solution, and it is exactly the answer's picks. Anything else is refused and no request is made.
+  The request is then made by the phone as after its own search, and the KEY checks it all again.
+- A hacked computer can only withhold the answer or waste time: it cannot change the payment, the
+  fee, the vault or the time-lock rule, and it learns nothing the phone does not already treat as public.
+- **Over Nostr instead of QR** (vault page, 7 Dec 2026). Each page makes its own random Nostr key,
+  kept in that browser. The computer shows its npub as its link code; the phone scans it once. A
+  message is a kind 8333 rumor `{type, v: 1, id, ...}` (`job` with `job`: FVSJ hex; `status` with
+  `state` "accepted" or "searching", `tries`, `rate` (tries a second), `expected` (the usual number
+  of tries), `engine` "gpu" or "cpu", and `text` (the same in words); `answer` with `ans`: FVSR hex;
+  `error` with `text`). The computer sends "accepted" the moment it starts a job, then where the
+  search is every 30 seconds; the phone shows a spinner, the time left (from the numbers, carried
+  forward between updates) and says so plainly when nothing has come for 90 seconds, sealed and gift-wrapped to the other
+  page's key (NIP-59, NIP-44): a relay sees a wrap addressed to a key, not who sent it or what is in
+  it. The phone takes messages only from the computer it linked, only for the job it sent, and still
+  checks the answer as above. The computer learns a phone from its first job and shows it (the
+  phone's npub, the vault, the amount) before searching; only phones the owner chose to link are
+  searched for with no click, and only while "Search as soon as a job arrives" is on. Jobs older
+  than two hours are not searched. Default relays nos.lol, relay.damus.io, relay.primal.net
+  (editable). relay.favillakey.io refuses gift wraps to keys not on its allow-list, so it is not a
+  default for this.
+- **Vectors for another implementation** (`harness/pqsb_split/link_vectors.json`, made and checked
+  by `web/make_link_vectors.js` from the page's own library, test keys only): BIP-340 signatures with
+  a fixed aux, the NIP-44 v2 conversation key and payloads (fixed nonces) of a job, a status, an
+  answer and an error, and frozen gift wraps to take (job, answer, status) and to refuse or ignore
+  (a stranger's answer, another job id, a broken seal signature, a rumor naming the computer inside
+  a stranger's seal, another rumor kind). The answer in them makes the vectors' FVPS v2 byte for byte.
+- Tests (`harness/pqsb_split/web`): `nettest.js` (a relay run on the test machine; the link code;
+  an unknown phone's job shown and not run; searched on the card and answered over the relay; the
+  ESP32's deposit check, the KEY's code and Bitcoin Core take the result; the relay held only gift
+  wraps; a linked phone's next job searched with no click; a stranger's answer and the computer's
+  answer for another nonce not taken); `test.js` (the job reads back; the answer to the vector makes
+  the vector's FVPS byte for byte; a changed pick, sign, nonce, vault, a time-locked nonce and an
+  answer for another payment are refused), `remotetest.js` (two pages: the phone shows the job, the
+  computer reads it off the QR pictures and searches on WebGPU, the phone reads the answer and makes
+  the request; the ESP32's deposit check, the KEY's code and Bitcoin Core take the result).
+
+## 5. Theirs or ours
+
+| Part | Whose |
+|---|---|
+| Both lock designs, levels, tries, sizes, the M3 and RTX 5090 times, the forgery bounds, the 150-bit at-rest figure, the 33,000 BTC forgery cost at level 91 | theirs |
+| Giving the search only coarse scalars, the clear/unclear rule, the KEY's checks, seed derivation, the never-twice record on the KEY | ours, unreviewed |
+| KEY and iPhone times | our estimates, not measured |
+
+## 6. Expected times (estimates)
+
+iPhone GPU taken as 2 to 3 times slower than the M3 laptop's GPU; their solver
+has a Metal build. Plus about a minute on the KEY: scan, checks, ENTER, QR back.
+
+| Lock | M3 laptop (theirs) | iPhone search (estimate) |
+|---|---|---|
+| Legacy 100 | 1 to 2 s | 2 to 6 s |
+| Legacy 108 | 7 to 8 s | 15 to 25 s |
+| Legacy 116 | 14 to 15 s | 30 to 45 s |
+| Legacy 124 | 24 to 26 s | 50 to 80 s |
+| SegWit 80 | about 73 s | 2.5 to 4 minutes |
+
+Legacy funding and spends are nonstandard and go to a miner directly. SegWit
+spends relay normally.
+
+## 7. Open questions for a reviewer
+
+1. Is 4.2 right: does partial knowledge of unrevealed scalars leave the in-flight
+   forgery bound unchanged, for both the pinned SegWit lock and the four-component
+   Legacy lock?
+2. Is `P = 204` the right cut, or should the phone get fewer bits?
+3. Does the cells layout (each scalar in its own cell, in a secret order) leak
+   more than intended once the coarse values are known?
+4. Anything in the Legacy list selections that the coarse values interact with?
+
+## 8. Not decided
+
+- Licence: their repository states none, so nothing is copied from it. A build
+  would be written from the paper.
+- Which lock and level, after measuring a real phone and a real KEY.
+- Asking the authors: public contact, needs the owner's go.
+
+## 9. Test build (6 Dec 2026)
+
+SegWit lock only, levels 64 to 88 and a test layout. Nothing is wired to a command,
+a screen or the app; no coins.
+
+| Part | Where |
+|---|---|
+| The KEY's side: secrets from the seed, the script, the public lock, the coarse test, the spend checks, the openings | `g0/src/pqv.c`, `pqv.h` (plain C, the G0's own hashes and libsecp256k1; 6.8 KB on the Cortex-M0+, not linked yet) |
+| The KEY's side on a host | `g0/tests/host_pqv.c`, `g0/tests/run_pqv.sh` |
+| The phone's side (reference for the apps) | `harness/pqsb_split/phone.py` |
+| Bitcoin Core's consensus library (26.0) | `harness/pqsb_split/verify/` |
+| End to end | `sh harness/pqsb_split/run.sh`, in CI (job `btc-harness`) |
+| Proof of a spend from the chain (the lock, the openings, every signature check, and what the phone held), Python only | `harness/pqsb_split/prove.py` (`--txid`, or `--vectors`), tested by `test_prove.py` |
+
+Formats between the KEY and the phone: FVPL (the public lock, 2,209 bytes), FVPS
+(a spend request: v2 from the phone with the deposit transaction attached, about
+170 bytes plus the deposit, at most 4,095 as the KEY reads it; v1, the part the
+ESP32 hands the G0, about 170 bytes), FVPW (the openings, about 1.5 KB); `pqv.h`,
+`src/pqv_req.h`.
+
+What it shows:
+
+- Our script is byte for byte the script their code builds from the same secrets,
+  at the test layout and levels 64, 80 and 88, and their own setup checks accept
+  the secrets we derive from a seed (checked once here against their code; their
+  code is not in the repository or CI).
+- The coarse test never disagrees with the exact test, over 200,000 cases drawn at
+  the edges of the windows (`host_pqv selftest`).
+- The phone, holding only the public lock, finds spends: the test layout in tens of
+  tries, level 64 in about 62,000 tries (0.1 s in Python), level 72 in 7.8 million
+  (17 s in Python), level 80 (the KEY's level) in 55 minutes of plain Python on two
+  cores, opened by the KEY's side and accepted by the consensus library.
+- The KEY checks each request, shows amount and fee, writes its record and returns
+  the openings; the spend is accepted by Bitcoin Core's consensus library, within
+  the relay limits (51 items, none over 80 bytes, script 1,985 bytes, about
+  1,061 vB). The same openings paying one satoshi less are refused.
+- The KEY refuses: a changed output, another entry at a position, another lock
+  number or program, outputs above the amount, a time-locked spend (sequence bit 31
+  clear, or a locktime outside 1985 to 2002), and a second, different spend of the
+  same lock (at the check and at the reveal), including the same txid at another
+  amount. The same request again gives the same openings.
+- The ESP32 refuses a request without the deposit transaction, a deposit that does
+  not hash to the txid, one whose output is not this vault, and one whose amount is
+  not the request's (`harness/pqsb_split/req_v2.c` runs `src/pqv_req.h` on the host).
+
+## 10. On a V4 KEY (test image, 6 Dec 2026)
+
+The V4's G0 is 96% full, so the vault goes in a separate G0 image, env `g0_pqv`:
+the vault in, Emberwill out (its glue is stubbed and its pages are never touched,
+so flashing env `g0` again brings Emberwill back as it was). Restore point for the
+firmware repository: commit d75d8a0.
+
+| Part | Where |
+|---|---|
+| G0 command 0x2B PQV (PROBE, EXPORT, OPEN), registers 0x26 PQV_IN and 0x27 PQV_OUT (read in pages through its offset), BTC door only, seed through `get_seed()` (spend PIN, latch checked and burned) | `g0/src/pqv_glue.inc` |
+| Never-twice records: one 2 KB page at 0x0801D000, written before the openings leave, each the SHA-256 of the opened request and the start of its lock's program (`PQR2`); the image is capped below it (118,784 bytes; it builds at about 107.7 KB) | `pqv_glue.inc`, `key_store.c` (`ks_pqv_*`) |
+| ESP32: the deposit check (FVPS v2 to v1) | `src/pqv_req.h` |
+| The command layer on a host, with the page as NOR flash: probe, export, open, the same transaction again, another transaction refused, seed refused, a page with leftovers formatted once, a torn record, a full page refused before the seed, a failed record write | `g0/tests/host_pqv_glue.c`, run by `harness/pqsb_split/run.sh` |
+| ESP32: `g0_pqv()` | `src/g0_signer.cpp` |
+| ESP32: BITCOIN > Wallets > Single-sig > Quantum vault: Show a vault (0 to 9, then level 80 or 88, picked on the KEY), Sign a vault spend (80 or 88) | `src/multisig_ui.inc` |
+| Test vectors for both apps (one spend at level 64, accepted by Bitcoin Core's consensus library) | `harness/pqsb_split/vectors.json` |
+
+The KEY shows the vault number, every output's address and amount, and the fee
+before ENTER, and asks the spend PIN for every export and every opening, as for a
+signature. Signing a vault spend needs a Bitcoin life (radios never started).
+
+## 11. Audit, 6 Dec 2026
+
+An independent review (`docs/PQSB_SPLIT_AUDIT.md` was its brief) found the split's
+maths and its oracle claim sound (C1 to C6, C8, C9, F2) and never-twice broken. Status:
+
+| Finding | Severity | Status |
+|---|---|---|
+| F1: amount trusted, record keyed by txid | High | Fixed: the deposit transaction in the request, checked on the ESP32; the record is the request's hash |
+| V1: sequence and locktime unchecked (a hacked phone could hold the openings for months) | High | Fixed: the G0 and the ESP32 refuse anything but the phone's "no lock" values |
+| V2: the openings leave the KEY before broadcast | High (design) | Open: 4.6. Level 80 stays a test level |
+| V3: a second deposit is stuck and exposed | Medium | Warned on the KEY's vault screen; spending every coin of a vault in one request not built |
+| V4: records not tied to the wallet; page never erased; the normal image could reach the page | Low to medium | Records tied to the program. The 42-record page and the normal image's cap are open |
+| V5: "2^102 with Grover" | Note | Corrected in 4.1: about 2^80 |
+
+Not built yet: the app's search on the phone's GPU (iPhone, Android), the Legacy
+lock, the vault on the U375 (KEYPQ1), where there is room for it in the normal
+image.

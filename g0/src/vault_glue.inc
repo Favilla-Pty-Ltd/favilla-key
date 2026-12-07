@@ -81,7 +81,17 @@
                             * right UVCHECK (a PIN on the KEY), in a PASSKEY life, with the passkey master
                             * readable. Stored in flash. Stricter: at once (the budgets drop to it). Looser
                             * or none: from the next power-on. Out: the LIMIT output. */
+#define VLT_OP_RDPLOCK 10  /* v25 (25 Nov 2026): the owner's readout lock (rdp_glue.inc). data = 1 or 2 (RDP level).
+                            * Gated as SETLIM. Out: result (0, 0xE4, 0xE5, 0xE6) || RDP byte at power-on ||
+                            * RDP byte programmed (from the next power-on). */
 
+#define VLT_OP_FOLDER 11   /* v28 (3 Dec 2026, issue #111): the sealed folder's answers. data = c (1..2) || c x challenge 32.
+                              PASSKEY life only, with the master readable (the VAULT PIN window).
+                              K_folder = HMAC(K_vault, "FLDR"); answer i = HMAC(K_folder,
+                              "FAVILLA-FOLDER-ANSWER-v1\0" || challenge i). Out: c x 32. No budget:
+                              it opens no record. K_vault comes from the seed, so a KEY restored
+                              from its words gives the same answers; K_folder never leaves the G0. */
+#define VLT_E_FOLDER 0xEF   /* FOLDER: c not 1 or 2, wrong length, or not a PASSKEY life */
 #define VLT_E_INPUT  0xE1   /* no VAULT_IN, bad op, bad length or a malformed plaintext */
 #define VLT_E_KEYS   0xE2   /* no keys, or no Door-1 boot lock this life */
 #define VLT_E_MASTER 0xE3   /* S_pk not readable (Door 1 locked, absent) */
@@ -94,6 +104,7 @@
 #define VLT_E_LABEL  0xEB   /* LABEL: this life's 800 are used (power cycle) */
 #define VLT_E_TIME   0xEC   /* TOTP: the time is outside the window around the last code served this life */
 #define VLT_E_LIMIT  0xED   /* SETLIM: not a valid limit, not right after a right UVCHECK, not a PASSKEY life, or the flash write failed */
+#define VLT_E_RDP    0xEE   /* RDPLOCK: not level 1 or 2, not right after a right UVCHECK, or not a PASSKEY life */
 #define VLT_TOTP_BACK 60u
 #define VLT_TOTP_FWD  1200u
 static uint64_t g_totp_last = 0;   /* v17: the time of the last code served this power-on life (0: none yet) */
@@ -131,6 +142,7 @@ static int do_vault(void) {
     if (!g_vlt_in_valid || n > VLT_DATA_MAX) res = VLT_E_INPUT;
     else if (op == VLT_OP_LIMIT) { if (n != 0) res = VLT_E_INPUT; else { vlt_lim_out(o); on = 6; goto out; } }   /* v24: no keys, no SE */
     else if (op == VLT_OP_SETLIM) { if (n != 1 || !VLT_LIM_OK(in[0])) res = VLT_E_LIMIT; else if (!armed || g_door != DOOR_PASSKEY) res = VLT_E_LIMIT; }
+    else if (op == VLT_OP_RDPLOCK) { if (n != 1 || in[0] < 1 || in[0] > 2 || !armed || g_door != DOOR_PASSKEY) res = VLT_E_RDP; }   /* v25: as SETLIM */
     else if (op == VLT_OP_SEAL) { if (n < VLT_HDR + 2 || n - VLT_HDR > VLT_PT_MAX || in[VLT_HDR] == 0 || in[VLT_HDR] > 253 || 1u + in[VLT_HDR] > n - VLT_HDR) res = VLT_E_INPUT;   /* site 1..253 (review 2 Nov) */
                                   else if (!impS && g_vlt_limit && !g_vlt_tag_left) res = VLT_E_TAGBUDGET; }   /* 2b review (M2): SEAL outputs a site tag; v15: the import window pays instead */
     else if (op == VLT_OP_OPEN) { if (n < VLT_OVER + 16 || (n - VLT_OVER) % 16 || in[12] == VLT_KIND_TOTP) res = VLT_E_INPUT; else if (g_vlt_limit && !g_vlt_open_left) res = VLT_E_BUDGET; }   /* v17: a TOTP record never opens to the ESP32 */
@@ -141,6 +153,7 @@ static int do_vault(void) {
                if (g_totp_last && (t + VLT_TOTP_BACK < g_totp_last || t > g_totp_last + VLT_TOTP_FWD)) res = VLT_E_TIME; } }
     else if (op == VLT_OP_TAG)  { if (n < 1 || n > 253) res = VLT_E_INPUT; else if (!impT && g_vlt_limit && !g_vlt_tag_left) res = VLT_E_TAGBUDGET; }
     else if (op == VLT_OP_PUBSEAL) { if (n != 0) res = VLT_E_INPUT; }
+    else if (op == VLT_OP_FOLDER) { if (n < 1 || (in[0] != 1 && in[0] != 2) || n != 1u + 32u * in[0] || g_door != DOOR_PASSKEY) res = VLT_E_FOLDER; }   /* v28 */
     else if (op == VLT_OP_LABEL) { if (n < VLT_OVER + 16 || (n - VLT_OVER) % 16 || (in[12] != VLT_KIND_PASSWORD && in[12] != VLT_KIND_TOTP)) res = VLT_E_INPUT; else if (g_lbl_used >= VLT_LABEL_PER_LIFE) res = VLT_E_LABEL; }
     else if (op == VLT_OP_IMPORT) { if (n != 0) res = VLT_E_INPUT; else if (!armed || g_door != DOOR_PASSKEY || g_imp_used) res = VLT_E_IMPORT; }   /* v19: imports happen in VAULT mode */
     else res = VLT_E_INPUT;
@@ -157,7 +170,9 @@ static int do_vault(void) {
     vlt_sub(kv, "ENC", NULL, 0, ke);
     vlt_sub(kv, "MAC", NULL, 0, km);
 
-    if (op == VLT_OP_SETLIM) {   /* v24: the master read above proves a passkey-PIN window is open */
+    if (op == VLT_OP_RDPLOCK) {   /* v25: the master read above proves a passkey-PIN window is open */
+        o[0] = rdp_lock(in[0]); o[1] = g_rdp_boot; o[2] = rdp_next(); on = 3;
+    } else if (op == VLT_OP_SETLIM) {   /* v24: the master read above proves a passkey-PIN window is open */
         uint8_t L = in[0];
         if (!ks_lim_store(L)) { res = VLT_E_LIMIT; goto out; }
         g_vlt_limit_next = L;
@@ -170,6 +185,16 @@ static int do_vault(void) {
     } else if (op == VLT_OP_IMPORT) {   /* v15; v19: the master read above proves a passkey-PIN window is open */
         g_imp_on = 1; g_imp_used = 1; life_save(); g_imp_seal = VLT_IMP_MAX; g_imp_tag = VLT_IMP_MAX;
         o[0] = (uint8_t)(g_imp_seal >> 8); o[1] = (uint8_t)g_imp_seal; o[2] = (uint8_t)(g_imp_tag >> 8); o[3] = (uint8_t)g_imp_tag; on = 4;
+    } else if (op == VLT_OP_FOLDER) {   /* v28: the master read above proves the VAULT PIN window is open */
+        static const uint8_t flab[] = "FAVILLA-FOLDER-ANSWER-v1";   /* sizeof includes the 0 byte: the label ends in \0 */
+        uint8_t kf[32], m[sizeof(flab) + 32];
+        vlt_sub(kv, "FLDR", NULL, 0, kf);
+        for (uint8_t i = 0; i < in[0]; i++) {
+            memcpy(m, flab, sizeof(flab)); memcpy(m + sizeof(flab), in + 1 + 32u * i, 32);
+            hmac_sha256(kf, 32, m, sizeof(m), o + 32u * i);
+        }
+        secure_wipe(kf, 32); secure_wipe(m, sizeof(m));
+        on = 32u * in[0];
     } else if (op == VLT_OP_PUBSEAL) {
         if (vlt_pubseal(kv, o) != 0) { res = VLT_E_PUBKEY; goto out; }
         on = 72;

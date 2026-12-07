@@ -7,6 +7,7 @@ int main(int argc, char **argv) {
     s2_seed_swap(1);   /* G0 v21 (#53): SETKEYS only while the door is UNSET */
     s5_arm_by_daily();
     s6_unset_window();
+    s9_rdp();
     extra_scenarios();
     printf(fails ? "\n%d FAILED\n" : "\nall passed\n", fails);
     return fails != 0;

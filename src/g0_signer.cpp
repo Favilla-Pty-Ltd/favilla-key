@@ -61,6 +61,10 @@ static uint8_t s_v15Present = 0;     // 3 Nov 2026: SELFTEST v15 = IMPORT + LABE
 static uint8_t s_pk2bPresent = 0;    // 2 Nov 2026: SELFTEST v13 = Vault phase 2b
 static uint8_t s_doorPinPresent = 0; // 13 Nov 2026: SELFTEST v19 = one door one PIN
 static uint8_t s_rdp = 0;            // SELFTEST v19 byte 26
+static uint8_t s_folderPresent = 0;   // 3 Dec 2026 (#111): SELFTEST v28 = VAULT FOLDER
+static uint8_t s_noCacheKey = 0;   // 11fv: SELFTEST v27, the G0 has no CACHEKEY (#78)
+static uint8_t s_rdpPresent = 0;     // 25 Nov 2026: SELFTEST v25 = the owner's readout lock
+static uint8_t s_chip = 0;           // Dec 2026: SELFTEST byte 27, the signer chip (0 = G0)
 static uint8_t s_pkm[G0_PKM_LEN]; static bool s_pkmValid = false;   // v19: the master's inner || tag for this window
 static bool    s_aeFault = false;
 // 11 Nov 2026: whether a self-test register with the G0ST magic has been read
@@ -73,7 +77,11 @@ static bool    s_aeFault = false;
 static bool     s_stSeen = false;
 static uint32_t s_stRetryAt = 0;
 static bool g0_read_reg(uint8_t reg, uint8_t* out, size_t len);
+static uint8_t s_stVer = 0, s_stPass = 0, s_stTotal = 0;   // 11gi: the last self-test read, for `status`
+uint8_t g0_selftest_ver(){ return s_stVer; }
+void g0_selftest_counts(uint8_t* pass, uint8_t* total){ if(pass) *pass = s_stPass; if(total) *total = s_stTotal; }
 static void capsFromSelfTest(const uint8_t* selfTest) {
+  s_stVer = selfTest[4]; s_stPass = selfTest[5]; s_stTotal = selfTest[6];
   s_pkPresent = (selfTest[4] >= G0_SELFTEST_VER_PK) ? 1 : 0;
   s_uvPresent = (selfTest[4] >= G0_SELFTEST_VER_UV) ? 1 : 0;
   s_vaultPresent = (selfTest[4] >= G0_SELFTEST_VER_VAULT) ? 1 : 0;
@@ -84,6 +92,10 @@ static void capsFromSelfTest(const uint8_t* selfTest) {
   s_limPresent = (selfTest[4] >= G0_SELFTEST_VER_LIMIT) ? 1 : 0;
   s_doorPinPresent = (selfTest[4] >= G0_SELFTEST_VER_DOORPIN) ? 1 : 0;
   s_rdp = (selfTest[4] >= G0_SELFTEST_VER_DOORPIN) ? selfTest[26] : 0;
+  s_rdpPresent = (selfTest[4] >= G0_SELFTEST_VER_RDP) ? 1 : 0;
+  s_noCacheKey = (selfTest[4] >= G0_SELFTEST_VER_NOCACHEKEY) ? 1 : 0;
+  s_folderPresent = (selfTest[4] >= G0_SELFTEST_VER_FOLDER) ? 1 : 0;
+  s_chip = selfTest[27];   // Dec 2026: 0 = G0 (it answers 0 past its register), bit 0 U375, bit 1 updates
   s_stSeen = true;
 }
 static bool selfTestMagic(const uint8_t* t) { return t[0]=='G' && t[1]=='0' && t[2]=='S' && t[3]=='T'; }
@@ -99,6 +111,20 @@ bool g0_pk_present() { capsRecheck(); return s_pkPresent == 1; }
 static void ae_fault(const char* what) {
   s_aeFault = true;
   Serial.printf("[G0] ANTI-EXFIL FAULT: %s - signature discarded, signing latched off until reboot\n", what);
+}
+// 11fv (26 Nov 2026, audit #79): anti-exfil stops a tampered G0 hiding key bits
+// in a signature, but not in WHETHER it finishes: by failing FINISH (after it
+// has seen t) on some attempts and not others, it could leak about a bit per
+// retry. Each FINISH that fails after a good INIT counts as an abort; at
+// AE_ABORT_MAX in one power-on life signing latches off like a bad signature.
+// A genuine I2C glitch costs one count; three in a life means something is wrong.
+static uint8_t s_aeAborts = 0;
+static constexpr uint8_t AE_ABORT_MAX = 3;
+uint8_t g0_antiexfil_aborts() { return s_aeAborts; }
+static void ae_abort_note(const char* what) {
+  if (s_aeFault) return;
+  if (++s_aeAborts >= AE_ABORT_MAX) { ae_fault(what); Serial.printf("[G0] (%u signing steps failed after INIT this life)\n", (unsigned)s_aeAborts); }
+  else Serial.printf("[G0] anti-exfil: %s failed after INIT (%u of %u this life before signing latches off)\n", what, (unsigned)s_aeAborts, (unsigned)AE_ABORT_MAX);
 }
 // t = SE051 TRNG XOR esp_fill_random, as the seed path does. Fails closed: no
 // SE randomness, no t, no signature (the G0 fetch needs the SE anyway).
@@ -260,7 +286,7 @@ bool g0_init() {
   // 13 Oct 2026: 22 bytes. SELFTEST v6 appends byte 20 = SE051 ENA level and
   // byte 21 = SLEEPDEEP (SE-cut) entries; older G0s answer zeros past their
   // register and the version byte gates the print.
-  uint8_t selfTest[27] = {0};   // 27 Oct 2026: v8 appends byte 23 = anti-exfil present; v19: byte 26 = RDP level (an older G0 answers 0 past its end)
+  uint8_t selfTest[28] = {0};   // Dec 2026: byte 27 = signer chip (U375)   // 27 Oct 2026: v8 appends byte 23 = anti-exfil present; v19: byte 26 = RDP level (an older G0 answers 0 past its end)
   bool haveSelfTest = false;
   for (int a = 0; ok && a < 3 && !haveSelfTest; a++) {   // 11 Nov 2026: three tries, one bad read must not cost the whole boot
     memset(selfTest, 0, sizeof(selfTest));
@@ -618,7 +644,7 @@ static bool g0_pump_relay() {
 
 // One INIT or FINISH exchange on the Nostr path: write the input register,
 // send the command, pump the relay, read SIG_OUT. Caller holds the bus lock.
-static bool g0_ae_exchange(uint8_t reg, const uint8_t* in, size_t inLen, uint8_t cmd, uint8_t out64[64], const char* what) {
+static bool g0_ae_exchange_raw(uint8_t reg, const uint8_t* in, size_t inLen, uint8_t cmd, uint8_t out64[64], const char* what) {
   if (!g0_write_reg(reg, in, inLen)) return false;
   if (!g0_cmd(cmd)) return false;
   uint32_t start = millis(); int steps = 0;
@@ -642,6 +668,13 @@ static bool g0_ae_exchange(uint8_t reg, const uint8_t* in, size_t inLen, uint8_t
     }
     delay(1);
   }
+}
+
+// 11fv (#79): a FINISH that fails is an abort (see ae_abort_note).
+static bool g0_ae_exchange(uint8_t reg, const uint8_t* in, size_t inLen, uint8_t cmd, uint8_t out64[64], const char* what) {
+  const bool ok = g0_ae_exchange_raw(reg, in, inLen, cmd, out64, what);
+  if (!ok && cmd == G0_CMD_AE_FINISH) ae_abort_note(what);
+  return ok;
 }
 
 // 27 Oct 2026: anti-exfil. Two round trips, one check, one verify. See
@@ -1484,10 +1517,10 @@ bool g0_btc_sign(const uint8_t blob[G0_SEED_IN_LEN], const uint8_t req[G0_BTC_RE
   unsigned relay = d[149], ms0 = d[150] | (d[151] << 8);
   // 2. FINISH
   memset(d, 0, sizeof(d));
-  if (!g0_btc_cmd(G0_CMD_AE_FINISH, nullptr, nullptr, d, kind, nullptr, nullptr, t)) { Serial.println("[G0] btc sign: no answer to FINISH"); mbedtls_platform_zeroize(t, 32); return false; }
+  if (!g0_btc_cmd(G0_CMD_AE_FINISH, nullptr, nullptr, d, kind, nullptr, nullptr, t)) { Serial.println("[G0] btc sign: no answer to FINISH"); ae_abort_note("btc sign finish"); mbedtls_platform_zeroize(t, 32); return false; }
   if (!(d[0]=='B' && d[1]=='S' && d[2]=='I' && d[3]=='G') || d[5] != 0) {
     Serial.printf("[G0] btc sign FINISH: FAILED rc %02X (%s) %u ms\n", d[5], g0_fetch_fail_name(d[5]), d[150] | (d[151] << 8));
-    mbedtls_platform_zeroize(t, 32); return false;
+    ae_abort_note("btc sign finish"); mbedtls_platform_zeroize(t, 32); return false;
   }
   uint8_t dl = d[7];
   if (dl < 8 || dl > 72 || d[41] != 0x30 || d[42] != dl - 2) { Serial.println("[G0] btc sign: malformed DER"); mbedtls_platform_zeroize(t, 32); return false; }
@@ -1518,6 +1551,78 @@ bool g0_btc_sign(const uint8_t blob[G0_SEED_IN_LEN], const uint8_t req[G0_BTC_RE
                 d[6], dl, relay, ms0, d[150] | (d[151] << 8));
   mbedtls_platform_zeroize(d, sizeof(d)); mbedtls_platform_zeroize(t, 32);
   return true;
+}
+
+// Quantum-safe vault, TEST (6 Dec 2026): see g0_signer.h. One command, then PQV_OUT is read in
+// 512-byte pages through its offset register (the Wire buffer is G0_WIRE_BUF), then RESET wipes it.
+bool g0_pqv(uint8_t op, uint8_t level, uint32_t index, const uint8_t* req, size_t reqLen,
+            const uint8_t* blob, uint8_t kind, uint8_t* out, size_t cap, size_t* outLen, uint8_t* rc) {
+  *rc = 0xFF; if (outLen) *outLen = 0;
+  if (!s_present || reqLen > G0_PQV_IN_LEN - 8) return false;
+  { uint8_t st = 0xFF;
+    if (g0_status(&st) && (st == G0_ST_SIG_READY || st == G0_ST_ERROR)) { g0_reset(); delay(20); st = 0xFF; g0_status(&st); }
+    if (st != G0_ST_IDLE) { Serial.printf("[G0] pqv: skipped, G0 not idle (%s)\n", (st == 0xFF) ? "no status" : g0_status_name(st)); return false; } }
+  uint8_t in[G0_PQV_IN_LEN] = {0};
+  in[0] = op; in[1] = level; in[2] = (uint8_t)index; in[3] = (uint8_t)(index >> 8); in[4] = (uint8_t)(index >> 16); in[5] = (uint8_t)(index >> 24);
+  in[6] = (uint8_t)reqLen; in[7] = (uint8_t)(reqLen >> 8);
+  if (req && reqLen) memcpy(in + 8, req, reqLen);
+  bool ok = false; size_t n = 0;
+  bus_lock();
+  do {
+    if (blob && !g0_write_reg(kind == 1 ? G0_REG_ENT_IN : G0_REG_SEED_IN, blob, G0_SEED_IN_LEN)) break;
+    if (!g0_write_reg(G0_REG_PQV_IN, in, sizeof in)) break;
+    if (!g0_cmd(G0_CMD_PQV)) break;
+    uint32_t start = millis(), lastLook = 0; int steps = 0; bool done = false;
+    uint8_t stage = 0xFF, lastSt = 0xFF; uint32_t noStatus = 0;
+    for (;;) {
+      if (millis() - start > G0_PQV_POLL_TIMEOUT_MS) {
+        Serial.printf("[G0] pqv: timeout after %lu ms, last status %s, last step %u, status reads failed %lu\n",
+                      (unsigned long)(millis() - start), (lastSt == 0xFF) ? "none" : g0_status_name(lastSt), stage, (unsigned long)noStatus);
+        break;
+      }
+      esp_task_wdt_reset();
+      uint8_t st;
+      if (!g0_status(&st)) { noStatus++; delay(3); continue; }
+      lastSt = st;
+      if (st == G0_ST_NEED_RELAY) { if (++steps > G0_BTC_MAX_RELAY_STEPS) { Serial.println("[G0] pqv: too many relay steps"); break; } if (!g0_pump_relay()) { Serial.println("[G0] pqv: relay failed"); break; } continue; }
+      if (st == G0_ST_BUSY) {
+        // bench diagnosis (6 Dec 2026): while busy, PQV_OUT byte 0 is how far the G0 has got (pqv.h pqv_stage)
+        if (millis() - lastLook > 250) {
+          lastLook = millis(); uint8_t b = 0xFF;
+          if (g0_read_reg(G0_REG_PQV_OUT, &b, 1) && b != stage) { stage = b; Serial.printf("[G0] pqv: step %u at %lu ms\n", b, (unsigned long)(millis() - start)); }
+        }
+        delay(5); continue;
+      }
+      if (st == G0_ST_IDLE) {   // never accepted: not the vault test image
+        if (millis() - start > 300) { *rc = 0xFE; Serial.println("[G0] pqv: not accepted (the G0 is not the vault test image)"); break; }
+        delay(5); continue;
+      }
+      if (st == G0_ST_ERROR) { Serial.println("[G0] pqv: G0 ERROR (door, or input not accepted)"); break; }
+      if (st == G0_ST_SIG_READY) { done = true; break; }
+      delay(1);
+    }
+    if (!done) break;
+    Serial.printf("[G0] pqv: answered after %lu ms (last step seen %u)\n", (unsigned long)(millis() - start), stage);
+    uint8_t off[2] = {0, 0}, hdr[9];
+    if (!g0_write_reg(G0_REG_PQV_OUT, off, 2) || !g0_read_reg(G0_REG_PQV_OUT, hdr, 9)) break;
+    if (memcmp(hdr, "PQVO", 4) || hdr[4] != 1 || hdr[5] != op) { Serial.println("[G0] pqv: bad answer header"); break; }
+    *rc = hdr[6]; n = hdr[7] | (size_t)hdr[8] << 8;
+    if (n > cap) { Serial.printf("[G0] pqv: answer %u bytes, room for %u\n", (unsigned)n, (unsigned)cap); n = 0; break; }
+    bool rd = true;
+    for (size_t at = 0; rd && at < n; at += 512) {
+      size_t k = (n - at < 512) ? n - at : 512; uint16_t o = (uint16_t)(9 + at);
+      uint8_t ob[2] = { (uint8_t)o, (uint8_t)(o >> 8) };
+      rd = g0_write_reg(G0_REG_PQV_OUT, ob, 2) && g0_read_reg(G0_REG_PQV_OUT, out + at, k);
+    }
+    if (!rd) { mbedtls_platform_zeroize(out, n); n = 0; break; }
+    ok = true;
+  } while (0);
+  g0_cmd(G0_CMD_RESET);   // always: wipes PQV_OUT on the G0
+  bus_unlock();
+  mbedtls_platform_zeroize(in, sizeof in);
+  if (outLen) *outLen = ok ? n : 0;
+  Serial.printf("[G0] pqv op %u level %u lock %lu: %s rc %02X, %u bytes\n", op, level, (unsigned long)index, ok ? "answered" : "FAILED", *rc, (unsigned)(ok ? n : 0));
+  return ok && *rc == 0;
 }
 
 // BIP-137 message signing (15 Oct 2026). Same fetch + burn as a transaction
@@ -1551,9 +1656,9 @@ bool g0_msg_sign(const uint8_t blob[G0_SEED_IN_LEN], uint8_t kind,
   unsigned relay = d[149];
   // 2. FINISH
   memset(d, 0, sizeof(d));
-  if (!g0_btc_cmd(G0_CMD_AE_FINISH, nullptr, nullptr, d, kind, nullptr, nullptr, t)) { Serial.println("[G0] msg sign: no answer to FINISH"); mbedtls_platform_zeroize(t, 32); return false; }
+  if (!g0_btc_cmd(G0_CMD_AE_FINISH, nullptr, nullptr, d, kind, nullptr, nullptr, t)) { Serial.println("[G0] msg sign: no answer to FINISH"); ae_abort_note("msg sign finish"); mbedtls_platform_zeroize(t, 32); return false; }
   if (!(d[0]=='M' && d[1]=='S' && d[2]=='I' && d[3]=='G') || d[5] != 0) {
-    Serial.printf("[G0] msg sign FINISH: FAILED rc %02X (%s)\n", d[5], g0_fetch_fail_name(d[5])); mbedtls_platform_zeroize(t, 32); return false;
+    Serial.printf("[G0] msg sign FINISH: FAILED rc %02X (%s)\n", d[5], g0_fetch_fail_name(d[5])); ae_abort_note("msg sign finish"); mbedtls_platform_zeroize(t, 32); return false;
   }
   if (d[41] < 39 || d[41] > 42) { Serial.println("[G0] msg sign: unexpected BIP-137 header"); mbedtls_platform_zeroize(t, 32); return false; }
   if (memcmp(d + 8, pub33, 33) != 0 || memcmp(d + 106, digest, 32) != 0 || memcmp(d + 152, r0, 33) != 0) {
@@ -1773,6 +1878,8 @@ bool g0_get_pubkey(uint8_t xonly_out[32]) {
 }
 
 bool g0_get_cache_key(uint8_t key_out[32]) {
+  capsRecheck();
+  if (s_noCacheKey) return false;   // 11fv (#78): a v27 G0 has no CACHEKEY; never wait on it
   return g0_simple_cmd(G0_CMD_CACHEKEY, key_out);
 }
 
@@ -1789,7 +1896,7 @@ static void capsRecheck() {
   uint32_t now = millis();
   if (s_stRetryAt && (int32_t)(now - s_stRetryAt) < 0) return;
   s_stRetryAt = now + 2000;
-  uint8_t t[27] = {0};
+  uint8_t t[28] = {0};
   bus_lock();
   bool ok = g0_read_reg(G0_REG_SELFTEST, t, sizeof(t)) && selfTestMagic(t);
   bus_unlock();
@@ -1805,13 +1912,18 @@ bool g0_pk2b_present() { capsRecheck(); return s_pk2bPresent == 1; }
 bool g0_vpub_present() { capsRecheck(); return s_vpubPresent == 1; }
 bool g0_v15_present() { capsRecheck(); return s_v15Present == 1; }
 bool g0_v17_present() { capsRecheck(); return s_v17Present == 1; }
+bool g0_folder_present() { capsRecheck(); return s_folderPresent == 1; }
 bool g0_limit_present() { capsRecheck(); return s_limPresent == 1; }
 // 2 Nov 2026: one VAULT command. The bus lock is held from the first status
 // read to the RESET at the end (the FIDO task calls this, see g0_pk_run). The
 // RESET wipes VAULT_OUT on the G0, so an opened record does not stay there.
 static bool g0_vault_inner(uint8_t op, const uint8_t* data, size_t n, uint8_t* out, size_t* outN, uint8_t* res, uint8_t* left);
 bool g0_vault(uint8_t op, const uint8_t* data, size_t n, uint8_t* out, size_t* outN, uint8_t* res, uint8_t* left) {
-  if (s_winOpen) {   // 2b: PASSKEY life - one window around this VAULT op
+  // 11fa (26 Nov 2026, Josh: Settings took seconds to open): LIMIT reads the
+  // G0's own counters, with no keys and no secure element (G0 v24), so it needs
+  // no passkey window. Opening one (a secure element session with the PIN) for
+  // it was the wait on every Settings page.
+  if (s_winOpen && op != G0_VAULT_LIMIT) {   // 2b: PASSKEY life - one window around this VAULT op
     if (res) *res = 0xFF;
     if (outN) *outN = 0;
     bus_lock();   // review (H1): ARM, op and burn as one locked section
@@ -1914,6 +2026,47 @@ void g0_pkm_set(const uint8_t pkm[G0_PKM_LEN]) { memcpy(s_pkm, pkm, G0_PKM_LEN);
 void g0_pkm_clear() { mbedtls_platform_zeroize(s_pkm, sizeof s_pkm); s_pkmValid = false; }
 bool g0_doorpin_present() { capsRecheck(); return s_doorPinPresent == 1; }
 uint8_t g0_rdp_level() { capsRecheck(); return s_rdp; }
+bool g0_rdp_present() { capsRecheck(); return s_rdpPresent == 1; }
+// v25: command RDP (ops 0 STATE and 1 IMAGE, no gate). The lock itself is VAULT op RDPLOCK (pk_records.cpp).
+static bool g0_rdp_cmd(uint8_t op, uint8_t d[64]) {
+  if (!s_present || s_rdpPresent != 1) return false;
+  bus_lock();
+  { uint8_t st = 0xFF;
+    if (g0_status(&st) && (st == G0_ST_SIG_READY || st == G0_ST_ERROR)) { g0_reset(); delay(20); st = 0xFF; g0_status(&st); }
+    if (st != G0_ST_IDLE) { bus_unlock(); return false; } }
+  uint8_t in[32] = {0}; memcpy(in, "FAVILLA-RDP-v1", 14); in[16] = op;
+  bool ok = false;
+  do {
+    if (!g0_write_reg(G0_REG_HASH_IN, in, 32)) break;
+    if (!g0_cmd(G0_CMD_RDP)) break;
+    uint32_t start = millis();
+    for (;;) {
+      if (millis() - start > G0_POLL_TIMEOUT_MS) break;   // IMAGE hashes ~115 KB: well under a second on the G0
+      uint8_t st; if (!g0_status(&st)) break;
+      if (st == G0_ST_SIG_READY) { ok = g0_read_reg(G0_REG_SIG_OUT, d, 64); break; }
+      if (st == G0_ST_ERROR) break;
+      delay(2);
+    }
+  } while (0);
+  if (!ok) g0_cmd(G0_CMD_RESET);
+  bus_unlock();
+  return ok && d[0]=='R' && d[1]=='D' && d[2]=='P' && d[3]=='L' && d[5] == 0;
+}
+bool g0_rdp_state(uint8_t* now, uint8_t* next) {
+  uint8_t d[64] = {0};
+  if (!g0_rdp_cmd(0, d)) return false;
+  if (now) *now = d[6];
+  if (next) *next = d[7];
+  s_rdp = d[6];   // the banner follows what the G0 says now
+  return true;
+}
+bool g0_rdp_image(uint8_t hash[32], uint32_t* len) {
+  uint8_t d[64] = {0};
+  if (!g0_rdp_cmd(1, d)) return false;
+  if (hash) memcpy(hash, d + 12, 32);
+  if (len) *len = (uint32_t)d[8] | ((uint32_t)d[9] << 8) | ((uint32_t)d[10] << 16) | ((uint32_t)d[11] << 24);
+  return true;
+}
 // v19: before each PKSIGN / VAULT, after the RESET that clears the G0's inputs.
 static bool pkm_write() { return !s_pkmValid || s_doorPinPresent != 1 || g0_write_reg(G0_REG_PKM_IN, s_pkm, G0_PKM_LEN); }   // a pre-v19 G0 has no PKM_IN
 bool g0_pk_master(const uint8_t spk[32], uint8_t sealed64[G0_PKM_LEN]) {
@@ -2262,3 +2415,118 @@ bool g0_em_pulse(char* json_out, size_t cap, uint8_t id_out[32], uint8_t sig_out
   return ok && rc == 0;
 }
 #endif  // FAVILLA_EMBERWILL
+
+// =============================================================================
+// STM32U375 signer: updates and the bootloader's report (Dec 2026, issue #112).
+// Nothing here runs on a G0: every entry point checks SELFTEST byte 27 first.
+// =============================================================================
+bool g0_is_u375() { capsRecheck(); return (s_chip & 0x01) != 0; }
+bool g0_update_present() { capsRecheck(); return (s_chip & 0x03) == 0x03; }
+
+static uint32_t upd_le32(const uint8_t* p) { return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24); }
+// One update command: idle check, optional input register, the command, poll,
+// SIG_OUT. With the bus lock held throughout (each command is short; COMMIT,
+// which waits for a person, has its own start/poll below).
+static bool upd_cmd(uint8_t cmd, const uint8_t* in, size_t inLen, uint8_t out[64], uint32_t timeoutMs) {
+  if (!s_present || !g0_update_present()) return false;
+  bus_lock();
+  bool ok = false;
+  do {
+    uint8_t st = 0xFF;
+    if (g0_status(&st) && (st == G0_ST_SIG_READY || st == G0_ST_ERROR)) { g0_cmd(G0_CMD_RESET); delay(5); st = 0xFF; g0_status(&st); }
+    if (st != G0_ST_IDLE) break;
+    if (in && !g0_write_reg(G0_REG_UPD_IN, in, inLen)) break;
+    if (!g0_cmd(cmd)) break;
+    const uint32_t start = millis();
+    for (;;) {
+      if (millis() - start > timeoutMs) break;
+      if (!g0_status(&st)) break;
+      if (st == G0_ST_SIG_READY) { ok = g0_read_reg(G0_REG_SIG_OUT, out, 64); break; }
+      if (st == G0_ST_ERROR) break;
+      delay(2);
+    }
+  } while (0);
+  if (!ok) g0_cmd(G0_CMD_RESET);
+  bus_unlock();
+  return ok;
+}
+bool g0_boot_report(G0BootReport* r) {
+  uint8_t d[64] = {0};
+  if (!upd_cmd(G0_CMD_BOOT_REPORT, nullptr, 0, d, G0_POLL_TIMEOUT_MS)) return false;
+  if (d[0] != 'B' || d[1] != 'O' || d[2] != 'O' || d[3] != 'T') return false;
+  memcpy(r->m, d + 8, 32);
+  r->version = upd_le32(d + 40);
+  const uint32_t tag = upd_le32(d + 44);
+  if ((tag >> 16) != 0x4642u) return false;           // "FB": the bootloader wrote this start's report
+  r->keyKind = (uint8_t)(tag >> 8); r->result = (uint8_t)tag;
+  r->floor = upd_le32(d + 48); r->locks = upd_le32(d + 52); r->install = upd_le32(d + 56);
+  return true;
+}
+static int upd_rc(const uint8_t d[64], char c3) { return (d[0] == 'U' && d[1] == 'P' && d[2] == 'D' && d[3] == (uint8_t)c3) ? d[5] : -1; }
+int g0_upd_stage(const uint8_t* img, size_t len, void (*progress)(size_t, size_t)) {
+  if (!img || len == 0 || len > G0_UPD_SLOT_SIZE) return 0xE1;
+  uint8_t d[64] = {0};
+  if (!upd_cmd(G0_CMD_UPD_BEGIN, nullptr, 0, d, 15000)) return -1;   // erases 105 pages
+  int rc = upd_rc(d, 'B'); if (rc) return rc;
+  uint8_t in[G0_UPD_IN_LEN];
+  for (size_t off = 0; off < len; off += 256) {
+    if (progress) progress(off, len);
+    memset(in + 4, 0xFF, 256);
+    const size_t n = (len - off < 256) ? len - off : 256;
+    memcpy(in + 4, img + off, n);
+    bool blank = true; for (size_t i = 0; i < 256; i++) if (in[4 + i] != 0xFF) { blank = false; break; }
+    if (blank) continue;                                  // staging is erased already
+    in[0] = (uint8_t)off; in[1] = (uint8_t)(off >> 8); in[2] = (uint8_t)(off >> 16); in[3] = (uint8_t)(off >> 24);
+    memset(d, 0, 64);
+    if (!upd_cmd(G0_CMD_UPD_WRITE, in, sizeof in, d, G0_POLL_TIMEOUT_MS)) return -1;
+    rc = upd_rc(d, 'W'); if (rc) return rc;
+  }
+  if (progress) progress(len, len);
+  return 0;
+}
+int g0_upd_prepare(uint32_t* ver, uint32_t* floor, uint32_t* running, uint8_t m[32]) {
+  uint8_t d[64] = {0};
+  if (!upd_cmd(G0_CMD_UPD_PREPARE, nullptr, 0, d, G0_POLL_TIMEOUT_MS)) return -1;
+  const int rc = upd_rc(d, 'P'); if (rc < 0) return -1;
+  if (ver) *ver = upd_le32(d + 8);
+  if (floor) *floor = upd_le32(d + 12);
+  if (running) *running = upd_le32(d + 16);
+  if (m) memcpy(m, d + 20, 32);
+  return rc;
+}
+// COMMIT waits for a person (up to 30 s), so the bus lock is taken per
+// transaction only: the rest of the KEY keeps the bus meanwhile.
+static uint32_t s_commitAt = 0; static bool s_commitOn = false;
+bool g0_upd_commit_start() {
+  if (!s_present || !g0_update_present()) return false;
+  bus_lock();
+  uint8_t st = 0xFF; bool ok = false;
+  if (g0_status(&st) && (st == G0_ST_SIG_READY || st == G0_ST_ERROR)) { g0_cmd(G0_CMD_RESET); delay(5); st = 0xFF; g0_status(&st); }
+  if (st == G0_ST_IDLE) ok = g0_cmd(G0_CMD_UPD_COMMIT);
+  bus_unlock();
+  s_commitOn = ok; s_commitAt = millis();
+  return ok;
+}
+int g0_upd_commit_poll() {
+  if (!s_commitOn) return -1;
+  bus_lock();
+  uint8_t st = 0xFF; int r = 1;
+  if (!g0_status(&st)) r = (millis() - s_commitAt > 35000UL) ? -1 : 1;
+  else if (st == G0_ST_SIG_READY) { uint8_t d[64] = {0}; r = g0_read_reg(G0_REG_SIG_OUT, d, 64) ? upd_rc(d, 'C') : -1; }
+  else if (st == G0_ST_ERROR) r = -1;
+  else if (millis() - s_commitAt > 35000UL) r = -1;      // the signer gives up at 30 s
+  if (r != 1) { s_commitOn = false; g0_cmd(G0_CMD_RESET); }
+  bus_unlock();
+  return r;
+}
+void g0_upd_commit_abort() {
+  bus_lock(); g0_cmd(G0_CMD_RESET); bus_unlock();
+  s_commitOn = false;
+}
+bool g0_upd_restart() {
+  if (!s_present || !g0_update_present()) return false;
+  bus_lock();
+  const bool ok = g0_cmd(G0_CMD_UPD_RESTART);             // no answer: the signer resets
+  bus_unlock();
+  return ok;
+}

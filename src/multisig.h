@@ -173,7 +173,9 @@ static bool ms_xpub_to_string(const bip32_xpub *x, const uint8_t version[4],
   ser[11] = (x->child_number >>  8) & 0xFF; ser[12] =  x->child_number        & 0xFF;
   memcpy(ser + 13, x->chain_code, 32);
   memcpy(ser + 45, x->pubkey, 33);
-  return base58check_encode(ser, 78, out, out_cap) > 0;
+  const bool ok = base58check_encode(ser, 78, out, out_cap) > 0;
+  fav_wipe(ser, sizeof(ser));   // 11fl: as bip84's serialisers, no chain code left on the stack
+  return ok;
 }
 
 // ── Our own BIP-48 account key ─────────────────────────────────────────────

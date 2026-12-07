@@ -652,6 +652,37 @@ void TFT_eSprite::getRotatedBounds(int16_t angle, int16_t w, int16_t h, int16_t 
 }
 
 
+#if defined(ESP32)
+#include "esp_heap_caps.h"
+#endif
+// FAVILLA (11hu): light mode, see Sprite.h.
+const uint16_t* tft_light_lut = nullptr;
+volatile bool tft_light_pause = false;
+static const int32_t LIGHT_ROWS_N = 8 * 320;
+static uint16_t* s_lightRows = nullptr;   // PSRAM on the ESP32 (internal RAM is scarce), made on first use
+static void lightPushRows(TFT_eSPI* tft, int32_t tx, int32_t ty, int32_t w, int32_t h, const uint16_t* src, int32_t stride)
+{
+  if (w <= 0 || h <= 0 || w > 320) return;
+  if (!s_lightRows) {
+#if defined(ESP32) && defined(CONFIG_SPIRAM)
+    s_lightRows = (uint16_t*)heap_caps_malloc(LIGHT_ROWS_N * sizeof(uint16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+#endif
+    if (!s_lightRows) s_lightRows = (uint16_t*)malloc(LIGHT_ROWS_N * sizeof(uint16_t));
+    if (!s_lightRows) { for (int32_t r = 0; r < h; r++) tft->pushImage(tx, ty + r, w, 1, src + r * stride); return; }   // no room: as drawn
+  }
+  const int32_t rows = LIGHT_ROWS_N / w;
+  const uint16_t* lut = tft_light_lut;
+  for (int32_t y = 0; y < h; ) {
+    const int32_t n = (h - y) < rows ? (h - y) : rows;
+    for (int32_t r = 0; r < n; r++) {
+      const uint16_t* s = src + (y + r) * stride; uint16_t* d = s_lightRows + r * w;
+      for (int32_t x = 0; x < w; x++) d[x] = lut[s[x]];
+    }
+    tft->pushImage(tx, ty + y, w, n, s_lightRows);
+    y += n;
+  }
+}
+
 /***************************************************************************************
 ** Function name:           pushSprite
 ** Description:             Push the sprite to the TFT at x, y
@@ -664,7 +695,8 @@ void TFT_eSprite::pushSprite(int32_t x, int32_t y)
   {
     bool oldSwapBytes = _tft->getSwapBytes();
     _tft->setSwapBytes(false);
-    _tft->pushImage(x, y, _dwidth, _dheight, _img );
+    if (tft_light_lut && !noLight && !tft_light_pause) lightPushRows(_tft, x, y, _dwidth, _dheight, _img, _iwidth);   // FAVILLA 11hu
+    else _tft->pushImage(x, y, _dwidth, _dheight, _img );
     _tft->setSwapBytes(oldSwapBytes);
   }
   else if (_bpp == 4)
@@ -823,8 +855,10 @@ bool TFT_eSprite::pushSprite(int32_t tx, int32_t ty, int32_t sx, int32_t sy, int
     bool oldSwapBytes = _tft->getSwapBytes();
     _tft->setSwapBytes(false);
 
+    if (tft_light_lut && !noLight && !tft_light_pause)   // FAVILLA 11hu
+      lightPushRows(_tft, tx, ty, sw, sh, _img + _xs + _iwidth * _ys, _iwidth);
     // Check if a faster block copy to screen is possible
-    if ( sx == 0 && sw == _dwidth)
+    else if ( sx == 0 && sw == _dwidth)
       _tft->pushImage(tx, ty, sw, sh, _img + _iwidth * _ys );
     else // Render line by line
       while (sh--)

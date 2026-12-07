@@ -19,6 +19,7 @@
 //   Testnet: 0x045F1CF6 → "vpub..." prefix
 
 #include <stdint.h>
+#include "fav_wipe.h"
 #include <string.h>
 #include "bip32.h"
 #include "bech32.h"
@@ -116,7 +117,7 @@ static bool bip84_derive_address(const uint8_t seed[64],
 
   uint8_t pub[33];
   bool ok = bip32_priv_to_pub_compressed(priv, pub);
-  memset(priv, 0, sizeof(priv));
+  fav_wipe(priv, sizeof(priv));
   if (!ok) return false;
 
   uint8_t witness_program[20];
@@ -140,7 +141,7 @@ static bool bip84_serialise_account_xpub(const uint8_t seed[64],
   uint8_t account_pub[33];
   bool ok = bip32_priv_to_pub_compressed(account.key, account_pub);
   if (!ok) {
-    memset(&account, 0, sizeof(account));
+    fav_wipe(&account, sizeof(account));
     return false;
   }
 
@@ -161,7 +162,12 @@ static bool bip84_serialise_account_xpub(const uint8_t seed[64],
 
   size_t n = base58check_encode(ser, 78, out, out_cap);
 
-  memset(&account, 0, sizeof(account));
+  // 11fl (bench 26 Nov 2026, mem scan): ser[] held the account chain code and
+  // was never cleared, so a copy stayed in the dead stack of the onboarding
+  // life. Public (it is in the zpub), but a life holds no Bitcoin data it does
+  // not need (15 Oct 2026). Both go.
+  fav_wipe(&account, sizeof(account));
+  fav_wipe(ser, sizeof(ser));
   return n > 0;
 }
 
@@ -188,6 +194,7 @@ static bool bip84_serialise_xpub_struct(const bip32_xpub* xpub,
   memcpy(ser + 13, xpub->chain_code, 32);
   memcpy(ser + 45, xpub->pubkey, 33);
   size_t n = base58check_encode(ser, 78, out, out_cap);
+  fav_wipe(ser, sizeof(ser));   // 11fl: the chain code does not stay on the stack
   return n > 0;
 }
 

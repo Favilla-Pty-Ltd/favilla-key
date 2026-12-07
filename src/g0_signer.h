@@ -181,7 +181,13 @@ constexpr size_t   G0_VAULT_IN_LEN    = 514;
 constexpr size_t   G0_VAULT_DATA_MAX  = 511;
 constexpr size_t   G0_VAULT_OUT_LEN   = 12 + 511;
 constexpr uint8_t  G0_VAULT_SEAL = 1, G0_VAULT_OPEN = 2, G0_VAULT_TAG = 3, G0_VAULT_PUBSEAL = 4;   // 4: v14, out = sealed32 || xonly32 || check8
+constexpr uint8_t  G0_VAULT_RDPLOCK = 10;   // v25: in = 1 or 2 (RDP level), gated as SETLIM; out = result (0, 0xE4 not higher, 0xE5 write failed, 0xE6 no read-back) || RDP byte now || RDP byte from the next power-on
+constexpr uint8_t  G0_CMD_RDP = 0x2A;        // v25: HASH_IN = "FAVILLA-RDP-v1" 00 00 op (0 STATE, 1 IMAGE) zeros; SIG_OUT "RDPL" 1 res now next len32LE sha256
+constexpr uint8_t  G0_SELFTEST_VER_RDP = 25;  // SELFTEST v25: the owner's readout lock (VAULT RDPLOCK, command RDP)
+constexpr uint8_t  G0_SELFTEST_VER_NOCACHEKEY = 27;  // SELFTEST v27: CACHEKEY retired (#78): never asked
+constexpr uint8_t  G0_SELFTEST_VER_FOLDER = 28;  // SELFTEST v28 (3 Dec 2026, #111): VAULT op FOLDER, the sealed folder's answers
 constexpr uint8_t  G0_VAULT_LIMIT = 8, G0_VAULT_SETLIM = 9;   // v24: LIMIT out = now || next || OPENs left || TAGs left (0xFF none) || refills used || refills max; SETLIM in = 0/8/16/32/64/128, only straight after a right UVCHECK
+constexpr uint8_t  G0_VAULT_FOLDER = 11; // v28 (#111): in = n (1..2) || n x challenge 32, PASSKEY life only; out = n x answer 32 (HMAC under K_folder, seed-derived)
 constexpr uint8_t  G0_VAULT_TOTP = 7;   // v17: in = unix time (8, BE) || sealed kind 3 record; out = code (4, BE) || digits (1) || period (1)
 constexpr uint8_t  G0_VAULT_IMPORT = 5, G0_VAULT_LABEL = 6;   // v15: IMPORT out = SEALs left16 || TAGs left16; LABEL out = left16 || hdr13 || [sLen][site] || [uLen][user]
 constexpr uint8_t  G0_CMD_VSIGN_INIT = 0x29;   // v14: AE_IN = event id || h -> R0; AE_FINISH -> sig (vault backup)
@@ -268,6 +274,7 @@ bool g0_vpub_present();
 bool g0_caps_known();   // 11 Nov 2026: the self-test register was read this boot (false = capabilities unknown, not old)   // SELFTEST v14: the vault backup publishing key ops
 bool g0_limit_present();  // SELFTEST v24: the owner's vault limit (VAULT ops 8 and 9)
 bool g0_v17_present();    // SELFTEST v17: VAULT TOTP
+bool g0_folder_present(); // SELFTEST v28: VAULT FOLDER (#111)
 bool g0_v15_present();    // SELFTEST v15: VAULT IMPORT and LABEL
 // Phase 3 (2 Nov 2026): sign a vault backup event id with k_pub (anti-exfil, as
 // g0_schnorr_sign). NOSTR life, KEY unlocked. pub32 = the x-only key the
@@ -292,6 +299,7 @@ bool g0_schnorr_sign(const uint8_t msg32[32], uint8_t sig_out[G0_SIG_LEN]);
 // [G0] ANTI-EXFIL FAULT log line). present = the G0 reported SELFTEST v8
 // byte 23 at init; a G0 without it cannot sign at all with this build.
 bool    g0_antiexfil_faulted();
+uint8_t g0_antiexfil_aborts();   // 11fv (#79): FINISH failures after a good INIT this life (latches at 3)
 uint8_t g0_antiexfil_present();   // 1 present, 0 absent, 0xFF unknown (no G0)
 
 // -----------------------------------------------------------------------------
@@ -587,7 +595,56 @@ const char* g0_status_name(uint8_t st);
 // SELFTEST v19 (13 Nov 2026), every build: the boot log and the DEV UNIT banner
 // read the G0's lock state (15 Nov: moved out of the bench-only block below).
 bool g0_doorpin_present();   // SELFTEST v19
+uint8_t g0_selftest_ver();   // 11gi: version byte of the last self-test read (0 = none)
+void g0_selftest_counts(uint8_t* pass, uint8_t* total);
 uint8_t g0_rdp_level();      // SELFTEST v19 byte 26: 0xAA none, 0xCC level 2, else level 1; 0 = unknown (older G0)
+// v25 (25 Nov 2026): the owner's readout lock. Present from SELFTEST v25.
+bool g0_rdp_present();
+bool g0_rdp_state(uint8_t* now, uint8_t* next);          // RDP bytes: this power-on, and programmed for the next
+bool g0_rdp_image(uint8_t hash[32], uint32_t* len);      // SHA-256 of the G0's own firmware.bin bytes (a check, not a proof)
+inline int g0_rdp_rank(uint8_t b) { return b == 0xAA ? 0 : b == 0xCC ? 2 : 1; }   // 0 = unknown reads as 1, never as "open"
+
+// -----------------------------------------------------------------------------
+// STM32U375 signer (KEYPQ1 board, issue #112, Dec 2026). The signer reports its
+// chip in SELFTEST byte 27 (a G0 answers 0 there): bit 0 = U375, bit 1 = behind
+// the locked bootloader, which adds signer updates and the boot report
+// (g0/u3/u3_update.inc has the wire protocol). An update is built into this
+// ESP32 firmware (src/signer_image.cpp, made by tools/embed_signer.py) and
+// installed only after a fresh ENTER press that the signer reads itself; the
+// bootloader then checks its signature and the floor.
+// -----------------------------------------------------------------------------
+constexpr uint8_t  G0_REG_UPD_IN       = 0x40;   // W, exactly 260 bytes: u32 offset LE || 256 bytes
+constexpr uint8_t  G0_CMD_UPD_BEGIN    = 0x40;
+constexpr uint8_t  G0_CMD_UPD_WRITE    = 0x41;
+constexpr uint8_t  G0_CMD_UPD_PREPARE  = 0x42;
+constexpr uint8_t  G0_CMD_UPD_COMMIT   = 0x43;
+constexpr uint8_t  G0_CMD_UPD_RESTART  = 0x44;
+constexpr uint8_t  G0_CMD_BOOT_REPORT  = 0x45;
+constexpr size_t   G0_UPD_IN_LEN       = 260;
+constexpr size_t   G0_UPD_SLOT_SIZE    = 0x68000;   // 416 KB, g0/boot/boot_image.h
+bool g0_is_u375();             // SELFTEST byte 27 bit 0
+bool g0_update_present();      // SELFTEST byte 27 bit 1
+struct G0BootReport {
+  uint8_t  m[32];              // measured hash of the running signer image
+  uint32_t version;            // its version
+  uint8_t  keyKind;            // 0 TEST key, 1 production
+  uint8_t  result;             // the bootloader's check of the slot (0 = good)
+  uint32_t floor;              // the lowest version allowed to boot
+  uint32_t locks;              // option-byte locks seen (0x7F = all provisioned)
+  uint32_t install;            // last install: 0 none, 1 installed, 2 same, 3 refused (code << 8), 4 copy failed
+};
+bool g0_boot_report(G0BootReport* r);
+// Write an image (header || firmware || signature, as fv_image.py makes it) to
+// the signer's staging area. progress(done, total) may be null. Returns 0 or
+// the signer's code (0xE1..0xE9, g0/u3/u3_update.inc), or -1 for no answer.
+int  g0_upd_stage(const uint8_t* img, size_t len, void (*progress)(size_t done, size_t total));
+// PREPARE: the staged image's version, the floor, the running version, its M.
+int  g0_upd_prepare(uint32_t* ver, uint32_t* floor, uint32_t* running, uint8_t m[32]);
+// COMMIT: start, then poll. The signer waits up to 30 s for a fresh ENTER press.
+bool g0_upd_commit_start();
+int  g0_upd_commit_poll();     // 1 still waiting, 0 committed, signer code (0xE6..0xE9), or -1
+void g0_upd_commit_abort();    // RESET: the signer stops waiting (code 0xE8)
+bool g0_upd_restart();         // the signer resets; its bootloader installs at that start
 
 // -----------------------------------------------------------------------------
 // Emberwill driver (28 Oct 2026). 11cd: its own switch, FAVILLA_EMBERWILL, on
@@ -640,6 +697,23 @@ bool g0_uv_present();
 // the OPENs left this power-on life. out gets *outN bytes (up to 511).
 bool g0_vault_present();
 bool g0_vault(uint8_t op, const uint8_t* data, size_t n, uint8_t* out, size_t* outN, uint8_t* res, uint8_t* left);
+
+// ── Quantum-safe vault, TEST (6 Dec 2026, g0/src/pqv_glue.inc, docs/PQSB_SPLIT.md) ──────────
+// Only the vault TEST G0 image (env g0_pqv: the vault in, Emberwill out) answers; any other G0
+// leaves the command unaccepted and this returns false with *rc = 0xFE. op 0 PROBE (no seed,
+// payload "PQV1"), 1 EXPORT (payload = the public lock FVPL), 2 OPEN (req = the phone's FVPS,
+// payload = the openings FVPW). blob/kind: the inner packet of a fresh spend-PIN session, as for
+// a signature (nullptr for PROBE). *rc: the G0's code (0 ok; 0x80 + n = pqv error -n; 0xC1 bad
+// input, 0xC2 record page full, 0xC3 record write failed; else get_seed's codes).
+constexpr uint8_t  G0_CMD_PQV        = 0x2B;
+constexpr uint8_t  G0_REG_PQV_IN     = 0x26;   // W, exactly G0_PQV_IN_LEN
+constexpr uint8_t  G0_REG_PQV_OUT    = 0x27;   // R from the offset last written (W 2 bytes, LE), SIG_READY only
+constexpr size_t   G0_PQV_IN_LEN     = 256;
+constexpr uint32_t G0_PQV_POLL_TIMEOUT_MS = 180000;  // the lock's 79 secrets, ~20 point multiplications on an M0+;
+                                                     // 40 s timed out on the first bench OPEN (6 Dec 2026), so the
+                                                     // poll now logs the G0's step (PQV_OUT byte 0 while busy)
+bool g0_pqv(uint8_t op, uint8_t level, uint32_t index, const uint8_t* req, size_t reqLen,
+            const uint8_t* blob, uint8_t kind, uint8_t* out, size_t cap, size_t* outLen, uint8_t* rc);
 bool g0_uv_set(const char* pin);
 int  g0_uv_check(const char* pin, uint8_t* left);
 void g0_uv_clear();

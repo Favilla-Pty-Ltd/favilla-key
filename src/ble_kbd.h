@@ -84,14 +84,48 @@ inline bool settingOn() {
   if (nvs_open("favbt", NVS_READONLY, &h) == ESP_OK) { nvs_get_u8(h, "on", &v); nvs_close(h); }
   return v == 1;
 }
-inline bool settingSet(bool on) {
+// 11id (3 Dec 2026): a write that fails says why, and what fills the default
+// partition (20 KB, shared with the Bluetooth bonds): each namespace's items.
+inline void nvsReport(const char* part) {
+  const char* pn = part ? part : "nvs";
+  nvs_stats_t st; memset(&st, 0, sizeof st);
+  if (nvs_get_stats(part, &st) == ESP_OK)
+    Serial.printf("[NVS] %s: used %u, free %u, total %u entries, %u namespaces\n", pn, (unsigned)st.used_entries, (unsigned)st.free_entries, (unsigned)st.total_entries, (unsigned)st.namespace_count);
+  // 11ie: each live key and the 32-byte entries it takes (1, or 1 + data for a
+  // string; a blob is an index entry plus its chunks), largest namespaces first.
+  struct NsN { char ns[16]; uint16_t n; uint32_t ent, bytes; }; static NsN T[24]; int k = 0;
+  nvs_iterator_t it = nullptr; uint32_t live = 0;
+  esp_err_t e = nvs_entry_find(pn, nullptr, NVS_TYPE_ANY, &it);
+  while (e == ESP_OK && it) {
+    nvs_entry_info_t inf; nvs_entry_info(it, &inf);
+    int j = 0; while (j < k && strcmp(T[j].ns, inf.namespace_name)) j++;
+    if (j == k && k < 24) { snprintf(T[k].ns, sizeof T[k].ns, "%s", inf.namespace_name); T[k].n = 0; T[k].ent = 0; T[k].bytes = 0; k++; }
+    uint32_t ent = 1, by = 0;
+    if (inf.type == NVS_TYPE_STR || inf.type == NVS_TYPE_BLOB) {
+      nvs_handle_t h; size_t len = 0;
+      if (nvs_open_from_partition(pn, inf.namespace_name, NVS_READONLY, &h) == ESP_OK) {
+        if (inf.type == NVS_TYPE_STR) nvs_get_str(h, inf.key, nullptr, &len); else nvs_get_blob(h, inf.key, nullptr, &len);
+        nvs_close(h); }
+      by = len; ent = 1 + (len + 31) / 32 + (inf.type == NVS_TYPE_BLOB ? 1 : 0);
+      if (len >= 256) Serial.printf("[NVS]     %s/%s: %u bytes\n", inf.namespace_name, inf.key, (unsigned)len);
+    }
+    if (j < k) { T[j].n++; T[j].ent += ent; T[j].bytes += by; }
+    live += ent;
+    e = nvs_entry_next(&it);
+  }
+  nvs_release_iterator(it);
+  for (int a = 0; a < k; a++) for (int b = a + 1; b < k; b++) if (T[b].ent > T[a].ent) { NsN t = T[a]; T[a] = T[b]; T[b] = t; }
+  for (int j = 0; j < k; j++) Serial.printf("[NVS]   %-15s %u keys, about %u entries, %u bytes of text and blobs\n", T[j].ns, (unsigned)T[j].n, (unsigned)T[j].ent, (unsigned)T[j].bytes);
+  Serial.printf("[NVS]   live data about %u entries; the rest of 'used' is erased entries not yet reclaimed\n", (unsigned)live);
+}
+inline bool favbtSetU8(const char* key, uint8_t v) {
   nvs_handle_t h;
-  if (nvs_open("favbt", NVS_READWRITE, &h) != ESP_OK) return false;
-  esp_err_t e = nvs_set_u8(h, "on", on ? 1 : 0);
-  if (e == ESP_OK) e = nvs_commit(h);
-  nvs_close(h);
+  esp_err_t e = nvs_open("favbt", NVS_READWRITE, &h);
+  if (e == ESP_OK) { e = nvs_set_u8(h, key, v); if (e == ESP_OK) e = nvs_commit(h); nvs_close(h); }
+  if (e != ESP_OK) { Serial.printf("[BT] setting \"%s\" not written: %s\n", key, esp_err_to_name(e)); nvsReport(nullptr); }
   return e == ESP_OK;
 }
+inline bool settingSet(bool on) { return favbtSetU8("on", on ? 1 : 0); }
 
 // 9c (Josh, 6 Nov 2026): the keyboard is its own setting, read at power-on with
 // the Bluetooth one. Off: the KEY offers no keyboard service at all, so a phone
@@ -104,14 +138,7 @@ inline bool kbSettingOn() {
   if (nvs_open("favbt", NVS_READONLY, &h) == ESP_OK) { nvs_get_u8(h, "kb", &v); nvs_close(h); }
   return v != 0;
 }
-inline bool kbSettingSet(bool on) {
-  nvs_handle_t h;
-  if (nvs_open("favbt", NVS_READWRITE, &h) != ESP_OK) return false;
-  esp_err_t e = nvs_set_u8(h, "kb", on ? 1 : 0);
-  if (e == ESP_OK) e = nvs_commit(h);
-  nvs_close(h);
-  return e == ESP_OK;
-}
+inline bool kbSettingSet(bool on) { return favbtSetU8("kb", on ? 1 : 0); }
 // 11dp (23 Nov 2026, UX drop 2): the KEY's Bluetooth identity. An iPhone keeps
 // its bond per peer address and no app can clear it, so after Forget all phones
 // the old entry in iOS Settings blocked a new pairing until the owner removed it
@@ -390,6 +417,17 @@ static void ctsStart(uint16_t conn){
   const int rc = ble_gattc_disc_svc_by_uuid(conn, &U_CTS.u, ctsSvc, nullptr);
   if (rc) Serial.printf("[BT] phone time: could not ask (rc %d)\n", rc);
 }
+// 11ff (26 Nov 2026, bench log: a paired iPhone's reconnect after a quiet spell
+// often ends "link refused: not encrypted", and the same phone's next try works):
+// the encryption a paired phone restores can fail once without anything being
+// wrong. The status is now logged, and a known phone's link gets ONE more
+// encryption attempt on the same link before it is refused. Nothing is readable
+// meanwhile (every characteristic needs the encrypted link). A phone whose keys no
+// longer match (HCI 0x06, key missing) is refused at once, as before.
+static volatile int s_encStatus = 0;          // the last ENC_CHANGE status (NimBLE)
+static volatile uint16_t s_encRetried = 0xFFFF;   // the link that already had its second attempt
+static volatile uint32_t s_reqLinkLostAt = 0;   // 11fj: when the phone's link went (0 while it is up); reqOrphaned() reads it
+static inline bool blekScreenDark();   // 11fg: the screen dark (s_dark, set from the dim and wake hooks), for the link logs
 class SecCb : public BLESecurityCallbacks {
   uint32_t onPassKeyRequest() override { return 0; }      // the KEY has no keypad: never used with our I/O capability
   void onPassKeyNotify(uint32_t) override { s_fresh = true; }   // a passkey method: never confirmed on the KEY, so refused below
@@ -400,7 +438,16 @@ class SecCb : public BLESecurityCallbacks {
     if (!d) return;
     const ble_addr_t a = d->peer_id_addr;
     const int i = peerIndex(a);
-    if (!d->sec_state.encrypted) { refuseLink(d->conn_handle, a, "not encrypted", i < 0 && !s_cmpOk); return; }
+    if (!d->sec_state.encrypted) {
+      const int st = s_encStatus;
+      if (i >= 0 && st != BLE_HS_HCI_ERR(0x06) && s_encRetried != d->conn_handle) {   // 11ff: a confirmed phone: try once more
+        s_encRetried = d->conn_handle;
+        const int rc = ble_gap_security_initiate(d->conn_handle);
+        Serial.printf("[BT] encryption failed (status 0x%X), asking the phone to encrypt again: %s (rc %d)\n", (unsigned)st, rc == 0 ? "asked" : "could not ask", rc);
+        if (rc == 0) return;
+      }
+      Serial.printf("[BT] encryption failed (status 0x%X%s)\n", (unsigned)st, st == BLE_HS_HCI_ERR(0x06) ? ", key missing: the phone and the KEY hold different pairings, pair again" : "");
+      refuseLink(d->conn_handle, a, "not encrypted", i < 0 && !s_cmpOk); return; }
     uint8_t h[32]; bool strong = false;
     const bool have = bondRead(a, h, &strong);
     const bool keysDiffer = (i >= 0) && have && !hashEq(h, s_peers[i].hash);
@@ -415,7 +462,7 @@ class SecCb : public BLESecurityCallbacks {
     }
     // Otherwise only a known phone, with the very keys the owner confirmed, and no new pairing on this link.
     if (i >= 0 && !s_fresh && hashEq(h, s_peers[i].hash)) {
-      s_conn = true; s_h = d->conn_handle; s_secure = true; s_readyAt = millis();   // 8r: the link is the one that encrypted, whatever order the events came in
+      s_conn = true; s_h = d->conn_handle; s_secure = true; s_readyAt = millis(); s_reqLinkLostAt = 0;   // 8r: the link is the one that encrypted, whatever order the events came in; 11fj: the phone is back
       Serial.printf("[BT] a paired phone connected (its confirmed keys)\n");
       mtuAsk(d->conn_handle);     // 9t: the app channel needs MTU 67 or more
       ctsStart(d->conn_handle);   // 9j: the clock from the phone
@@ -437,6 +484,7 @@ class SrvCb : public BLEServerCallbacks {
     s_linkSlow = -1;   // 9v: a new link starts with the phone's own parameters
     s_fSub = false; s_vSub = false; s_fillSub = false; s_aSub = false; s_aRxs.want = 0; s_rxOn = false; s_fidoUntil = 0;   // 9a, 9c, 9g
     Serial.printf("[BT] disconnected\n");
+    s_reqLinkLostAt = millis() | 1;   // 11fj: an app ask on the KEY's screen leaves 5 s from now unless the phone is back
     if (!s_forgetting && wantAdv()) advFast();   // 8m: only while pairing or waking (re-review: never mid-forget); 9m: fast for 30 s, then slow
   }
 };
@@ -463,12 +511,27 @@ static int gapEvent(struct ble_gap_event* e, void* arg) {
   // after that link's encryption and subscription (the same handle), so it must
   // never undo them. A link is reset only when a DIFFERENT link connects while
   // none is secure; a second link while one is secure is left alone.
+  if (e && e->type == BLE_GAP_EVENT_ENC_CHANGE) s_encStatus = e->enc_change.status;   // 11ff: read by onAuthenticationComplete, which the library calls next
+  // 11fg (bench 26 Nov: "encryption failed (status 0x7)", not connected: the link
+  // itself was gone before encryption finished): who ends each link, and why.
+  // 0x208 supervision timeout (the radio lost the other side), 0x23E failed to be
+  // established (the first packets were missed), 0x213 the phone closed it,
+  // 0x216 the KEY closed it. With the time and whether the screen was dark.
+  if (e && e->type == BLE_GAP_EVENT_CONNECT && e->connect.status != 0)
+    Serial.printf("[BT] [%lu] a connection failed to start (status 0x%X, screen %s)\n", (unsigned long)millis(), (unsigned)e->connect.status, blekScreenDark() ? "dark" : "lit");
+  if (e && e->type == BLE_GAP_EVENT_DISCONNECT)
+    Serial.printf("[BT] [%lu] link %u ended: reason 0x%X%s (screen %s)\n", (unsigned long)millis(), (unsigned)e->disconnect.conn.conn_handle, (unsigned)e->disconnect.reason,
+                  e->disconnect.reason == BLE_HS_HCI_ERR(0x08) ? ", supervision timeout: the radio lost the phone" : e->disconnect.reason == BLE_HS_HCI_ERR(0x3E) ? ", failed to be established" :
+                  e->disconnect.reason == BLE_HS_HCI_ERR(0x13) ? ", the phone closed it" : e->disconnect.reason == BLE_HS_HCI_ERR(0x16) ? ", the KEY closed it" : "", blekScreenDark() ? "dark" : "lit");
   if (e && e->type == BLE_GAP_EVENT_CONNECT && e->connect.status == 0) {
     const uint16_t c = e->connect.conn_handle;
+    if (s_encRetried == c) s_encRetried = 0xFFFF;   // 11ff: a new link with a reused handle gets its own second attempt
     if (s_secure && s_conn && c == s_h) Serial.printf("[BT] connect event for link %u after it was already secure (kept)\n", (unsigned)c);
     else if (s_secure && s_conn) Serial.printf("[BT] a second link %u while link %u is secure (ignored)\n", (unsigned)c, (unsigned)s_h);
     else { s_conn = true; s_secure = false; s_sub = false; s_cmpOk = false; s_fresh = false; s_h = c; s_fSub = false; s_vSub = false; s_fillSub = false; s_aSub = false; s_aRxs.want = 0; s_rxOn = false; s_fidoUntil = 0;
-           Serial.printf("[BT] connected, link %u (waiting for encryption)\n", (unsigned)c); }
+           struct ble_gap_conn_desc cd; const bool got = ble_gap_conn_find(c, &cd) == 0;
+           Serial.printf("[BT] [%lu] connected, link %u (waiting for encryption) | interval %.2f ms, latency %u, timeout %u ms, screen %s\n", (unsigned long)millis(), (unsigned)c,
+                         got ? cd.conn_itvl * 1.25f : 0.0f, got ? (unsigned)cd.conn_latency : 0u, got ? (unsigned)cd.supervision_timeout * 10 : 0u, blekScreenDark() ? "dark" : "lit"); }
   }
   // 8g (bench, 5 Nov 2026: connected and secure, never subscribed): every
   // subscribe the phone makes, to which handle, and why.
@@ -564,12 +627,31 @@ static PhoneReq s_req = {};
 static portMUX_TYPE s_reqMux = portMUX_INITIALIZER_UNLOCKED;
 static uint8_t (*s_reqGate)() = nullptr;   // the life: chan::S_OK, or why it cannot take one now
 static volatile uint32_t s_reqCount = 0;
+// 11fe (26 Nov 2026, Josh: AutoFill from the app worked once, then "KEY refused
+// (status 0x06)"): iOS closes a Favilla sheet without telling the KEY (the owner
+// tapped away, or iOS gave up), and the KEY kept the screen for it until a press or
+// 60 s, refusing every new ask as busy. Now a new app FILL from the same phone takes
+// over: a queued one is replaced in place; a running one is parked here, the screen
+// on the KEY leaves (phoneAskPending), the old ask gets no answer (its sheet is gone)
+// and reqDone() queues the new one. Asks from another phone, or raw ones, still get busy.
+struct PhoneReqNext { volatile uint8_t on; uint8_t mode; uint16_t conn; uint8_t peer[7]; char site[chan::FIELD_MAX + 1]; char user[chan::FIELD_MAX + 1]; };
+static PhoneReqNext s_reqNext = {};
+static void (*s_reqPromote)() = nullptr;   // ble_app: the parked ask's answer slot becomes the live one
 inline bool reqQueued() { return s_req.kind == RQ_QUEUED; }
+inline bool reqSuperseded() { return s_reqNext.on != 0; }   // the running ask has been replaced: its screen should leave
+// 11fj (bench 26 Nov: the phone closed the link at 66 s and the ask stayed on the
+// KEY's screen until 91 s, refusing nothing but answering no one): an app ask whose
+// phone has been gone for 5 s leaves the screen. A reconnect inside the 5 s keeps it.
+inline bool reqOrphaned() { const uint32_t t = s_reqLinkLostAt; return t && s_req.kind == RQ_RUNNING && s_req.app && millis() - t > 5000UL; }
 // The life takes the queued ask: copies the site out and marks it running.
-inline bool reqTake(char* site, size_t cap, bool* fill = nullptr, char* user = nullptr, size_t ucap = 0, uint8_t* peer = nullptr) {
+// 11gk: mode = s_req.fill: 0 the raw ask (typed on the phone), 1 FILL (the login goes back to the app),
+// 2 TYPE_LOGIN (typed on the computer by USB; nothing goes back but a status).
+constexpr uint8_t RQ_MODE_FILL = 1, RQ_MODE_TYPE_USB = 2;
+inline bool reqTake(char* site, size_t cap, bool* fill = nullptr, char* user = nullptr, size_t ucap = 0, uint8_t* peer = nullptr, uint8_t* mode = nullptr) {
   bool got = false;
   taskENTER_CRITICAL(&s_reqMux);
   if (fill) *fill = s_req.fill != 0;
+  if (mode) *mode = s_req.fill;
   if (user && ucap) { size_t n = strnlen(s_req.user, sizeof s_req.user); if (n >= ucap) n = ucap - 1; memcpy(user, s_req.user, n); user[n] = 0; }   // 9d
   if (peer) memcpy(peer, s_req.peer, 7);
   memset(s_req.user, 0, sizeof s_req.user);
@@ -582,7 +664,19 @@ inline bool reqTake(char* site, size_t cap, bool* fill = nullptr, char* user = n
   taskEXIT_CRITICAL(&s_reqMux);
   return got;
 }
-inline void reqDone() { taskENTER_CRITICAL(&s_reqMux); s_req.kind = RQ_NONE; memset(s_req.site, 0, sizeof s_req.site); memset(s_req.user, 0, sizeof s_req.user); taskEXIT_CRITICAL(&s_reqMux); }
+inline void reqDone() {
+  bool next = false;
+  s_reqLinkLostAt = 0;   // 11fj
+  taskENTER_CRITICAL(&s_reqMux);
+  s_req.kind = RQ_NONE; memset(s_req.site, 0, sizeof s_req.site); memset(s_req.user, 0, sizeof s_req.user);
+  if (s_reqNext.on) {   // 11fe: the ask that took over is queued now
+    memcpy(s_req.site, s_reqNext.site, sizeof s_req.site); memcpy(s_req.user, s_reqNext.user, sizeof s_req.user); memcpy(s_req.peer, s_reqNext.peer, 7);
+    s_req.at = millis(); s_req.fill = s_reqNext.mode ? s_reqNext.mode : RQ_MODE_FILL; s_req.app = 1; s_req.conn = s_reqNext.conn; s_req.kind = RQ_QUEUED;
+    memset((void*)&s_reqNext, 0, sizeof s_reqNext); next = true;
+  }
+  taskEXIT_CRITICAL(&s_reqMux);
+  if (next) { if (s_reqPromote) s_reqPromote(); Serial.printf("[BT] app channel sign-in ask: the newer one is on the KEY now\n"); }
+}
 inline bool reqExpire(bool* wasFill = nullptr) {   // 9c: true when one was dropped (and whether it was a FILL, which is answered)
   bool dropped = false, f = false;
   taskENTER_CRITICAL(&s_reqMux);
@@ -871,20 +965,29 @@ static void appTask(void*) {
 // The app channel's CTAP request into the FIDO task (its replies come back by s_appCtapTx).
 inline bool appCtap(uint8_t cmd, const uint8_t* d, size_t n) { s_ctapApp = true; s_fidoUntil = millis() + 35000; return fido::injectBle(cmd, d, n); }
 // The app channel's FILL ask, queued like a raw one. Returns chan::S_OK or why not.
-inline uint8_t appFill(const char* site, const char* user) {
+// how: 0 queued, 1 replaced a queued one, 2 parked behind the running one (answered once it is queued).
+// 11gk: mode RQ_MODE_TYPE_USB is TYPE_LOGIN (the app's voice ask): the same screens, typed on the computer.
+inline uint8_t appFill(const char* site, const char* user, uint8_t* how = nullptr, uint8_t mode = RQ_MODE_FILL) {
+  if (how) *how = 0;
   if (!(s_conn && s_secure)) return chan::S_NOT_PAIRED;
   const uint8_t g = s_reqGate ? s_reqGate() : (uint8_t)chan::S_NOT_HERE;
   if (g != chan::S_OK) return g;
   bool busy;
   uint8_t pid[7] = {0};
   { struct ble_gap_conn_desc d; if (ble_gap_conn_find(s_h, &d) == 0) { pid[0] = d.peer_id_addr.type; memcpy(pid + 1, d.peer_id_addr.val, 6); } }
+  uint8_t h = 0, was = RQ_NONE;
   taskENTER_CRITICAL(&s_reqMux);
-  busy = s_req.kind != RQ_NONE;
-  if (!busy) { snprintf(s_req.site, sizeof s_req.site, "%s", site); snprintf(s_req.user, sizeof s_req.user, "%s", user); memcpy(s_req.peer, pid, 7); s_req.at = millis(); s_req.fill = 1; s_req.app = 1; s_req.conn = s_h; s_req.kind = RQ_QUEUED; }
+  was = s_req.kind;
+  const bool mine = was != RQ_NONE && s_req.app && s_req.fill && !memcmp(s_req.peer, pid, 7);   // 11fe: the same phone's app asking again
+  busy = was != RQ_NONE && !(mine && (was == RQ_QUEUED || was == RQ_RUNNING));
+  if (!busy && was != RQ_RUNNING) { h = was == RQ_QUEUED ? 1 : 0; snprintf(s_req.site, sizeof s_req.site, "%s", site); snprintf(s_req.user, sizeof s_req.user, "%s", user); memcpy(s_req.peer, pid, 7); s_req.at = millis(); s_req.fill = mode; s_req.app = 1; s_req.conn = s_h; s_req.kind = RQ_QUEUED; }
+  else if (!busy) { h = 2; snprintf(s_reqNext.site, sizeof s_reqNext.site, "%s", site); snprintf(s_reqNext.user, sizeof s_reqNext.user, "%s", user); memcpy(s_reqNext.peer, pid, 7); s_reqNext.conn = s_h; s_reqNext.mode = mode; s_reqNext.on = 1; }
   taskEXIT_CRITICAL(&s_reqMux);
-  if (busy) return chan::S_BUSY;
+  if (busy) { Serial.printf("[BT] app channel sign-in ask refused: busy (%s %s)\n", was == RQ_QUEUED ? "an ask is queued" : "an ask is on the screen", mine ? "" : "from another phone or the raw path"); return chan::S_BUSY; }
+  if (how) *how = h;
+  if (h) Serial.printf("[BT] app channel sign-in ask takes over the %s one\n", h == 1 ? "queued" : "running");
   const uint32_t k = s_reqCount + 1; s_reqCount = k;
-  Serial.printf("[BT] app channel sign-in ask #%lu queued (%u characters)\n", (unsigned long)k, (unsigned)strlen(site));
+  Serial.printf("[BT] app channel %s ask #%lu queued (%u characters)\n", mode == RQ_MODE_TYPE_USB ? "type-on-computer" : "sign-in", (unsigned long)k, (unsigned)strlen(site));
   s_fidoUntil = millis() + 120000;
   return chan::S_OK;
 }
@@ -1016,6 +1119,7 @@ static uint32_t s_advFastUntil = 0; static bool s_advSlow = false;
 #define NOSTR_DARK_ADV 244   // 152.5 ms, one of Apple's values (QA1931); next to try: 510 = 318.75 ms
 #endif
 static bool s_dark = false;
+static inline bool blekScreenDark() { return s_dark; }   // 11fg
 #ifdef FAVILLA_RF_TEST
 // 15 Nov 2026 (EMC lab build only): mode F holds the 20-30 ms interval, never
 // the 30 s slowdown; and the transmit power is set to +9 dBm and read back at
@@ -1023,6 +1127,10 @@ static bool s_dark = false;
 // (CONFIG_BT_CTRL_DFT_TX_POWER_LEVEL_P9). The release builds are unchanged.
 static bool s_rfHoldFast = false;
 inline void rfHoldFast(bool on) { s_rfHoldFast = on; }
+// 11hg (#105): while an LE test runs, the KEY never restarts its own
+// advertising (it would take the link layer back from the test).
+static bool s_rfDtm = false;
+inline void rfDtm(bool on) { s_rfDtm = on; }
 inline int pwrLvlDbm(esp_power_level_t l) { return l == ESP_PWR_LVL_INVALID ? -99 : l >= ESP_PWR_LVL_P20 ? 20 : -24 + 3 * (int)l; }
 // Default (connections take it, and the LE transmitter test), advertising, scanning.
 inline bool rfPowerSet() {
@@ -1171,6 +1279,9 @@ inline bool nostrDarkAdv() {
   return s_nostrLife && s_dark && !windowOpen();
 }
 inline void advFast() {
+#ifdef FAVILLA_RF_TEST
+  if (s_rfDtm) return;   // 11hg: an LE test holds the radio
+#endif
   BLEAdvertising* adv = BLEDevice::getAdvertising();
   if (nostrDarkAdv()) {   // 11cr: a disconnect in the dark restarts at the dark interval
     adv->stop();
@@ -1193,6 +1304,9 @@ inline void setDark(bool dark) {
 }
 // 9m: after 30 s of fast advertising with nobody connecting, the slow interval.
 inline void advSlowTick(uint32_t now) {
+#ifdef FAVILLA_RF_TEST
+  if (s_rfDtm) return;   // 11hg
+#endif
   if (s_conn || s_advSlow || !s_advFastUntil || (int32_t)(s_advFastUntil - now) > 0 || !wantAdv() || s_forgetting) return;
 #ifdef FAVILLA_RF_TEST
   if (s_rfHoldFast) { s_advFastUntil = now + 5000UL; return; }   // EMC mode F: held fast
@@ -1203,12 +1317,19 @@ inline void advSlowTick(uint32_t now) {
   // the phone connects for every request, and the slow interval made it wait
   // seconds to find the KEY. Stay at 20-30 ms there.
   if (s_nostrLife) { s_advFastUntil = now + 5000UL; return; }
+  // 11fj (bench 26 Nov 2026, VAULT "App only": every run of failed AutoFill tries
+  // began with "advertising slowed to 318.75 ms", and the iPhone then took up to
+  // half a minute of tries to connect). In App only the app is the only way in, so
+  // the slow step is 152.5 ms, the interval the NOSTR Bluetooth life already uses
+  // in the dark (11cr), and Apple's first step after the 30 s of fast advertising.
+  // With the keyboard on, the KEY advertises only after a press, so 318.75 stays.
+  const uint16_t iv = s_kbOn ? 510 : NOSTR_DARK_ADV;
   BLEAdvertising* adv = BLEDevice::getAdvertising();
   adv->stop();
-  adv->setMinInterval(510); adv->setMaxInterval(510);   // 318.75 ms (0.625 ms units), exactly Apple's value
+  adv->setMinInterval(iv); adv->setMaxInterval(iv);   // 0.625 ms units: 510 = 318.75 ms, 244 = 152.5 ms, both Apple's values
   BLEDevice::startAdvertising();
   s_advSlow = true;
-  Serial.printf("[BT] advertising slowed to 318.75 ms (nobody connected in 30 s)\n");
+  Serial.printf("[BT] [%lu] advertising slowed to %s ms (nobody connected in 30 s)\n", (unsigned long)now, s_kbOn ? "318.75" : "152.5");
 }
 inline void windowOpenFor(uint32_t ms) { s_lastPair = 0; s_winUntil = millis() + ms; if (!s_conn) advFast(); Serial.printf("[BT] pairing window open (%lu s)\n", (unsigned long)(ms / 1000)); }
 // A typing for the phone: let it reconnect (up to ms).
@@ -1263,6 +1384,16 @@ inline void tick() {
   const uint32_t now = millis();
   if (s_wakeUntil && (int32_t)(s_wakeUntil - now) <= 0) s_wakeUntil = 0;
   if (!s_conn && !wantAdv() && !s_forgetting) { static uint32_t last = 0; if (now - last > 1000) { last = now; BLEDevice::stopAdvertising(); } }
+  // 11fi (bench 26 Nov: AutoFill failures with nothing in the KEY's log, Bluetooth up
+  // and no link): if the KEY should be advertising and the controller is not, say so
+  // and start again. Checked every 2 s, never mid-forget or with a link up.
+  { static uint32_t advChk = 0;
+    if (now - advChk > 2000) { advChk = now;
+      if (!s_conn && wantAdv() && !s_forgetting && !ble_gap_adv_active() && !ble_gap_conn_active()) {
+        static uint32_t restarts = 0; restarts++;
+        Serial.printf("[BT] [%lu] advertising had stopped with no link up: started again (%lu this life)\n", (unsigned long)now, (unsigned long)restarts);
+        advFast();
+      } } }
   advSlowTick(now);   // 9m
   linkParams(now);    // 9v
   if (!s_kbOn) return;   // 9c: no keyboard: the link never takes the phone's keyboard, so it is never dropped for it
@@ -1302,6 +1433,10 @@ inline bool askPending(uint32_t* code) { if (s_ask != 1) return false; if (code)
 // Forget every phone: the confirmed list, every bond (with its resolving-list
 // entry), and the current link. Advertising is stopped first so nothing
 // reconnects in between (review, 4 Nov 2026).
+// 11hp (#108): what the last forgetAll did with the address, for the screen.
+static bool s_forgetFresh = false, s_forgetLater = false;
+inline bool forgetFresh() { return s_forgetFresh; }   // a new address and name were made
+inline bool forgetLater() { return s_forgetLater; }   // ...but they take effect from the next start
 inline bool forgetAll() {
   peersLoad();
   memset(s_peers, 0, sizeof s_peers);
@@ -1322,6 +1457,7 @@ inline bool forgetAll() {
     advConfig();
   }
   if (s_up) { s_forgetting = false; if (wantAdv()) advFast(); }
+  s_forgetFresh = fresh; s_forgetLater = fresh && s_up && !now;
   Serial.printf("[BT] all phones forgotten%s; %s%s%s\n", ok ? "" : " (the list did not save)",
                 !fresh ? "the new address did not save" : "now ", fresh ? s_name : "", !fresh ? "" : now || !s_up ? "" : " from the next start");
   return ok;
@@ -1389,6 +1525,7 @@ inline void benchGatt() {
   Serial.printf("[BT] gatt KEY: keyboard input report %u, battery level %u\n", (unsigned)s_inHandle, (unsigned)s_batHandle);
 }
 inline void status() {
+  Serial.printf("[BT] advertising %s (%s) | a connection being set up %d | screen %s\n", s_up && ble_gap_adv_active() ? "ON" : "OFF", s_advSlow ? (s_kbOn ? "slow, 318.75 ms" : "slow, 152.5 ms") : "fast, 20-30 ms", s_up ? (int)ble_gap_conn_active() : 0, s_dark ? "dark" : "lit");   // 11fi
   Serial.printf("[BT] life %d | setting %d | start stage %lu | up %d | connected %d | secure %d | subscribed %d | window %d | phones %d | reports %lu, failed %lu, waited %lu | internal free %u\n",
                 (int)g_btLife, (int)settingOn(), (unsigned long)g_btCrumbs.stage, (int)s_up, (int)s_conn, (int)s_secure, (int)s_sub, (int)windowOpen(), peersCount(),
                 (unsigned long)s_sent, (unsigned long)s_fail, (unsigned long)s_dropped, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));

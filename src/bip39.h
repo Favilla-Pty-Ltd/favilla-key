@@ -206,8 +206,11 @@ bool nip06_derive(const uint8_t seed[64], uint8_t nostr_priv_out[32]) {
   memcpy(key, I, 32);
   memcpy(chain, I + 32, 32);
 
-  // NIP-06 path: m/44'/1237'/0'/0/0
-  // All steps hardened (0x80000000+) per NIP-06 spec
+  // NOT NIP-06 (corrected 26 Nov 2026, 11fo): NIP-06 is m/44'/1237'/0'/0/0
+  // with the last two steps unhardened. This hardens all five, so it gives a
+  // different key from every NIP-06 wallet. Kept only as the pre-Dec 2026
+  // Favilla path for restoring an older KEY; new keys use nostr_key_std()
+  // (src/nostr_key.h).
   uint32_t path[5] = {
     0x80000000 + 44,
     0x80000000 + 1237,

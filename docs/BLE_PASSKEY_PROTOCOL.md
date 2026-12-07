@@ -153,6 +153,14 @@ Only while **PAIR A PHONE** is open on the KEY, one attempt per window. If the
 phone is not paired yet, the Bluetooth pairing (the iOS prompt) comes first, as
 in "Pairing" above; the KEY then waits a further 60 s for the app.
 
+A new wallet starts knowing no phone (11fs): every onboarding and every
+restore forgets all Bluetooth bonds and app installs and takes a new
+Bluetooth address and name ("Favilla KEY" and 4 new digits), whichever way the
+KEY reached onboarding. So after a wipe, a restore or a G0 reflash, the app's
+stored pairing is gone on the KEY (any request answers `[0xBF][cmd][0x08]`),
+and the KEY it knew is no longer at its old address: connecting to the stored
+peripheral never completes. Pair again by scanning for the service.
+
 1. App: make a P-256 key pair (`extPub`, 65 bytes uncompressed) and 16 random
    bytes `nonce`. Send `[0x20][C]`, `C = H("FAVILLA-COMMIT-1", extPub || nonce)`.
 2. KEY: `[0xA0][keyPub 65][clientId 8]`.
@@ -221,10 +229,25 @@ the KEY now answers `0xBF [0x3A][0x06 busy]` whenever an answer cannot go.
 | `0x3C` NIP46_POLL (10p) | none | `0xB9`, macced, not encrypted |
 | `0x3D` BUNKER_INFO (10p) | none | `0xBA`, macced, not encrypted |
 | `0x3E` NUDGE_SET (11i) | `[seconds 1]`, 0 = off, at most 60 | `0xB1` `[0x00]`; then `0xBB` nudges, see below |
+| `0x51` TYPE_LOGIN (11gk) | `[sLen][site][uLen][user]`, as FILL | `0xB1` `[status]` at once, then `0xB3` **enc** `[status]` only, see "Voice sign-in" below |
+| `0x52` LIST_STATE (11gm) | none | `0xC3` **enc** `[status][state 16]`, see "The account list cache" below |
+| `0x53` FIND (11gm) | `[sLen][site]` | `0xC2` **enc**, see "The account list cache" below |
+| `0x54` LIST_ANSWER (11gm) | `[challenge 32]` | `0xC4` **enc** `[status][answer 32]`, see "The account list cache" below |
+| `0x55` DUP_COUNT (11hl) | none | `0xC5` **enc** `[status][extras u16 LE][choices u16 LE][unknown u16 LE]`, see "Tidy duplicates" below |
+| `0x56` DUP_TIDY (11hl) | none | `0xB1 [status]`, then PW_RESULT; see "Tidy duplicates" below |
+| `0x57` DUP_GROUPS (11hl) | none | `0xC6` **enc** `[status][n]` then `[k][id 8 x k]` per group, see "Tidy duplicates" below |
+| `0x58` PW_ALSO (11hs) | **enc** `[op][id 8][wLen][website]` | `0xB1 [status]`, then PW_RESULT; see "One login per site and username" below |
+| `0x59` PW_MERGE (11hs) | `[id keep 8][id other 8]` | `0xB1 [status]`, then PW_RESULT; see "One login per site and username" below |
+| `0x5A` FOLDER_OPEN (11ic) | `[n][challenge 32 x n]`, n 1 or 2 | `0xB1 [status]`; see "The sealed folder" below |
+| `0x5B` FOLDER_RESULT (11ic) | none | `0xC7` **enc** `[state]` (+ `[n][answer 32 x n]` when done) |
 | `0x50` CIPHER_DAY (11bt) | the text `favillakey.io/api/cipher/day` answered, 1 to 199 bytes | `0xB1` `[status][height u32 LE]`, see "CIPHER's daily block" below |
 
 - `0xB1 [status]`: `0x00` on the KEY's screen; `0x05` locked, `0x06` busy,
-  `0x07` bad request.
+  `0x07` bad request. 11fe (26 Nov 2026): a new FILL from the same paired
+  phone takes over one already on the KEY (iOS closes a sheet without telling
+  the KEY). The older FILL gets no `0xB3`; the KEY's screen leaves it and shows
+  the new one. `0x06` now only means another phone's ask, or a raw one, is on
+  the KEY.
 - `0xB3` body as the raw FILL answer: `[0x00][uLen][user][pLen][password]`
   the login; `[0x03]` no saved login; `[0x02]` cancelled or timed out;
   `[0x05]` locked. The 9d behaviour (username, "Send again?", "Pick one?")
@@ -261,6 +284,18 @@ For the iPhone's opt-in account list (`ASCredentialIdentityStore`).
   2 the owner's own / 3 imported; bit 4 reused; bit 5 seen in a breach; bit 6
   breach check done; bit 7 a one-time code is linked to this entry, 11v).
   `id` is what `SHOW` takes.
+- 11hq: flags bit1 (with bit0) adds when each password entry was last updated:
+  `[0x03][sLen][site][uLen][username][health][id 8][updated u32 LE]`.
+- 11ht: flags bit2 (with bits 0 and 1, so flags `0x07`) adds the login's other
+  websites: `[0x04][sLen][site][uLen][username][health][id 8][updated u32 LE][aLen][websites]`.
+  `websites` space separated (lower-case hosts), `aLen` 0 for none, `0xFF` (and
+  no bytes) when the KEY has not learnt them yet (the first seconds after a
+  restore). `site` is always the login's name. A KEY before 11ht ignores bit2.
+  (11hs put the websites on `0x03` rows, which broke apps reading 0x03: fixed in 11ht.)
+  `updated` is a Unix time in seconds (the KEY's clock at the last save of that
+  entry: a change of password, name, username or note, or a tidy), or 0 when
+  the KEY did not know the date then. Show it as "Updated 2 Dec 2026"; show
+  nothing for 0. A KEY before 11hq ignores bit1 and sends `0x02` entries.
 - Passkey entry: `[0x01][sLen][site][uLen][account name][0x22][credential id 34][hLen][user handle]`.
   Only passkeys with a record on the KEY are listed: the ones made as
   "sign in without a username" (discoverable). A passkey made with a username
@@ -409,6 +444,20 @@ Answer 200, JSON, `{}`: `c800 01 0200 7b7d`.
   `/api/bunker/pairings` and `/api/bunker/revoke` answer as over Wi-Fi, with
   `"active":true` after the NOSTR PIN (the bunker runs through the phone), and
   the links carry the relays BUNKER_INFO lists. A path with no handler answers 404 as over HTTP.
+- 11hx (3 Dec 2026): messages per paired app. `/api/bunker/pairings` gives each
+  app `"dms": true|false`; `POST /api/bunker/dms` with
+  `{"pubkey":<64 hex>,"on":true|false}` sets it (same gates as revoke; 404 for
+  an app that isn't paired). Off: the KEY answers that app's `nip04_encrypt`,
+  `nip04_decrypt`, `nip44_encrypt`, `nip44_decrypt` and `nip17_unwrap` with the
+  error `messages are turned off for this app on the KEY`; signing is
+  unchanged. Default on. Kept across a retry with a fresh client key (grace
+  window); cleared by revoke.
+- 11hy (3 Dec 2026): waiting links. `/api/bunker/pairings` adds
+  `"waiting":[{"id":<12 hex>,"label":...,"made":<unix or 0>}]`, the links made
+  with `/api/bunker/mint` that no app has used yet (the id is a hash of the
+  secret, never the secret). `POST /api/bunker/cancel` with `{"id":...}` wipes
+  that link's secret and deletes its bunker key; 404 when no waiting link has
+  the id. Send BUNKER_INFO again afterwards (one key fewer).
 - Before the NOSTR PIN, or after the KEY locks, the request answers
   `0xBF [0x05]` (locked, with a mac), except `GET /api/link` (11by, issue
   #25): it answers as over Wi-Fi, `{"ok":true,"unlocked":false,...}`, so the
@@ -457,7 +506,8 @@ only (UTF-8 JSON, starts `{`), at most 32768 bytes.
 - `0xBF [0x07]` S_BAD_REQUEST: empty, over 32768 bytes, or not an object.
 - A request the KEY drops on purpose gets no reply event, as on a relay:
   a client it never paired, a throttled health check, a duplicate, a stale
-  event (over 10 minutes old). The poll then simply never carries a reply for it.
+  event (over 10 minutes old). From KEY 11gj the next answer names it in its
+  drops list (flags bit1, below), so the app can log why.
 
 **`0x3C` NIP46_POLL**, app to KEY. Empty body. The replies ready since.
 
@@ -469,9 +519,29 @@ a public relay.
 [flags 1]   bit0 = more to come: a request not yet run, an encrypt/decrypt
             job running, an approval on the KEY's screen, or replies that did
             not fit this answer
+            bit1 = a drops list follows the replies (KEY 11gj and later)
 [count 1]   replies in this answer (0 allowed)
 per reply:  [len u16 LE][the relay message: ["EVENT",{...}], ready to publish]
+if bit1:    [n 1] then per drop: [id 8][reason 1]
 ```
+
+The drops list (11gj, 27 Nov 2026, issue #52): requests the KEY took and
+dropped without a reply since the last answer, oldest first, at most 8 (on
+overflow the oldest goes). Each is reported once. `id` is the first 8 bytes
+of the request event's id. Reasons:
+
+| Reason | Meaning |
+|---|---|
+| 1 unpaired | the client's pubkey is not paired and no pairing is open |
+| 2 unauthorised | paired but not allowed this method |
+| 3 duplicate | the event id was already run |
+| 4 stale | a `connect` over 10 minutes old by the KEY's clock |
+| 5 throttled | a health check or decrypt over its rate limit |
+| 6 bad | wrong kind, bad signature, decrypt failed or bad JSON |
+| 7 low memory | internal RAM below the floor; send it again later |
+
+A request in neither the replies nor the drops list is still being worked
+(bit0 is set) or waits on the KEY's screen.
 
 - Oldest first, as many as fit one message (40,960 bytes in all).
 - 11o (10 Nov 2026): the outbox is not only NIP-46 replies. A CIPHER score
@@ -482,20 +552,48 @@ per reply:  [len u16 LE][the relay message: ["EVENT",{...}], ready to publish]
   any `0xBB` even with bunker mode off. The KEY shows ON PHONE once the poll
   has taken both; it never sees the relay OK on this path.
 - While bit0 is set, poll every 500 ms. A press comes back on the next poll.
+- 11gl (28 Nov 2026, issue #52): the KEY sends one `0xBB` nudge the moment a
+  reply is ready (with a client that has spoken on this connection, whether
+  or not NUDGE_SET is on). Poll at once on it, even mid-way between polls: on
+  the bench the reply otherwise waited up to about 350 ms for the next poll.
+  Keep the 500 ms polls too; a nudge can be missed.
 - The KEY keeps up to 8 replies, each until an answer has carried it, or for
   60 s. On overflow the oldest goes (logged on the KEY). An answer whose
   write fails keeps its replies for the next one.
 - A reply over 32768 bytes is not sent; the client gets a NIP-46 error
   `too large for Bluetooth` instead.
 
-**`0x3D` BUNKER_INFO**, app to KEY. Empty body. Answer **`0xBA`**, macced,
-not encrypted:
+**`0x3D` BUNKER_INFO**, app to KEY. Body empty, or **`[flags 1]`** (11hf,
+issue #91): bit 0 = the app also listens for the KEY's **bunker keys**.
+Answer **`0xBA`**, macced, not encrypted:
 
 ```
 [pubkey 32]                the KEY's Nostr key: listen for kind 24133 #p this
 [relay count 1]
 per relay: [len 1][host]   no scheme ("relay.damus.io"), as in the bunker:// link
+-- only when the request had bit 0 set (11hf):
+[key count 1]
+per key: [pubkey 32]       a bunker key: listen for kind 24133 #p these too
 ```
+
+**Bunker keys (11hf, issue #91).** Each bunker link the KEY makes while
+unlocked gets its own random key, and the link's `bunker://<pubkey>` is that
+key, not the Nostr key. The app paired with the link sends its requests to it;
+the KEY answers from it (kind 24133 signed by it, NIP-44 with it), without the
+G0. `get_public_key` still answers the owner's Nostr key, and `sign_event`
+and DMs still use it. Revoking the app deletes its key. Apps paired before
+11hf keep the Nostr key. In a Bluetooth life the KEY makes such links only
+after the app has sent BUNKER_INFO with bit 0, so an older app keeps working.
+An app that sets bit 0 must listen on every key in the list and send
+BUNKER_INFO again after each `/api/bunker-url` (a new key) and at each
+connect; a request for a key it did not list never reaches the KEY.
+
+11hw (3 Dec 2026): at a `connect` that pairs, the key the app dialled is the
+one that answers it from then on, even when the app pairs with the secret of
+another of the owner's links (Nostr Vault kept an earlier link's key and sent
+a newer link's secret). The secret is checked as before. A key that another
+paired app holds is never taken; that app's replies stay as they were and the
+new app gets the Nostr key.
 
 The relays are the enabled ones, at most 4, the same `relayQueryParams()`
 puts in every `bunker://` link (relay.favillakey.io if none is enabled).
@@ -519,8 +617,10 @@ whenever the connected device sends it something. So instead of a push:
   state changed since the last nudge sent. A 5- or 6-byte nudge (older KEYs)
   carries no lock byte.
 - **Lock changes (11bx).** When the NOSTR PIN goes in, or the KEY locks
-  (lock, sleep, timeout), and NUDGE_SET is on, the KEY sends one nudge at
-  once with bit1 set, whatever the interval, and also while locked. The app
+  (lock, sleep, timeout), the KEY sends one nudge at once with bit1 set,
+  whatever the interval, and also while locked. Since 11fx this does not
+  need NUDGE_SET: any paired client that has sent a request on this
+  connection gets it, so an app must accept a `0xBB` it did not ask for. The app
   runs the page's `GET /api/link` probe at once, which drops the page's DMs
   on a lock. `/api/link` stays the source of truth; the nudge only says
   "look now".
@@ -723,7 +823,7 @@ DELETE ENTRY / DELETE ENTRIES, hold ENTER 1 s, 2 s for several, BACK cancels,
 |---|---|---|---|
 | `0x47 PW_SAVE` | **encrypted** `[id 8][sLen][site][uLen][user][pLen][pass][nLen][note]`, 11bi: then an optional `[flags]` | `0xB1 [status]` | VAULT |
 | `0x48 PW_DELETE` | `[n][id 8 x n]`, n 1 to 20 | `0xB1 [status]` | VAULT |
-| `0x49 PW_RESULT` | none | `0xB1 [state][id 8][reason]` | VAULT |
+| `0x49 PW_RESULT` | none | `0xB1 [state][id 8][reason][deleted u16 LE]` (deleted: 11hl) | VAULT |
 | `0x4A ASSESS_ONE` | `[id 8]` | `0xB1` (encrypted) `[status][state][prefix 3]` | both |
 
 **Request body encryption.** PW_SAVE is the one request whose body is
@@ -777,7 +877,9 @@ zero for a delete), `0x02` declined (BACK), `0x03` timed out (60 s),
 (`reason` = `0x10` full, `0x11` budget, `0x12` too long, `0x05` locked during
 the question, `0x06` a website's prompt or a browser ask took the screen,
 `0x0E` the KEY could not write it), `0x06` no job from this app install since
-the KEY started. Only the install that asked sees its result.
+the KEY started. Only the install that asked sees its result. From 11hl the
+answer ends `[deleted u16 LE]`: copies a delete, delete-many or DUP_TIDY
+removed (0 for a save).
 
 **ASSESS_ONE** (11ay: the prefix is in the answer, so over Bluetooth the app
 fetches and sends one bucket instead of a full HEALTH round). The answer is
@@ -992,6 +1094,261 @@ every class required and allowed, the default specials).
   KEY already holds it: LIST finds the entry, and a PW_SAVE with that same
   password makes no old copy (it only rewrites the same login after the
   owner's hold). The app may skip it.
+
+### Voice sign-in: TYPE_LOGIN (11gk, 28 Nov 2026)
+
+For the app's mic in VAULT: the owner says "log into Forge PC", the app sends
+the name, and the KEY types the login on the computer its USB cable is in.
+VAULT mode (the PASSKEY life) only, the passkey PIN entered.
+
+- Request `0x51`: `[sLen][site][uLen][user]`, the same rules as FILL (printable
+  text, up to 100 bytes each; `uLen` 0 for none).
+- `site` is the spoken name. The app takes the leading words off ("log into",
+  "log in to", "sign into", "sign in to", "open", then "the" or "my") and
+  the dots out of spoken letters ("P.C." to "PC"), and sends the rest
+  ("Forge PC"). The KEY matches it as it matches FILL (checked in a host run):
+  - case does not matter: "forge pc" opens "Forge PC" at once;
+  - a close name ("ForgePC", "forge") is listed for the owner to pick, never
+    typed by itself;
+  - no match offers the whole list ("Pick one of your logins?"), so a misheard
+    name still gets there with a scroll.
+- `0xB1 [status]` at once: `0x00` on the KEY's screen, `0x05` locked, `0x06`
+  busy, `0x07` bad request, `0x04` not in VAULT mode. A newer TYPE_LOGIN or
+  FILL from the same phone takes over one already on the KEY, as for FILL.
+- The KEY shows the matches; the owner picks one and presses ENTER, as for
+  FILL. The KEY types it by USB only, never on the phone, whatever the
+  keyboard setting.
+- Then `0xB3`, encrypted, one byte, **never a login**:
+
+| Status | Meaning |
+|---|---|
+| `0x01` typed | the KEY typed it on the computer |
+| `0x02` cancelled | BACK on the KEY, or nobody answered |
+| `0x03` no match | no saved login, and the owner did not pick one |
+| `0x05` locked | the passkey PIN is not entered |
+| `0x18` no computer | the USB cable is not in a computer using the KEY as a keyboard (the KEY says so on its screen) |
+| `0x19` not the same (11hs) | PW_MERGE: the two entries have different usernames, so they are two accounts |
+
+- An entry is typed as the KEY always types it: username, Tab, password, and
+  Enter when ENTER is held 1.5 s (a tap types without Enter). For a computer's sign-in screen
+  (one password box), save the entry with no username.
+- The phone hears nothing of the name it matched or the login.
+
+### The account list cache (11gm, 28 Nov 2026, issue #92)
+
+The app keeps its own copy of the account list (LIST v2) so VAULT opens at
+once, asks the KEY only whether it changed, and asks for one site when only one
+is needed. VAULT mode, VAULT PIN entered, paired app only. None of the three
+shows anything on the KEY or waits for its home screen. Passwords are never in
+the list.
+
+**`0x52` LIST_STATE**, no body. `0xC3`, encrypted:
+- `[0x00][state 16]`: the first 16 bytes of HMAC-SHA256(K_IDX,
+  "FAVILLA-LIST-STATE-v1\0" || every used record's slot, header and health,
+  and whether its name and username are known). It changes on any save,
+  delete, import, restore, rename or health change, when a name finishes
+  loading, and after a new setup or restore (a new K_IDX).
+- `[0x05]` locked, `[0x06]` busy: the names are not open yet, ask again in
+  about a second.
+
+**`0x54` LIST_ANSWER**, `[challenge 32]`. `0xC4`, encrypted:
+`[0x00][answer 32]`, HMAC-SHA256(K_IDX, "FAVILLA-LIST-ANSWER-v1\0" ||
+challenge); or `[0x05]`, `[0x06]` as above. K_IDX is the site index key: the
+SE unwraps it only with the VAULT PIN, and it leaves the KEY's memory at every
+lock. A restore or a new setup makes a new one, so old answers stop working.
+
+**`0x53` FIND**, `[sLen][site]` (1 to 100 printable bytes). `0xC2`, encrypted:
+`[0x00][flags][count]`, then per password entry
+`[0x02][sLen][site][uLen][username][health][id 8][score]`, as LIST v2 plus the
+match score (3 exact, 2 same domain, 1 close name). Matching as FILL. Flags:
+bit0 some names are still loading (ask again for a full answer), bit1 more
+matches than fit 1 KB. `[0x05]` locked.
+
+**The app's cache (no KEY bytes):**
+1. Keep the LIST v2 entries encrypted (AES-GCM) under a random cache key. Keep
+   the cache key only wrapped: AES-GCM under SHA-256(answer) for a random
+   challenge, stored with the challenge. After each unlock, re-wrap under a
+   fresh challenge.
+2. Opening VAULT: LIST_STATE, then LIST_ANSWER for the stored challenge.
+   - The answer opens the wrap and the state matches the saved one: show the
+     cache, no LIST.
+   - The state differs: LIST, then save the new list and state.
+   - The wrap does not open (a restore or new setup on the KEY), or the KEY is
+     another vault: delete the cache without a word and LIST as on first use.
+     The owner sees the list load once, nothing else.
+3. AutoFill new password and save to KEY: FIND for the site, not LIST.
+4. Lock (the lock nudge, or `0x05`): drop the list from memory; the cache on
+   disk stays wrapped.
+
+### One login per site and username (11hl, reworked 11hq, issue #107)
+
+Ruled by the owner, 2 Dec 2026: **a site plus a username is one login.** A
+site's addresses fold to its `savedName` (`google.com`, `accounts.google.com`
+and `myaccount.google.com` are all `google.com`). The same site with a
+different username is a different account and stays. Passkeys and codes are
+not password entries and never come in: a site may hold any number of passkeys.
+
+**One login, several websites (11hs, owner's ruling 2 Dec 2026).** A login
+keeps its name and, beside it, the other websites the same account signs in on
+(`telstra.com` also on `my.telstra.com.au`). The KEY has no built-in list of
+which domains belong together (11hr's was taken out): a website joins a login
+only when the owner holds ENTER on the KEY, from the app (PW_ALSO, PW_MERGE
+below) or from the KEY's own SAVE ADDRESS after a sign-in on a close name.
+- A website counts for its whole registrable domain (`my.telstra.com.au` covers
+  `signon.telstra.com.au` too).
+- FILL, FIND, the login QR and AutoFill's lists match a login on its name or any
+  of its websites (FIND's score is the best of them).
+- The tidy and PW_SAVE treat an entry named after one of a login's websites,
+  with the same username, as that login.
+- At most 8 websites and 160 bytes per login. They are sealed in the record
+  (after its dates), so they are in every backup and come back on a restore; a
+  KEY before 11hs cannot open a record that has some. The sealed site index
+  keeps them too, so matching needs no OPEN; after a restore each login's
+  websites come back to the index the first time it is opened.
+- An old copy (`<site> (old)`) never carries websites.
+
+When one login is saved more than once, **the newest entry wins**. The others
+are **extras**: the password before the newest one is kept as the login's old
+copy (`<site> (old)`), the rest are deleted. No password is compared to decide
+this, so nothing is opened to count. An entry with no username belongs to the
+login on its site when the site has exactly one username (with two or more it
+is left alone). Old copies, `New entry N`, codes and passkeys are never
+touched. An entry whose name or username the KEY has not read yet (the first
+seconds after the PIN) is **unknown**: counted, left out.
+
+**Saves keep it that way (11hq).** A PW_SAVE of a new entry (`id` all zero)
+for a login the KEY already holds changes that login instead of adding a
+copy: it is taken as an edit of the login's newest entry with the keep-old
+flag set, so the previous password becomes its old copy. The entry keeps its
+name unless the save brings the site's plain `savedName`; an empty username
+takes the login's. PW_RESULT's `id` is then that entry's id.
+
+**One old copy per login (11hq, #106 part 1).** A change with keep-old when the
+login already has an old copy replaces that copy (no more `-106` / reason
+`0x17`). Only a change of the old copy itself is still refused that way.
+
+**`0x55` DUP_COUNT**, no body. No screen. `0xC5`, encrypted:
+`[status][extras u16 LE][choices u16 LE][unknown u16 LE]`. `extras`: entries
+DUP_TIDY would remove. `choices`: always 0 from 11hq (kept for the layout).
+Status `0x05` locked, `0x06` busy (no memory, ask again), `0x04` not here.
+
+**`0x57` DUP_GROUPS**, no body. `0xC6`, encrypted: `[status][n]`, `n` always 0
+from 11hq. Status as DUP_COUNT.
+
+**`0x56` DUP_TIDY**, no body. `0xB1 [status]`: `0x00` asking on the KEY,
+`0x03` nothing to tidy, `0x05` locked, `0x06` busy (another job or an import),
+`0x07` a body was sent. The KEY asks TIDY DUPLICATES, "7 extra copies" /
+"Newest of each login stays", a 2 s hold of ENTER (red, as a delete). Then, per
+login, newest first:
+- the newest entry is opened and kept;
+- it takes an older copy's username when it has none, and the `savedName` when
+  its site is a host and no other entry has that name and username;
+- older copies are opened, newest first, until one has a different password:
+  that one becomes the old copy (unless the login has one already); the first
+  note found moves to the kept entry when it has none. At most 3 older copies
+  are opened per login (each is one of the sitting's 32 record opens);
+- a code linked to an older copy moves to the kept entry when it has none;
+- every older copy is deleted (one delete for all logins).
+Then poll **PW_RESULT** as for a save: `0x01` done; `0x04` every login had
+changed meanwhile (nothing deleted); `0x05` failed with `0x11` budget when the
+vault limit stopped it part way (what was done stays; DUP_COUNT and tidy
+again). The answer's trailing `[deleted u16 LE]` is how many copies went.
+
+**App side:** a line under the summary when `extras` is above zero, "7 extra
+copies of logins you already have", with TIDY UP (DUP_TIDY). No choices list.
+
+**`0x58` PW_ALSO (11hs)**, body encrypted as PW_SAVE's (cmd 0x58 in the
+keystream's place): `[op][id 8][wLen][website]`. `op` 1 add, 2 remove. `id` from
+LIST. `website` 3..100 characters; the KEY keeps the host only, lower case
+(`https://My.Telstra.com.au/login` is `my.telstra.com.au`). `0xB1 [status]`:
+`0x00` asking on the KEY, `0x07` not a website (a host with a dot) or a bad op,
+`0x03` no such entry (an old copy or "New entry N" too), or, removing, not one
+of its websites; `0x17` (adding) the login already has it or its domain; `0x12`
+no room (8 websites or 160 bytes); `0x05` locked, `0x06` busy. The KEY asks ADD
+WEBSITE (brass) or REMOVE WEBSITE (red): the login's name and username, then
+"Also on my.telstra.com.au" / "Not on ...", a 1 s hold of ENTER. One OPEN. Then
+PW_RESULT as for a save, `id` the login's (unchanged).
+
+**`0x59` PW_MERGE (11hs)**, body `[id keep 8][id other 8]` (not encrypted, ids
+only): the two entries are one account. `0xB1 [status]`: `0x00` asking, `0x03`
+an id not found, `0x07` the same id twice, an old copy or "New entry N", `0x19`
+`S_NOT_SAME` both have usernames and they differ (two accounts), `0x05`, `0x06`.
+The KEY asks SAME ACCOUNT?: the kept entry's name and username, then "and
+<other name>", a 2 s hold of ENTER. Two OPENs. The kept entry keeps its name and
+id and takes: the other's name and websites as its websites; the newer password
+of the two (by each record's time), the other one kept as the login's old copy
+(replacing one there); a note and a username when it has none; the other's
+linked code when it has none. Then the other entry is deleted. PW_RESULT: `0x01`
+done with `id` the kept entry's and `deleted` 1; `0x05` failed with `0x19` (the
+usernames turned out to differ) or `0x12` (no room for the other's name as a
+website).
+
+**App side (11hs):**
+- Each login's page lists its websites (LIST flags 0x07, type 0x04 rows), with Remove (PW_ALSO 2) and
+  Add a website (PW_ALSO 1).
+- Proposals: compare the user's logins with a published list of shared sign-in
+  domains (Apple's `password-manager-resources`, shared-credentials) and offer
+  "Same account?" for two entries with the same username on domains the list
+  joins, then PW_MERGE. Also offer it for close names (FIND score 1) the user
+  picks. The KEY only acts on the owner's ENTER, so the list only ever proposes.
+
+### The sealed folder (11ic, 3 Dec 2026, issue #111, G0 v28)
+
+Files kept encrypted in the app, opened by a challenge to the KEY. VAULT mode,
+VAULT PIN entered, paired app only. Needs a G0 at SELFTEST v28 (VAULT op 11
+FOLDER); an older G0 answers `0x04`. A KEY before 11ic answers `0x07` for the
+unknown command: the app says the folder needs newer firmware.
+
+**`0x5A` FOLDER_OPEN**, `[n][challenge 32 x n]`, n is 1 or 2. `0xB1 [status]`
+at once:
+- `0x00` asked: the KEY shows SEALED FOLDER / "Open it?" now, or as soon as it
+  is on its home screen. A press of ENTER (OPEN) answers; BACK (DECLINE), a lock
+  or 60 s refuses. Nothing about the files is shown: the KEY never sees them.
+- `0x04` not VAULT mode, or the G0 is older than v28; `0x05` locked; `0x06` busy
+  (a folder question is still up, or an import has the screen); `0x07` bad
+  request (n not 1 or 2, or the length is not 1 + 32 n).
+- A new FOLDER_OPEN while answers are held (not yet collected) replaces them.
+
+**`0x5B` FOLDER_RESULT**, no body. `0xC7`, encrypted:
+- `[state]`, and when state is `0x01` also `[n][answer 32 x n]`.
+- states: `0x00` still asking, `0x01` done, `0x02` refused on the KEY (or it
+  locked while asking), `0x03` nobody answered in 60 s (or the question was
+  never shown within 90 s), `0x04` nothing asked (or already collected, or
+  asked by another paired install).
+- Given once: after `0x01`, `0x02` or `0x03` the next FOLDER_RESULT is `0x04`.
+  Held answers are wiped on collection, at a lock, when the phone disconnects,
+  and 60 s after the ENTER press if not collected.
+
+**The answer.** `answer i = HMAC-SHA256(K_folder, "FAVILLA-FOLDER-ANSWER-v1\0"
+|| challenge i)` (the label's 24 characters and one zero byte, then the
+challenge). The G0 makes it: `K_folder = HMAC(K_vault, "FLDR")` as the vault's
+other sub-keys, and K_vault comes from the seed, so a KEY restored from its
+words gives the same answers. It opens only in the VAULT (PASSKEY) session
+behind the VAULT PIN, is used for nothing else, and LIST_ANSWER (K_IDX, its own
+label) cannot make a folder answer. A passphrase wallet or a new setup gives a
+different K_folder: the folder does not open there.
+
+Test vectors (K_folder = 00 01 .. 1f, challenge 1 = 20 21 .. 3f, challenge 2 =
+40 41 .. 5f):
+
+```
+answer 1  063986177fd00c81e5877c15d1e29f8bc8b777dc3f0d8876fc10862b007a6d91
+answer 2  d1729ecc1e1bc55dc31130f79abe7eba71cb641ee4aba22091e687135baf5aef
+```
+
+The `0xC7` answer carrying both, with k = 00 01 .. 1f, clientId = a0 a1 .. a7,
+ctr = 7 (keystream with `0xC7` in the answer byte's place, as every encrypted
+answer):
+
+```
+plain   0102063986177fd00c81e5877c15d1e29f8bc8b777dc3f0d8876fc10862b007a6d91d1729ecc1e1bc55dc31130f79abe7eba71cb641ee4aba22091e687135baf5aef
+cipher  e4a81a6a5580e63f16add24498bb9a2d106f73383f535f5184f986d8e4070d9f53a00108920ddbb0e63277737237623bd6e12af5fd3a5102ba2ed4130d422ecd9b34
+message c7a0a1a2a3a4a5a6a707000000e4a81a6a5580e63f16add24498bb9a2d106f73383f535f5184f986d8e4070d9f53a00108920ddbb0e63277737237623bd6e12af5fd3a5102ba2ed4130d422ecd9b3446b5c91f1d20283aa3d5ba8e4857dce8
+```
+
+The app polls FOLDER_RESULT about once a second while it shows "Press ENTER on
+your KEY". Unlocking by QR code (no Bluetooth) is not built yet.
+
 
 ## Framing
 

@@ -28,7 +28,7 @@
  *   PUBKEY    x-only public key of the scalar
  *   SIGN      BIP-340 signature of the 32-byte hash
  *   ECDH      x-coordinate of scalar * peer, peer given x-only
- *   CACHEKEY  HKDF(salt "favilla-dm-cache", ikm scalar, info "favilla-dm-cache-v2")
+ *   CACHEKEY  RETIRED v27 (26 Nov 2026, KEY 11fu, issue #78): the DM cache key now comes from the SE
  *   WIPEKEYS  zeroize everything
  *   RESET     abort, zeroize transient state, IDLE
  *   SESSIONTEST open the G0's own SE session, fetch + unwrap the scalar, report
@@ -84,7 +84,11 @@
  * even though this chip does the unwrap.
  * ========================================================================== */
 
+#ifdef FAV_U3
+#include "u3_plat.h"        /* u3/: the STM32U375 signer board (Dec 2026). Every #ifdef FAV_U3 below is that board; the G0 build is unchanged. */
+#else
 #include "stm32g0xx_hal.h"
+#endif
 #include <string.h>
 
 #include "secp256k1.h"
@@ -101,6 +105,9 @@
 /* Emberwill (28 Oct 2026): src/ember_glue.inc, included below commit_write's helpers */
 static void em_glue_tier1(int nostr);
 static void em_glue_wipe_transient(void);
+#ifdef FAV_PQV
+static void pqv_glue_wipe(void);   /* vault TEST image, src/pqv_glue.inc */
+#endif
 #include "btc.h"
 #include "bip39_words.h"
 #include "pbkdf2.h"         /* v3: BIP-32 / BIP-143 / ECDSA inside the G0 */
@@ -131,7 +138,7 @@ static void em_glue_wipe_transient(void);
 #define G0_CMD_PROVISION   0x03
 #define G0_CMD_ECDH        0x04
 #define G0_CMD_PUBKEY      0x05
-#define G0_CMD_CACHEKEY    0x06
+#define G0_CMD_CACHEKEY    0x06   /* RETIRED v27 (26 Nov 2026, issue #78): its HKDF(scalar) output reached the phone and the ESP32 could not check it. Not accepted by the CMD write, no handler. Id never reused. */
 #define G0_CMD_SETKEYS     0x07
 #define G0_CMD_WIPEKEYS    0x08
 #define G0_CMD_SESSIONTEST 0x09
@@ -196,8 +203,10 @@ static void em_glue_wipe_transient(void);
 #define AE_IN_LEN 64
 #define AE_TIMEOUT_MS 10000      /* a pending INIT with no FINISH is wiped after this (uptime tick; Stop entry wipes it anyway) */
 #define STORE_IN_LEN       97
-#define SE_ENA_PORT        GPIOB      /* SE051_WAKE net: G0 PB2 = UFQFPN32 pin 17 (Josh, 13 Oct 2026, from the schematic) */
+#ifndef FAV_U3                      /* u3/u3_plat.h sets the U375 board's pin */
+#define SE_ENA_PORT        GPIOB      /* SE051_WAKE net: G0 PB2 = UFQFPN32 pin 17 (13 Oct 2026, from the schematic) */
 #define SE_ENA_PIN         GPIO_PIN_2
+#endif
 #define G0_REG_ENT_IN      0x16   /* v4: W, exactly SEED_IN_LEN (96) — SE-layer ciphertext of an entropy container, or the plaintext container for ENTSEAL */
 #define G0_REG_PASS_IN     0x17   /* v4: W, exactly PASS_IN_LEN (101) — [len][100 passphrase bytes, zero padded]; opaque to this chip */
 
@@ -211,7 +220,7 @@ static void em_glue_wipe_transient(void);
 #define KG0_LEN 32
 #define KMODE_LEN 32                                /* S — the BTC-door secret (16 Sep 2026) */
 #define KEYS_LEN (KSE_LEN + KG0_LEN + KMODE_LEN + 1)   /* v5.1: 81 = K_SE || K_G0 || S || gen over REG 0x12 */
-#define SELFTEST_VER 24  /* v24 (25 Nov 2026, KEY 11ep): the vault limit is the owner's (Settings > Vault > Open limit): VAULT op 8 LIMIT reads it, op 9 SETLIM sets it straight after a right UVCHECK, kept in the key page's tail, default no limit (OPEN/TAG uncounted, VAULT_OUT byte 7 = 0xFF), stricter at once, looser from the next power-on, error 0xED; v23 (23 Nov 2026, KEY 11dr): v23 (23 Nov 2026, KEY 11dr): RK_MAX 400 - LABEL 800 per power-on life (kept in pairs in BKP1R), import window 450 SEALs, no new bytes; v22 (23 Nov 2026): SETKEYS refused in the life that ran WIPEKEYS (BKP1R bit 10, audit #60), no new bytes; v21 (22 Nov 2026): SETKEYS only while the door is UNSET (audit #53), no new bytes; v20 (20 Nov 2026): Emberwill ceremony check - EM_CER_INIT also returns the sighash and, on a transaction's first input, the unsigned transaction; EM_SET returns the ceremony tip; no signature leaves before release; v19 (13 Nov 2026, one door one PIN): the passkey master opens only from the passkey session (PKM_IN 0x25, PKMASTER returns inner || tag), PKSIGN and VAULT in a PASSKEY life only, VSIGN reads VPUB under the daily wrap, byte 26 = RDP level; v18: hedged nonces for the passkey (P-256) and Bitcoin (ECDSA, including Ember) signatures, 7 Nov 2026, no new bytes; v17: v17: VAULT op TOTP (a code from a kind 3 record; OPEN refuses kind 3, the secret never leaves), 7 Nov 2026, no new bytes; v16: PKSIGN signs P-256 in the G0 (p256-m, RFC 6979), the SE051 never sees a site key; PKSIGN budget per sitting; word list front-coded; LTO (7 Nov 2026), no new bytes; v15: VAULT op IMPORT (the import window, Vault spec 7f P4-4) and op LABEL (P4-8), life token word 2 in BKP1R, 3 Nov 2026, no new bytes; v14: VAULT op PUBSEAL + VSIGN_INIT 0x29 (vault backup publishing key, 2 Nov 2026), WIPEALL 15 objects (+VPUB); v13: PKSIGN and VAULT also in a PASSKEY life (K_PK / K_PKN copies), vault budget C+ (2 Nov 2026), no new bytes; v12: VAULT (2 Nov 2026), no new bytes; v11: UVSET / UVCHECK / UVCLEAR (31 Oct 2026); v10: PKSIGN / PKSCRUB present (restorable passkeys, 30 Oct 2026), no new bytes;  v9: bytes 24..25 = PASSKEY one-shot + generic doors present, byte 19 may read 3 (30 Oct 2026); v8: byte 23 = anti-exfil present (27 Oct 2026); v4: bytes 16..18 = live one-shot arms + keys_valid (23 Sep 2026); v5: byte 19 = door (24 Sep 2026); v6: byte 20 = SE ENA level, byte 21 = deep-sleep (SE-cut) entries (13 Oct 2026) */
+#define SELFTEST_VER 28  /* v28 (3 Dec 2026, KEY 11ic, issue #111): VAULT op 11 FOLDER, the sealed folder answers from K_vault (seed), PASSKEY life with the master readable, error 0xEF, no new bytes; v27 (26 Nov 2026, KEY 11fu/11fv, issue #78): CACHEKEY (0x06) retired, no handler, refused at the CMD write; the DM cache key comes from the SE (ESP32 /api/dm/answer); no new bytes; v26 (26 Nov 2026, KEY 11fd, audit #79): level 2 only with BOR off or its falling level at 0 or 1 (rdp_bor_ok, 0xE8), RDP STATE adds the option word; SCP03 compares MACs and the card cryptogram in constant time; v25 (25 Nov 2026, KEY 11eu): the owner's readout lock (rdp_glue.inc): VAULT op 10 RDPLOCK (level 1 or 2, gated as SETLIM: straight after a right UVCHECK, PASSKEY life, the master readable) writes the option bytes for the next power-on, never lower; command RDP 0x2A: STATE, and IMAGE = SHA-256 of the G0's own firmware.bin bytes; byte 26 is now the boot snapshot; v24 (25 Nov 2026, KEY 11ep): the vault limit is the owner's (Settings > Vault > Open limit): VAULT op 8 LIMIT reads it, op 9 SETLIM sets it straight after a right UVCHECK, kept in the key page's tail, default no limit (OPEN/TAG uncounted, VAULT_OUT byte 7 = 0xFF), stricter at once, looser from the next power-on, error 0xED; v23 (23 Nov 2026, KEY 11dr): v23 (23 Nov 2026, KEY 11dr): RK_MAX 400 - LABEL 800 per power-on life (kept in pairs in BKP1R), import window 450 SEALs, no new bytes; v22 (23 Nov 2026): SETKEYS refused in the life that ran WIPEKEYS (BKP1R bit 10, audit #60), no new bytes; v21 (22 Nov 2026): SETKEYS only while the door is UNSET (audit #53), no new bytes; v20 (20 Nov 2026): Emberwill ceremony check - EM_CER_INIT also returns the sighash and, on a transaction's first input, the unsigned transaction; EM_SET returns the ceremony tip; no signature leaves before release; v19 (13 Nov 2026, one door one PIN): the passkey master opens only from the passkey session (PKM_IN 0x25, PKMASTER returns inner || tag), PKSIGN and VAULT in a PASSKEY life only, VSIGN reads VPUB under the daily wrap, byte 26 = RDP level; v18: hedged nonces for the passkey (P-256) and Bitcoin (ECDSA, including Ember) signatures, 7 Nov 2026, no new bytes; v17: v17: VAULT op TOTP (a code from a kind 3 record; OPEN refuses kind 3, the secret never leaves), 7 Nov 2026, no new bytes; v16: PKSIGN signs P-256 in the G0 (p256-m, RFC 6979), the SE051 never sees a site key; PKSIGN budget per sitting; word list front-coded; LTO (7 Nov 2026), no new bytes; v15: VAULT op IMPORT (the import window, Vault spec 7f P4-4) and op LABEL (P4-8), life token word 2 in BKP1R, 3 Nov 2026, no new bytes; v14: VAULT op PUBSEAL + VSIGN_INIT 0x29 (vault backup publishing key, 2 Nov 2026), WIPEALL 15 objects (+VPUB); v13: PKSIGN and VAULT also in a PASSKEY life (K_PK / K_PKN copies), vault budget C+ (2 Nov 2026), no new bytes; v12: VAULT (2 Nov 2026), no new bytes; v11: UVSET / UVCHECK / UVCLEAR (31 Oct 2026); v10: PKSIGN / PKSCRUB present (restorable passkeys, 30 Oct 2026), no new bytes;  v9: bytes 24..25 = PASSKEY one-shot + generic doors present, byte 19 may read 3 (30 Oct 2026); v8: byte 23 = anti-exfil present (27 Oct 2026); v4: bytes 16..18 = live one-shot arms + keys_valid (23 Sep 2026); v5: byte 19 = door (24 Sep 2026); v6: byte 20 = SE ENA level, byte 21 = deep-sleep (SE-cut) entries (13 Oct 2026) */
 #define SESSIONTEST_VER 1
 #define RELAY_MAX 512
 #define SEED_IN_LEN 96                 /* v5: inner CT(64) || "FVI5" || zero(28). (v3 was the SE blob IV_lo|CT_lo|IV_hi|CT_hi.) */
@@ -306,7 +315,7 @@ static uint8_t g_mode_btc_arm = 0;
  * wipe_transient() and CMD_RESET do not touch it, Stop mode retains RAM,
  * ram_scrub_at_boot() zeroes it only on a real reset.
  *   NOSTR (1): MODEBTC / DOORKEYS / BTCSIGN are refused whatever the SE says
- *   BTC   (2): SIGN / ECDH / PUBKEY / CACHEKEY / PROVISION / SESSIONTEST refused
+ *   BTC   (2): SIGN / ECDH / PUBKEY / PROVISION / SESSIONTEST refused
  *   unset (0): Bitcoin-side commands refused (fail closed); Nostr-side allowed
  *              so first-ever onboarding (no door chosen yet) can run
  * Persistence-in-flash on the ESP32 (an RCE that survives to the next cold
@@ -385,11 +394,15 @@ static uint8_t g_imp_used = 0;    /* this life's import window has been opened *
  * life. Every honest re-onboard already sits behind a power cycle (Delete Key
  * then a battery pull; the recovery wipe holds the restart screen). */
 static uint8_t g_wiped_life = 0;
+#ifndef FAV_U3
 static void life_bkp_enable(void) {
     __HAL_RCC_PWR_CLK_ENABLE();
     __HAL_RCC_RTCAPB_CLK_ENABLE();      /* TAMP registers sit behind the RTC APB clock on the G0 */
     HAL_PWR_EnableBkUpAccess();
 }
+#else
+static void life_bkp_enable(void) { u3_bkp_enable(); }
+#endif
 static void life_save(void) {
     uint32_t v = ((uint32_t)LIFE_MAGIC << 16)
                | ((uint32_t)(g_door & 3u) << 8)
@@ -467,7 +480,11 @@ static uint8_t g_door1_locked = 0;
  * keyed wallet with no seed page (an nsec-only restore) would accept a seed
  * of the ESP32's choosing at any later time. RAM only: a reboot closes it. */
 static uint8_t g_seal_window = 0;
+#ifndef FAV_U3
 #define SELFTEST_LEN 27   /* 30 Oct 2026: +[24] passkey arm, +[25] generic doors present; v19: +[26] RDP level */
+#else
+#define SELFTEST_LEN 28   /* u3: +[27] the signer chip (a G0 reads 0 here: bytes past the end read as 0x00) */
+#endif
 static uint8_t g_selftest[SELFTEST_LEN];   /* v6: 22 bytes — see tx_next() for the live tail */
 
 static volatile uint8_t g_status = G0_ST_IDLE;
@@ -484,6 +501,7 @@ static inline void se_ena_write(int on) {
 static inline uint8_t se_ena_level(void) {
     return (uint8_t)(HAL_GPIO_ReadPin(SE_ENA_PORT, SE_ENA_PIN) == GPIO_PIN_SET);
 }
+#ifndef FAV_U3
 static void se_ena_init(void) {
     __HAL_RCC_GPIOB_CLK_ENABLE();
     /* ODR first, then mode: the pin goes from hi-Z (pull-up holding ENA high)
@@ -495,6 +513,9 @@ static void se_ena_init(void) {
     g.Pin = SE_ENA_PIN; g.Mode = GPIO_MODE_OUTPUT_PP; g.Pull = GPIO_NOPULL; g.Speed = GPIO_SPEED_FREQ_LOW;
     HAL_GPIO_Init(SE_ENA_PORT, &g);
 }
+#else
+static void se_ena_init(void) { u3_se_ena_init(); }
+#endif
 static volatile uint8_t g_reset_pending = 0;
 
 /* ---------------------------------------------------------------------------
@@ -513,7 +534,7 @@ static uint8_t  g_relay_in[RELAY_MAX];           /* R-APDU */
 static volatile uint16_t g_relay_in_len = 0;
 static volatile uint8_t  g_relay_in_ready = 0;
 
-/* Entropy for the SCP03 host challenge. No TRNG on this die: the pool is
+/* Entropy for the SCP03 host challenge. No TRNG on this die (the U375 build adds its TRNG, below): the pool is
  * K_SE (secret), the tick, the SysTick fraction, and every card challenge the
  * SE has ever sent us (its certified TRNG) — so from the second session on the
  * host challenge is unpredictable to anyone who does not hold K_SE. */
@@ -524,6 +545,14 @@ static void entropy_mix(const uint8_t *d, size_t n) {
     sha256_update(&c, g_pool, 32); sha256_update(&c, (const uint8_t *)&t, 4);
     sha256_update(&c, (const uint8_t *)&st, 4); sha256_update(&c, g_kse, KSE_LEN);
     if (d && n) sha256_update(&c, d, n);
+#ifdef FAV_U3
+    {   /* u3: the U375's TRNG on top (the G0 has none). A failed read adds
+         * nothing; the pool keeps every other input either way. */
+        uint8_t r[32];
+        if (u3_rng_read(r)) sha256_update(&c, r, 32);
+        secure_wipe(r, 32);
+    }
+#endif
     sha256_final(&c, g_pool);
 }
 #include "hedge.inc"   /* v18: hedge32 (the host tests include the same file after their own entropy_mix) */
@@ -566,13 +595,16 @@ static void sca_jitter(void) {
 }
 static int is_key_op(uint8_t cmd) {
     switch (cmd) {
-    case G0_CMD_SIGN_INIT: case G0_CMD_AE_FINISH: case G0_CMD_ECDH: case G0_CMD_PUBKEY: case G0_CMD_CACHEKEY:
+    case G0_CMD_SIGN_INIT: case G0_CMD_AE_FINISH: case G0_CMD_ECDH: case G0_CMD_PUBKEY:
     case G0_CMD_PROVISION: case G0_CMD_SESSIONTEST:
     case G0_CMD_DOORKEYS: case G0_CMD_BTCSIGN_INIT: case G0_CMD_MSGSIGN_INIT:
     case 0x22:   /* G0_CMD_PKSIGN (pk_glue.inc, included below) */
     case 0x28:   /* G0_CMD_VAULT (vault_glue.inc): AES / HMAC under K_vault on ESP32-chosen data (review 2 Nov 2026) */
     case G0_CMD_VSIGN_INIT:   /* v14: Schnorr with k_pub (vpub_glue.inc), review 2 Nov 2026 */
     case 0x31: case 0x32: case 0x33: case 0x39:   /* Emberwill EM_SET / EM_CER_INIT / EM_CER_FIN / EM_PULSE (ember_glue.inc) */
+#ifdef FAV_PQV
+    case 0x2B:   /* G0_CMD_PQV (pqv_glue.inc): the vault TEST image */
+#endif
         return 1;
     default: return 0;
     }
@@ -655,8 +687,12 @@ out:
     return (step == 0 || step == 7) ? 0 : -1;   /* 7 = scalar good, close failed */
 }
 
+/* v25 (25 Nov 2026): the readout lock (rdp_glue.inc). g_rdp_boot is the RDP byte
+ * the option loader gave this power-on, snapshotted first thing in main(). */
+static uint8_t g_rdp_boot = 0xAA;
 #include "pk_glue.inc"   /* restorable passkeys: PKSIGN / PKSCRUB (30 Oct 2026) */
 #include "totp.h"         /* v17: HOTP / TOTP for VAULT op TOTP */
+#include "rdp_glue.inc"   /* v25 (25 Nov 2026): the owner's readout lock, RDP level 1 or 2 (VAULT op RDPLOCK) */
 #include "vault_glue.inc" /* vault records: VAULT SEAL / OPEN / TAG (2 Nov 2026) */
 #include "vpub_glue.inc"  /* v14 (2 Nov 2026): vault backup publishing key, PUBSEAL + VSIGN_INIT */
 
@@ -1856,15 +1892,6 @@ static int do_ecdh(void) {
     return rc;
 }
 
-static int do_cachekey(void) {
-    uint8_t scalar[32];
-    if (fetch_scalar(scalar) != 0) return -1;
-    static const uint8_t salt[] = "favilla-dm-cache", info[] = "favilla-dm-cache-v2";
-    hkdf_sha256_32(salt, sizeof(salt) - 1, scalar, 32, info, sizeof(info) - 1, g_sig_out);
-    secure_wipe(scalar, 32);
-    return 0;
-}
-
 static int do_provision(void) {
     if (!g_hash_in_valid || !g_keys_valid) return -1;
     kg0_seal(g_hash_in, g_sig_out);                  /* 32 bytes of CT on SIG_OUT */
@@ -1948,6 +1975,9 @@ static void wipe_transient(void) {
     secure_wipe(g_sig_out, sizeof(g_sig_out));
     secure_wipe(g_btc_out, sizeof(g_btc_out));
     em_glue_wipe_transient();                                         /* Emberwill: stage, inputs, ceremony */
+#ifdef FAV_PQV
+    pqv_glue_wipe();                                                  /* vault TEST image: input, output, lock */
+#endif
 }
 static void wipe_keys(void) {
     secure_wipe(g_kse, sizeof(g_kse)); secure_wipe(g_kg0, sizeof(g_kg0));
@@ -2046,6 +2076,7 @@ static int run_selftest(void) {
  * closed; a battery pull restores it. Nothing secret is reachable from a
  * halted core.
  * ------------------------------------------------------------------------- */
+#ifndef FAV_U3
 static uint8_t g_mpu_srd = 0x00;   /* subregion-disable mask for the next mpu_region() call */
 static void mpu_region(uint8_t num, uint32_t base, uint8_t size, uint8_t ap, uint8_t xn,
                        uint8_t c, uint8_t b, uint8_t sh) {
@@ -2056,6 +2087,7 @@ static void mpu_region(uint8_t num, uint32_t base, uint8_t size, uint8_t ap, uin
     r.IsShareable = sh; r.IsCacheable = c; r.IsBufferable = b;
     HAL_MPU_ConfigRegion(&r);
 }
+#endif
 /* RAM scrub at boot (17 Sep 2026). Startup zeroes .bss only; the stack and
  * heap region keeps whatever the previous life left there. Normally nothing
  * secret survives — every fetch wipes its buffers before returning — but a
@@ -2072,6 +2104,7 @@ static void ram_scrub_at_boot(void) {
     while (p < top) *p++ = 0;
 }
 
+#ifndef FAV_U3
 static void mpu_init(void) {
     /* 16 Sep 2026 bench: the first MPU build locked up — vectors are fetched
      * from 0x00000000 (the flash alias) unless VTOR says otherwise, and that
@@ -2093,7 +2126,15 @@ static void mpu_init(void) {
      * 0x0801C000 with its first three 2 KB subregions disabled: 0x0801C000..
      * 0x0801D7FF stays under region 0 (the image may reach 0x0801D7FF), and
      * 0x0801D800..0x0801FFFF (Emberwill, seed, keys) is RW, no-execute. */
+#ifdef FAV_PQV
+    /* 6 Dec 2026, vault TEST image: its never-twice record page is 0x0801D000 (pqv_glue.inc), one 2 KB
+     * subregion lower. With 0x07 that page stayed under region 0 (read-only), so the first record write
+     * faulted (bench: OPEN stuck at step 1, G0 halted) exactly as the key page did on 17 Sep. This image
+     * is capped at 118,784 bytes (ends below 0x0801D000), so only 0x0801C000..0x0801CFFF stays read-only. */
+    g_mpu_srd = 0x03;
+#else
     g_mpu_srd = 0x07;
+#endif
     mpu_region(1, 0x0801C000u, MPU_REGION_SIZE_16KB,  MPU_REGION_FULL_ACCESS, MPU_INSTRUCTION_ACCESS_DISABLE,
                MPU_ACCESS_CACHEABLE, MPU_ACCESS_NOT_BUFFERABLE, MPU_ACCESS_NOT_SHAREABLE);
     mpu_region(2, 0x20000000u, MPU_REGION_SIZE_128KB, MPU_REGION_FULL_ACCESS, MPU_INSTRUCTION_ACCESS_DISABLE,
@@ -2123,6 +2164,11 @@ static void SystemClock_Config(void) {
     clk.SYSCLKSource = RCC_SYSCLKSOURCE_PLLCLK; clk.AHBCLKDivider = RCC_SYSCLK_DIV1; clk.APB1CLKDivider = RCC_HCLK_DIV1;
     HAL_RCC_ClockConfig(&clk, FLASH_LATENCY_2);
 }
+#endif
+
+#ifdef U3_UPDATE
+#include "u3_update.inc"   /* u3/: signer updates, behind the locked bootloader only */
+#endif
 
 /* ---------------------------------------------------------------------------
  * I2C1 target, PB6/PB7 AF6. Register-select: first byte of a write selects
@@ -2130,6 +2176,9 @@ static void SystemClock_Config(void) {
  * ------------------------------------------------------------------------- */
 static I2C_HandleTypeDef hi2c1;
 #include "ember_glue.inc"   /* Emberwill, 28 Oct 2026 */
+#ifdef FAV_PQV
+#include "pqv_glue.inc"     /* quantum-safe vault, TEST image only (env g0_pqv), 6 Dec 2026 */
+#endif
 
 #define RX_MAX (1 + 2 + 512)                 /* reg + relay header + payload */
 static uint8_t s_rx[RX_MAX];
@@ -2140,6 +2189,7 @@ static uint8_t s_reg = 0xFF;
 static uint8_t s_tx_zero = 0;
 static uint16_t s_tx_idx = 0;
 
+#ifndef FAV_U3
 void HAL_I2C_MspInit(I2C_HandleTypeDef *h) {
     if (h->Instance != I2C1) return;
     __HAL_RCC_GPIOB_CLK_ENABLE(); __HAL_RCC_I2C1_CLK_ENABLE();
@@ -2158,6 +2208,7 @@ static void MX_I2C1_Init(void) {
     HAL_I2CEx_ConfigAnalogFilter(&hi2c1, I2C_ANALOGFILTER_ENABLE);
     HAL_I2CEx_ConfigDigitalFilter(&hi2c1, 0);
 }
+#endif
 
 /* A write has ended (STOP, or a repeated START turning into a read). Commit
  * it: select the register and, if it carried a payload of exactly the right
@@ -2171,13 +2222,14 @@ static void commit_write(size_t n) {
         if (plen != 1) break;
         switch (s_rx[1]) {
         case G0_CMD_PROVISION: case G0_CMD_ECDH: case G0_CMD_PUBKEY:   /* SIGN / BTCSIGN / MSGSIGN retired 27 Oct 2026: not accepted here */
-        case G0_CMD_CACHEKEY: case G0_CMD_SETKEYS: case G0_CMD_WIPEKEYS: case G0_CMD_SESSIONTEST:
+        case G0_CMD_SETKEYS: case G0_CMD_WIPEKEYS: case G0_CMD_SESSIONTEST:   /* CACHEKEY retired v27 */
         case G0_CMD_MODERESET: case G0_CMD_MODEBTC:   /* MODEDEL retired 19 Oct 2026 (see the MODEDEL RETIRED note) */
         case G0_CMD_SEEDSEAL: case G0_CMD_DOORKEYS:
         case G0_CMD_SLEEP: case G0_CMD_DOORNOSTR: case G0_CMD_DOORBTC:
         case G0_CMD_DOORPASSKEY: case G0_CMD_MODEDOOR:   /* generic doors, 30 Oct 2026 */
         case G0_CMD_PKSIGN: case G0_CMD_PKSCRUB: case G0_CMD_PKMASTER:   /* restorable passkeys, 30 Oct 2026 */
         case G0_CMD_UVSET: case G0_CMD_UVCHECK: case G0_CMD_UVCLEAR:     /* user verification, 31 Oct 2026 */
+        case G0_CMD_RDP:                                                 /* v25: readout lock */
         case G0_CMD_VAULT:                                               /* vault records, 2 Nov 2026 */
         case G0_CMD_VSIGN_INIT:                                          /* v14: vault backup signature */
         case G0_CMD_ENTSEAL: case G0_CMD_WIPEALL: case G0_CMD_SLEEPDEEP:
@@ -2186,6 +2238,13 @@ static void commit_write(size_t n) {
         case G0_CMD_EM_HEADER: case G0_CMD_EM_SET: case G0_CMD_EM_CER_INIT: case G0_CMD_EM_CER_FIN:       /* Emberwill, 28 Oct 2026 */
         case G0_CMD_EM_COMMIT: case G0_CMD_EM_PROOF: case G0_CMD_EM_LIFE: case G0_CMD_EM_STATUS:
         case G0_CMD_EM_RELEASE: case G0_CMD_EM_PULSE: case G0_CMD_EM_CLEAR: case G0_CMD_EM_AWAY: case G0_CMD_EM_SAVE:
+#ifdef FAV_PQV
+        case G0_CMD_PQV:                                                 /* vault TEST image */
+#endif
+#ifdef U3_UPDATE
+        case G0_CMD_UPD_BEGIN: case G0_CMD_UPD_WRITE: case G0_CMD_UPD_PREPARE: case G0_CMD_UPD_COMMIT:   /* u3: signer updates */
+        case G0_CMD_UPD_RESTART: case G0_CMD_BOOT_REPORT:
+#endif
             if (accepting()) { g_cmd_pending = s_rx[1]; g_status = G0_ST_BUSY; }
             break;
         case G0_CMD_RESET: g_reset_pending = 1; break;
@@ -2200,6 +2259,11 @@ static void commit_write(size_t n) {
     case G0_REG_HASH_IN:
         if (plen == 32 && accepting()) { memcpy(g_hash_in, s_rx + 1, 32); g_hash_in_valid = 1; }
         break;
+#ifdef U3_UPDATE
+    case G0_REG_UPD_IN:    /* u3: signer update block, exactly 260 or dropped */
+        if (plen == UPD_IN_LEN && accepting()) { memcpy(g_upd_in, s_rx + 1, UPD_IN_LEN); g_upd_in_valid = 1; }
+        break;
+#endif
     case G0_REG_KEYS_IN:
         if (plen == KEYS_LEN && accepting()) { memcpy(g_keys_in, s_rx + 1, KEYS_LEN); g_keys_in_valid = 1; }
         break;
@@ -2245,6 +2309,9 @@ static void commit_write(size_t n) {
         }
         break;
     default:
+#ifdef FAV_PQV
+        if (pqv_commit_write(s_reg, s_rx + 1, plen)) break;            /* vault TEST image registers */
+#endif
         if (accepting()) (void)em_commit_write(s_reg, s_rx + 1, plen);   /* Emberwill registers, exact lengths */
         break;
     }
@@ -2307,12 +2374,22 @@ static void tx_next(I2C_HandleTypeDef *h) {
         g_selftest[23] = 1;                            /* v8: anti-exfil present (every signing path is INIT + FINISH) */
         g_selftest[24] = g_mode_pk_arm;                /* v9 (30 Oct 2026): PASSKEY-door one-shot, live */
         g_selftest[25] = 1;                            /* v9: generic doors present (door 3 = PASSKEY, MODEDOOR); [19] may now read 3 */
-        g_selftest[26] = (uint8_t)(FLASH->OPTR & 0xFFu);  /* v19: read protection, 0xAA none, 0xCC level 2, else level 1 (the KEY shows DEV UNIT unless 0xCC) */
+#ifdef FAV_U3
+        g_selftest[27] = 0x01                          /* u3: bit 0 = STM32U375 signer */
+#ifdef U3_UPDATE
+                       | 0x02                          /*     bit 1 = behind the locked bootloader: UPD_* and BOOT_REPORT */
+#endif
+                       ;
+#endif
+        g_selftest[26] = g_rdp_boot;                   /* v19: read protection, 0xAA none, 0xCC level 2, else level 1 (the KEY shows DEV UNIT unless 0xCC); v25: the boot snapshot, since a lock written this power-on may already show in FLASH->OPTR */
         if (s_tx_idx < SELFTEST_LEN) src = &g_selftest[s_tx_idx];
         break;
     case G0_REG_BTC_OUT:  if (g_status == G0_ST_SIG_READY && s_tx_idx < BTC_OUT_LEN) src = &g_btc_out[s_tx_idx]; break;   /* v3 */
     case G0_REG_VAULT_OUT: if (g_status == G0_ST_SIG_READY && s_tx_idx < VLT_OUT_LEN) src = &g_vlt_out[s_tx_idx]; break;   /* vault records */
     case G0_REG_EM_OUT:   if (g_status == G0_ST_SIG_READY && s_tx_idx < 3u + g_em_out_len) src = &g_em_out[s_tx_idx]; break;   /* Emberwill */
+#ifdef FAV_PQV
+    case G0_REG_PQV_OUT:  { const uint8_t *b = pqv_tx_byte(s_tx_idx); if (b) src = b; } break;   /* vault TEST image */
+#endif
     case G0_REG_RELAY_OUT:                    /* header + payload, from byte 0, every read */
         if (g_status == G0_ST_NEED_RELAY && s_tx_idx < 2u + g_relay_out_len) src = &g_relay_out[s_tx_idx];
         break;
@@ -2343,8 +2420,10 @@ void HAL_I2C_SlaveRxCpltCallback(I2C_HandleTypeDef *h) {
 void HAL_I2C_ListenCpltCallback(I2C_HandleTypeDef *h) { latch_write(); HAL_I2C_EnableListen_IT(h); }
 void HAL_I2C_ErrorCallback(I2C_HandleTypeDef *h) { HAL_I2C_EnableListen_IT(h); }
 
+#ifndef FAV_U3
 void SysTick_Handler(void) { HAL_IncTick(); }
 void I2C1_IRQHandler(void) { HAL_I2C_EV_IRQHandler(&hi2c1); HAL_I2C_ER_IRQHandler(&hi2c1); }
+#endif
 
 /* ---------------------------------------------------------------------------
  * main: run one latched command at a time, from thread context
@@ -2369,10 +2448,13 @@ static int door_permits(uint8_t cmd) {
     { int e = em_door_permits(cmd); if (e >= 0) return e; }   /* Emberwill, 28 Oct 2026 */
     switch (cmd) {
     case G0_CMD_MODEBTC: case G0_CMD_DOORKEYS: case G0_CMD_BTCSIGN_INIT: case G0_CMD_MSGSIGN_INIT:
+#ifdef FAV_PQV
+    case G0_CMD_PQV:                               /* vault TEST image: the Bitcoin door, as signing */
+#endif
         return g_door == DOOR_BTC;                 /* Bitcoin side: only in a declared BTC life */
     case G0_CMD_MODEDOOR:                          /* 30 Oct 2026: mints for the held door; only doors that have a latch value */
         return g_door == DOOR_BTC || g_door == DOOR_PASSKEY;
-    case G0_CMD_SIGN_INIT: case G0_CMD_ECDH: case G0_CMD_PUBKEY: case G0_CMD_CACHEKEY:
+    case G0_CMD_SIGN_INIT: case G0_CMD_ECDH: case G0_CMD_PUBKEY:
     case G0_CMD_PROVISION: case G0_CMD_SESSIONTEST:
     case G0_CMD_VSIGN_INIT:                        /* v14: vault backups are signed in the NOSTR life (radio), never PASSKEY */
         /* Nostr side: only in an unset or NOSTR life. 30 Oct 2026: was
@@ -2403,7 +2485,7 @@ static void door_autocommit(uint8_t cmd) {
     if (g_door != DOOR_UNSET) return;
     switch (cmd) {
     case G0_CMD_SIGN_INIT: case G0_CMD_ECDH: case G0_CMD_PUBKEY:
-    case G0_CMD_CACHEKEY: case G0_CMD_SESSIONTEST: case G0_CMD_EM_PULSE:
+    case G0_CMD_SESSIONTEST: case G0_CMD_EM_PULSE:
     case G0_CMD_VSIGN_INIT:                        /* v19: PKSIGN and VAULT are PASSKEY-only, so they never commit NOSTR */
         g_door = DOOR_NOSTR; life_save(); break;
     default: break;
@@ -2423,6 +2505,9 @@ static void finish(int rc) {
     secure_wipe(g_ae_t, sizeof(g_ae_t));   g_ae_t_valid = 0;
     secure_wipe(g_pk_in, sizeof(g_pk_in)); g_pk_in_valid = 0;         /* restorable passkeys: single-use */
     secure_wipe(g_vlt_in, sizeof(g_vlt_in)); g_vlt_in_valid = 0;      /* vault records: single-use */
+#ifdef FAV_PQV
+    secure_wipe(g_pqv_in, sizeof(g_pqv_in)); g_pqv_in_valid = 0;      /* vault TEST image: single-use */
+#endif
     if (rc != 0) { secure_wipe(g_sig_out, sizeof(g_sig_out)); secure_wipe(g_btc_out, sizeof(g_btc_out)); }
     g_status = (rc == 0) ? G0_ST_SIG_READY : G0_ST_ERROR;
 }
@@ -2446,6 +2531,7 @@ static void finish(int rc) {
  *
  * On exit the 64 MHz PLL is off (Stop runs the wake on HSI16), so
  * SystemClock_Config() MUST run before any crypto or the next sign is ~4x slow. */
+#ifndef FAV_U3
 static void MX_I2C1_Init(void);
 static void enter_stop_mode(int se_off) {
     /* Route I2C1 from HSI16 so the peripheral can detect an address match
@@ -2501,9 +2587,13 @@ static void enter_stop_mode(int se_off) {
     /* Listen stays armed; the address match that woke us is already being
      * serviced by the ISR (the ESP32's first transaction of the new boot). */
 }
+#else
+#include "u3_plat.inc"   /* u3/: mpu_init, SystemClock_Config, HAL_I2C_MspInit, MX_I2C1_Init, enter_stop_mode, the IRQ handlers */
+#endif
 
 int main(void) {
     g_boot_rcc_csr = RCC->CSR;          /* reset-cause flags, before HAL touches anything */
+    g_rdp_boot = (uint8_t)(FLASH->OPTR & 0xFFu);   /* v25: the level this power-on loaded (a lock written later shows only at the next) */
     __HAL_RCC_CLEAR_RESET_FLAGS();      /* so the NEXT boot's flags are its own */
     HAL_Init();
     SystemClock_Config();
@@ -2599,6 +2689,9 @@ int main(void) {
             continue;
         }
 
+#ifdef FAV_PQV
+        if (cmd != G0_CMD_PQV) { secure_wipe(g_pqv_out, sizeof(g_pqv_out)); g_pqv_out_len = 0; g_pqv_off = 0; }   /* openings never outlive their command */
+#endif
         if (cmd != G0_CMD_VAULT) secure_wipe(g_vlt_out, sizeof(g_vlt_out));   /* review 2 Nov 2026: an opened record never outlives its command, even if the ESP32's RESET was lost */
         door_autocommit(cmd);   /* 19 Oct 2026, finding 4: see door_autocommit() */
         if (is_key_op(cmd)) sca_jitter();   /* 19 Oct 2026 (C2): see ctx_reblind() */
@@ -2612,7 +2705,6 @@ int main(void) {
         case G0_CMD_PROVISION: rc = do_provision(); break;
         case G0_CMD_ECDH:      rc = do_ecdh();      break;
         case G0_CMD_PUBKEY:    rc = do_pubkey();    break;
-        case G0_CMD_CACHEKEY:  rc = do_cachekey();  break;
         case G0_CMD_SETKEYS:   rc = do_setkeys();   break;
         case G0_CMD_SESSIONTEST: rc = do_sessiontest(); break;
         case G0_CMD_MODERESET:   rc = do_modereset();   break;
@@ -2642,6 +2734,15 @@ int main(void) {
         case G0_CMD_UVCHECK:     rc = do_uvcheck();     break;
         case G0_CMD_UVCLEAR:     rc = do_uvclear();     break;
         case G0_CMD_VAULT:       rc = do_vault();       break;   /* vault records, 2 Nov 2026 */
+        case G0_CMD_RDP:         rc = do_rdp();         break;   /* v25: readout lock */
+#ifdef FAV_PQV
+        case G0_CMD_PQV:         rc = do_pqv();         break;   /* vault TEST image */
+#endif
+#ifdef U3_UPDATE
+        case G0_CMD_UPD_BEGIN: case G0_CMD_UPD_WRITE: case G0_CMD_UPD_PREPARE: case G0_CMD_UPD_COMMIT:
+        case G0_CMD_UPD_RESTART: case G0_CMD_BOOT_REPORT:
+                                 rc = do_upd(cmd);      break;   /* u3: signer updates and the bootloader's report */
+#endif
         default:               rc = -1;             break;
         }
         if (is_key_op(cmd) && ++g_blind_ops >= BLIND_EVERY) ctx_reblind();   /* 19 Oct 2026 (C2) */

@@ -9,6 +9,8 @@
 #include <openssl/evp.h>
 #include <openssl/rand.h>
 #include "../src/pk_records.cpp"
+// 11gt: the KEY mixes the SE051 TRNG in (main.cpp); the host model uses its stub RNG.
+bool favillaRandom(uint8_t* out, size_t n){ esp_fill_random(out, (unsigned)n); return true; }
 #include <cstdio>
 
 int g_nvsPutFail = 0, g_nvsMountErr = 0, g_nvsFree = 100000;
@@ -26,6 +28,8 @@ bool g0_vault_present(){ return g_vaultPresent; }
 bool g_v15 = true; int g_labelUsed = 0, g_labelCalls = 0;   // v15 model
 bool g0_v15_present(){ return g_v15; }
 bool g0_v17_present(){ return g_v15; }   // 9i: VAULT TOTP (kind 3 records); the host model answers op 7 as an error
+bool g0_folder_present(){ return false; }   // 11ic (#111): the host model has no VAULT op 11
+bool g0_rdp_present(){ return false; }   // v25: the host model has no readout lock
 bool g0_limit_present(){ return false; }   // 11ep: the host model has the fixed 32 of a G0 before v24 (no VAULT ops 8 and 9)
 bool g_impArmed = false, g_impUsed = false; int g_impCalls = 0;   // v15 import window model: armed by a right UVCHECK, the very next VAULT op
 bool g0_vault(uint8_t op, const uint8_t* in, size_t n, uint8_t* out, size_t* outN, uint8_t* res, uint8_t* left){
@@ -65,7 +69,7 @@ bool g0_vault(uint8_t op, const uint8_t* in, size_t n, uint8_t* out, size_t* out
   }
   if(op==6){   // v15 LABEL: as G0 vault_glue.inc
     g_labelCalls++;
-    if(n<85||(n-69)%16||in[12]!=2) return done(0xE1,0);
+    if(n<85||(n-69)%16||(in[12]!=2&&in[12]!=3)) return done(0xE1,0);   // 9i: kind 3 (codes) too, as the G0
     if(g_labelUsed>=400) return done(0xEB,0);
     hm(km,in,n-32,h); if(memcmp(h,in+n-32,32)) return done(0xE6,0);
     size_t ct=n-69; uint8_t buf[512];

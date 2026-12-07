@@ -75,6 +75,9 @@ static bool nvInitPartitions() {
     if (nvs_get_stats(NVSPART_SEC, &st) == ESP_OK)
       Serial.printf("[NVSTAX] nvs_sec:  used=%d/%d entries\n",
                     st.used_entries, st.total_entries);
+    if (nvs_get_stats(NULL, &st) == ESP_OK)   // 11id: the default partition too (20 KB: settings, Bluetooth bonds)
+      Serial.printf("[NVSTAX] nvs:      used=%d/%d entries, free %d\n",
+                    st.used_entries, st.total_entries, st.free_entries);
   }
   return true;
 }
