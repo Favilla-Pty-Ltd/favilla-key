@@ -18,6 +18,8 @@ body{background:var(--bg);color:var(--ink);font:16px/1.5 Archivo,system-ui,sans-
 .bar{display:flex;align-items:center;gap:10px;margin:4px 0 18px;min-height:40px}
 .bar .back{background:none;border:0;color:var(--brass);font:600 16px Archivo,sans-serif;padding:8px 4px;cursor:pointer}
 .bar .word,.bar .back{margin-right:auto}
+.bar .word{margin-left:2px;white-space:nowrap;font-size:12px!important;letter-spacing:.16em!important}
+@media(max-width:379px){.bar .word span{display:none}}
 .bar .word{font-weight:800;letter-spacing:.3em;font-size:13px}
 .bar .word span{color:var(--brass)}
 .bar .gear{background:none;border:0;color:var(--grey);padding:8px;cursor:pointer}
@@ -184,6 +186,18 @@ input:focus,textarea:focus,select:focus{outline:0;border-color:var(--brass);box-
 .media.hit{box-shadow:0 0 0 3px var(--green);transition:box-shadow .08s}
 .media{transition:box-shadow .5s}
 footer{letter-spacing:.04em}
+/* --- the Entropy Ember (the Favilla mark): in the bar as the way home, and as the waiting mark */
+.bar .home{display:block;width:30px;height:30px;flex:none;border-radius:7px;overflow:hidden;background:#000;box-shadow:0 0 0 1px rgba(255,255,255,.08),0 0 14px -2px rgba(201,164,92,.45);transition:transform .15s,box-shadow .2s}
+.bar .home:hover{box-shadow:0 0 0 1px rgba(201,164,92,.5),0 0 18px -2px rgba(201,164,92,.7)}.bar .home:active{transform:scale(.92)}
+.ember{display:block;width:100%;height:100%}
+.bar .home .ember rect{animation:ember-in 1s var(--d) both}
+@keyframes ember-in{0%{opacity:0}18%{opacity:1;fill:#C9A45C}34%{opacity:.15}52%{opacity:.95;fill:#F4F2EE}72%{opacity:.3}100%{opacity:1}}
+.emberw{display:block;width:26px;height:26px;flex:none;border-radius:6px;overflow:hidden;background:#000}
+.emberw .ember rect{animation:ember-tw 1.3s var(--d) ease-in-out infinite}
+@keyframes ember-tw{0%,100%{opacity:1}45%{opacity:.18}}
+footer a{color:var(--brass);text-decoration:none}
+@media(prefers-reduced-motion:reduce){.bar .home .ember rect{animation:none}.emberw .ember rect{animation-duration:3.5s}}
+
 @media(prefers-reduced-motion:reduce){main.enter .btn::after,.media.live::after{animation:none;display:none}}
 
 @media(prefers-reduced-motion:reduce){main.enter>*,main.enter .qr,.sheet,.sheet .in,main.showhelp .help{animation:none}.symw.loaded .sym,.chip.ok::before,.meter i::after{animation:none}.symw.busy::before{animation-duration:4s}.tick circle,.tick path{animation:none;stroke-dashoffset:0}}
@@ -203,9 +217,9 @@ footer{color:#6f685e;font-size:12px;margin-top:24px;text-align:center}
 <symbol id="icoGear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol></svg>
 
 <div class="col">
-  <div class="bar"><button class="back" id="back" hidden>‹ Vaults</button><div class="word" id="word">FAVILLA <span>QUANTUM VAULT</span></div><button class="gear helpb" id="helpBtn" aria-label="Explain this screen" hidden>?</button><button class="gear" id="settingsBtn" aria-label="Settings"><svg class="ico" style="width:22px;height:22px"><use href="#icoGear"/></svg></button></div>
+  <div class="bar"><a class="home" id="homeLink" href="https://favillakey.io/" aria-label="Favilla KEY home"><svg class="ember" viewBox="0 0 100 100" shape-rendering="crispEdges" aria-hidden="true"><rect x="7" y="7" width="14" height="14" fill="#1B1712" style="--d:0ms"/><rect x="25" y="7" width="14" height="14" fill="#2E261A" style="--d:210ms"/><rect x="43" y="7" width="14" height="14" fill="#5C4A2C" style="--d:0ms"/><rect x="61" y="7" width="14" height="14" fill="#2E261A" style="--d:210ms"/><rect x="79" y="7" width="14" height="14" fill="#1B1712" style="--d:0ms"/><rect x="7" y="25" width="14" height="14" fill="#2E261A" style="--d:70ms"/><rect x="25" y="25" width="14" height="14" fill="#7A6238" style="--d:280ms"/><rect x="43" y="25" width="14" height="14" fill="#C9A45C" style="--d:70ms"/><rect x="61" y="25" width="14" height="14" fill="#7A6238" style="--d:280ms"/><rect x="79" y="25" width="14" height="14" fill="#2E261A" style="--d:70ms"/><rect x="7" y="43" width="14" height="14" fill="#5C4A2C" style="--d:140ms"/><rect x="25" y="43" width="14" height="14" fill="#C9A45C" style="--d:350ms"/><rect x="43" y="43" width="14" height="14" fill="#F4F2EE" style="--d:140ms"/><rect x="61" y="43" width="14" height="14" fill="#C9A45C" style="--d:350ms"/><rect x="79" y="43" width="14" height="14" fill="#5C4A2C" style="--d:140ms"/><rect x="7" y="61" width="14" height="14" fill="#2E261A" style="--d:210ms"/><rect x="25" y="61" width="14" height="14" fill="#7A6238" style="--d:0ms"/><rect x="43" y="61" width="14" height="14" fill="#C9A45C" style="--d:210ms"/><rect x="61" y="61" width="14" height="14" fill="#7A6238" style="--d:0ms"/><rect x="79" y="61" width="14" height="14" fill="#2E261A" style="--d:210ms"/><rect x="7" y="79" width="14" height="14" fill="#1B1712" style="--d:280ms"/><rect x="25" y="79" width="14" height="14" fill="#2E261A" style="--d:70ms"/><rect x="43" y="79" width="14" height="14" fill="#5C4A2C" style="--d:280ms"/><rect x="61" y="79" width="14" height="14" fill="#2E261A" style="--d:70ms"/><rect x="79" y="79" width="14" height="14" fill="#1B1712" style="--d:280ms"/></svg></a><button class="back" id="back" hidden>‹ Vaults</button><div class="word" id="word">FAVILLA <span>QUANTUM VAULT</span></div><button class="gear helpb" id="helpBtn" aria-label="Explain this screen" hidden>?</button><button class="gear" id="settingsBtn" aria-label="Settings"><svg class="ico" style="width:22px;height:22px"><use href="#icoGear"/></svg></button></div>
   <main id="main"></main>
-  <footer>Test build. Small amounts only.</footer>
+  <footer><a href="https://favillakey.io/">favillakey.io</a> &nbsp;·&nbsp; Test build. Small amounts only.</footer>
 </div>
 
 <div class="sheet" id="scanner" hidden><div class="in">
@@ -301,6 +315,7 @@ function countUp(m) { if (calm()) return;
     const step = t => { if (!e.isConnected) return; const k = Math.min(1, (t - t0) / ms), ease = 1 - Math.pow(1 - k, 3);
       e.textContent = k < 1 ? btc(Math.round(to * ease)) : end; if (k < 1) requestAnimationFrame(step); };
     requestAnimationFrame(step); } }
+const EMBER = '<svg class="ember" viewBox="0 0 100 100" shape-rendering="crispEdges" aria-hidden="true"><rect x="7" y="7" width="14" height="14" fill="#1B1712" style="--d:0ms"/><rect x="25" y="7" width="14" height="14" fill="#2E261A" style="--d:210ms"/><rect x="43" y="7" width="14" height="14" fill="#5C4A2C" style="--d:0ms"/><rect x="61" y="7" width="14" height="14" fill="#2E261A" style="--d:210ms"/><rect x="79" y="7" width="14" height="14" fill="#1B1712" style="--d:0ms"/><rect x="7" y="25" width="14" height="14" fill="#2E261A" style="--d:70ms"/><rect x="25" y="25" width="14" height="14" fill="#7A6238" style="--d:280ms"/><rect x="43" y="25" width="14" height="14" fill="#C9A45C" style="--d:70ms"/><rect x="61" y="25" width="14" height="14" fill="#7A6238" style="--d:280ms"/><rect x="79" y="25" width="14" height="14" fill="#2E261A" style="--d:70ms"/><rect x="7" y="43" width="14" height="14" fill="#5C4A2C" style="--d:140ms"/><rect x="25" y="43" width="14" height="14" fill="#C9A45C" style="--d:350ms"/><rect x="43" y="43" width="14" height="14" fill="#F4F2EE" style="--d:140ms"/><rect x="61" y="43" width="14" height="14" fill="#C9A45C" style="--d:350ms"/><rect x="79" y="43" width="14" height="14" fill="#5C4A2C" style="--d:140ms"/><rect x="7" y="61" width="14" height="14" fill="#2E261A" style="--d:210ms"/><rect x="25" y="61" width="14" height="14" fill="#7A6238" style="--d:0ms"/><rect x="43" y="61" width="14" height="14" fill="#C9A45C" style="--d:210ms"/><rect x="61" y="61" width="14" height="14" fill="#7A6238" style="--d:0ms"/><rect x="79" y="61" width="14" height="14" fill="#2E261A" style="--d:210ms"/><rect x="7" y="79" width="14" height="14" fill="#1B1712" style="--d:280ms"/><rect x="25" y="79" width="14" height="14" fill="#2E261A" style="--d:70ms"/><rect x="43" y="79" width="14" height="14" fill="#5C4A2C" style="--d:280ms"/><rect x="61" y="79" width="14" height="14" fill="#2E261A" style="--d:70ms"/><rect x="79" y="79" width="14" height="14" fill="#1B1712" style="--d:280ms"/></svg>';
 const buzz = n => { try { if (navigator.vibrate) navigator.vibrate(n); } catch (e) {} };
 function render() {
   const m = $('main'); m.innerHTML = ''; window.scrollTo(0, 0);
@@ -557,7 +572,7 @@ function pageComputer(m, job) {
       field('linkNpub', 'npub1...', (t, err) => { if (err) return setMsg(nm, 'bad', err); takeNpub(t, nm); if (link_.pc) sendJob(jb); }, 'Scan the computer\'s link code'), nm, small('This phone is ' + shortNpub(myPub()) + '.'));
     else {
       const s = el('div', 'card status'); s.id = 'netCard';
-      const head = el('div', 'head'), sp_ = el('span', 'spin'); sp_.id = 'netSpin'; const ti = el('p', 'title', 'Sending the job'); ti.id = 'netTitle'; head.append(sp_, ti);
+      const head = el('div', 'head'), sp_ = el('span', 'emberw'); sp_.innerHTML = EMBER; sp_.id = 'netSpin'; const ti = el('p', 'title', 'Sending the job'); ti.id = 'netTitle'; head.append(sp_, ti);
       const eta = el('p', 'eta'); eta.id = 'netEta'; const mt = el('div', 'meter'), mi = el('i'); mi.id = 'netMeter'; mt.append(mi);
       const de = el('p', 'detail'); de.id = 'netDetail';
       s.append(head, eta, mt, de, nm, el('p', 'detail', 'To ' + shortNpub(link_.pc) + ' over Nostr · keep this page open'));
@@ -642,6 +657,7 @@ function pageSent(m, sp) {
   const id = el('p', 'mono', sp.sent); id.id = 'sentId';
   const tick = el('div'); tick.innerHTML = '<svg class="tick" viewBox="0 0 56 56"><circle cx="28" cy="28" r="25"/><path d="M17 29l8 8 15-17"/></svg>';
   m.append(card(tick, el('p', 'big', 'Sent'), id, link('See it on mempool.space', () => window.open('https://mempool.space/tx/' + sp.sent, '_blank')), link('Copy the transaction id', () => copy(sp.sent, 'Copied')), small('This vault has now been opened. Do not pay into it again.')), summary(spend));
+  m.append(removeLink());
 }
 
 /* A vault's coin spent from somewhere else (the app, another browser): this page only knows the deposit it was
@@ -656,10 +672,17 @@ async function checkSpent(k) {
     if (screen === 'home' || (screen === 'vault' && key() === k && !(current && current.vault === k))) render();
   } catch (e) {}
 }
+/* a spent vault can be taken off this page (its coin is gone; nothing on the chain or the KEY changes) */
+function removeVault(k) {
+  delete store.vaults[k]; delete store.deps[k]; delete store.spends[k]; delete store.jobs[k]; if (link_.pending && link_.pending.vault === k) cancelPending();
+  if (store.active === k) store.active = null; save(); screen = 'home'; render();
+}
+const removeLink = () => { const l = sure('Remove this vault', 'Tap again to remove it from this page', () => removeVault(key()), 'removeVault'); l.classList.add('red'); return l; };
 function pageSpentElsewhere(m, d) {
   const id = el('p', 'mono', d.spentBy); id.id = 'sentId';
   m.append(card(el('p', 'big', 'Spent'), small('This vault\'s coin was spent' + (store.spends[key()] ? '' : ' from another device (the app, or another browser)') + (d.spentConfirmed ? '.' : ', and the payment is waiting for a block.')), id,
     link('See it on mempool.space', () => window.open('https://mempool.space/tx/' + d.spentBy, '_blank')), link('Copy the transaction id', () => copy(d.spentBy, 'Copied')), small('This vault has now been opened. Do not pay into it again.')));
+  m.append(removeLink());
 }
 
 /* ---- this computer, searching for a phone */

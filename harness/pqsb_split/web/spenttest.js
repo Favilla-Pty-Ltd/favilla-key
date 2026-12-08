@@ -15,5 +15,11 @@ const { chromium } = require('playwright'); const V = require('../vectors.json')
   ok((await p.textContent('#vChip')) === 'SPENT' && !(await p.$('#payAddr')) && (await p.textContent('#sentId')) === by && (await p.textContent('main')).includes('another device'), 'its page says Spent, from another device, with the spending transaction and no payment form');
   await p.reload(); await p.waitForSelector('#vChip');
   ok((await p.textContent('#vChip')) === 'SPENT', 'and it stays SPENT when the page is opened again');
+  ok((await p.getAttribute('#homeLink', 'href')) === 'https://favillakey.io/' && (await p.$$('#homeLink .ember rect')).length === 25, 'the Favilla mark in the bar (5 by 5) is the way back to favillakey.io');
+  await p.click('#removeVault'); ok(!!(await p.$('#vChip')), 'Remove this vault asks for a second tap first');
+  await p.click('#removeVault'); await p.waitForSelector('#addVault');
+  const st = await p.evaluate(() => JSON.parse(localStorage.getItem('favilla-vault-test-v1')));
+  ok(!(await p.$('[data-vault]')) && Object.keys(st.vaults).length === 0 && Object.keys(st.deps).length === 0, 'a spent vault is removed: gone from the home page and from storage');
+  await p.reload(); await p.waitForSelector('#addVault'); ok(!(await p.$('[data-vault]')), 'and it stays gone when the page is opened again');
   await b.close(); console.log(t.fails() ? t.fails() + ' FAILED' : 'SPENT PASSED'); process.exit(t.fails() ? 1 : 0);
 })();
