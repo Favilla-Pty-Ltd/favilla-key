@@ -48,7 +48,7 @@ function pageSim(m) {
   m.append(head);
   const out = msg('simMsg');
   if (!sim.words) {
-    m.append(card(caps('Throwaway money only'), small('This phone stands in for a Favilla KEY so you can try a quantum vault. It runs the KEY\'s own vault code, but a browser is not a signer: the words are kept in this browser. Never type the words of a real wallet here.')));
+    m.append(card(caps('Throwaway money only'), small('Test money only. Never type the words of a real wallet here.'), help('This phone stands in for a Favilla KEY so you can try a quantum vault. It runs the KEY\'s own vault code, but a browser is not a signer: the words are kept in this browser. Never type the words of a real wallet here.')));
     const ta = el('textarea'); ta.id = 'simWords'; ta.placeholder = '12 or 24 words'; ta.spellcheck = false; ta.autocapitalize = 'none';
     const make = n => { sim.words = simWordsFrom(crypto.getRandomValues(new Uint8Array(n))); sim.recs = {}; simSave(); simView = { at: 'words' }; render(); };
     m.append(btn('Make 12 new words', () => make(16), 'simNew12'), link('Make 24 new words', () => make(32), 'simNew24'),
@@ -59,13 +59,13 @@ function pageSim(m) {
   if (v.at === 'words') {
     const g = el('div', 'card'); g.id = 'simShown'; g.style.cssText = 'display:grid;grid-template-columns:1fr 1fr;gap:6px 14px';
     sim.words.split(' ').forEach((w, i) => { const p = el('p', 'mono', (i + 1) + '. ' + w); p.style.margin = '0'; g.append(p); });
-    m.append(card(caps('Your test words'), small('Write them down if you want this test wallet back. They make the same vaults on a real KEY.')), g, btn('Done', back, 'simWordsDone')); return;
+    m.append(card(caps('Your test words'), small('Write them down to keep this test wallet.'), help('Write them down if you want this test wallet back. They make the same vaults on a real KEY.')), g, btn('Done', back, 'simWordsDone')); return;
   }
   if (v.at === 'show') {
     const qr = el('div', 'qr'); qr.id = 'simLockQr'; m.append(qr, out);
     simLoad().then(x => { const n = x.sim_export(v.index, v.level); if (n < 0) return setMsg(out, 'bad', 'The vault could not be made (' + n + ').');
-      const b = simIo().slice(0, n), L = parseLock(b); animate(qr, b, 'Vault ' + v.index + ', level ' + v.level);
-      const a = el('p', 'mono', L.address); a.id = 'simAddr'; out.before(card(caps(`Vault ${v.index} · level ${v.level}`), small('On the other phone: Add a vault from the KEY, and scan this moving code. Then check its address is this one:'), a));
+      const b = simIo().slice(0, n), L = parseLock(b); animate(qr, b, 'Vault ' + v.index + ', level ' + v.level, 100);
+      const a = el('p', 'mono', L.address); a.id = 'simAddr'; out.before(copyCode(b, 'simLockCopy'), card(caps(`Vault ${v.index} · level ${v.level}`), small('Other phone: Add a vault and scan this. Its address:'), help('On the other phone: Add a vault from the KEY, and scan this moving code. Then check its address is this one:'), a));
     }).catch(e => setMsg(out, 'bad', 'The simulator could not start in this browser (' + e.message + ').'));
     m.append(btn('Done', back, 'simShowDone')); return;
   }
@@ -73,18 +73,18 @@ function pageSim(m) {
     const s = v.sum, c = card(caps('Sign a vault spend'), strong(`FROM VAULT ${v.req.index}, LEVEL ${v.req.level}`), small('HOLDS ' + sats(s.amount) + ' (proven by the deposit)'));
     for (const o of s.outs) c.append(small(sats(o.value) + ' to'), el('p', 'mono', spkToAddr(o.spk)));
     c.append(small('Fee ' + sats(s.fee)));
-    m.append(c, card(caps('Check before you approve'), small('The address, amounts and fee must be the ones on the other phone. A vault opens once: after this, it can never sign another payment.')),
+    m.append(c, card(caps('Check before you approve'), small('Must match the other phone. A vault opens once.'), help('The address, amounts and fee must be the ones on the other phone. A vault opens once: after this, it can never sign another payment.')),
       btn('ENTER: open the vault', () => simOpen(v.req, out), 'simEnter'), link('Cancel', back, 'simCancel'), out); return;
   }
   if (v.at === 'answer') {
-    const qr = el('div', 'qr'); qr.id = 'simAnsQr'; m.append(qr, card(caps('The answer'), small('On the other phone: Scan the KEY\'s answer, and hold its camera on this moving code. It sends the payment by itself once the answer passes its checks.')), btn('Done', back, 'simAnsDone'));
-    animate(qr, v.ans, 'The KEY\'s answer'); return;
+    const qr = el('div', 'qr'); qr.id = 'simAnsQr'; m.append(qr, card(caps('The answer'), small('Other phone: Scan the KEY\'s answer.'), help('On the other phone: Scan the KEY\'s answer, and hold its camera on this moving code. It sends the payment by itself once the answer passes its checks.')), btn('Done', back, 'simAnsDone'));
+    qr.after(copyCode(v.ans, 'simAnsCopy')); animate(qr, v.ans, 'The KEY\'s answer', 100); return;
   }
   // the menu, as on the KEY: Quantum vault > Show a vault, Sign a vault spend
   let index = 0, level = 80;
   const row = (label, opts, get, set) => { const r = el('div', 'seg'); r.style.marginTop = '8px'; r.style.gridTemplateColumns = 'repeat(' + opts.length + ',1fr)'; for (const o of opts) { const b = el('button', get() === o ? 'on' : '', label + ' ' + o); b.dataset.pick = label + o; b.onclick = () => { set(o); [...r.children].forEach(x => x.className = x === b ? 'on' : ''); }; r.append(b); } return r; };
   const num = el('select'); num.id = 'simIndex'; for (let i = 0; i < 10; i++) { const o = el('option', '', 'Vault ' + i); o.value = i; num.append(o); } num.onchange = () => { index = Number(num.value); };
-  m.append(card(caps('Show a vault'), small('Pick a vault number you have not used, and its level. Level 88 is 256 times the search of level 80.'), num, row('Level', SIM_LEVELS, () => level, x => { level = x; }),
+  m.append(card(caps('Show a vault'), small('A number you have not used, and a level.'), help('Pick a vault number you have not used, and its level. Level 88 is 256 times the search of level 80.'), num, row('Level', SIM_LEVELS, () => level, x => { level = x; }),
       btn('Show the vault', () => { simView = { at: 'show', index, level }; render(); }, 'simShow')),
     btn('Sign a vault spend', () => openScanner({ title: 'The spend request', hint: 'Hold this phone\'s camera on the other phone\'s moving code (For the KEY).', done: b => simTake(b) }), 'simSign'), out,
     link('Show the words', () => { simView = { at: 'words' }; render(); }, 'simShowWords'),

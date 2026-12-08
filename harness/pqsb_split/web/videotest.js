@@ -23,6 +23,7 @@ function video(name, parts) {
   ok(lines.length === 7 && lines.every((l, i) => l === parts[i]), `a video with half the code: the box holds its 7 parts in order, and says the rest are missing`);
   await pg.setInputFiles('#scFile', rest);
   await pg.waitForSelector('#vChip', { timeout: 120000 });
+  await pg.waitForFunction(() => document.getElementById('main').textContent.includes('Vault 7 · level 64'), null, { timeout: 5000 }).catch(() => {});
   ok((await pg.textContent('main')).includes('Vault 7 · level 64'), `a second video adds the other ${parts.length - 7}: the vault is added`);
   await b.close(); console.log(t.fails() ? t.fails() + ' FAILED' : 'VIDEO PASSED'); process.exit(t.fails() ? 1 : 0);
 })();

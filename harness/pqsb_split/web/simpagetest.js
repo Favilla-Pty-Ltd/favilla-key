@@ -24,8 +24,11 @@ const WORDS = 'abandon abandon abandon abandon abandon abandon abandon abandon a
   await S.evaluate(() => __vault.sim().levels.push(64)); await S.click('#back'); await S.click('#simOpen');     // level 64 for the test: a quick search
   await S.selectOption('#simIndex', '7'); await S.click('[data-pick="Level64"]'); await S.click('#simShow');
   const lockParts = await t.grab(S, '#simLockQr');
+  for (const pg of [S, W]) await pg.evaluate(() => { window.__clip = ''; Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async x => { window.__clip = x; }, readText: async () => window.__clip } }); });
+  await S.click('#simLockCopy'); const lockText = await S.evaluate(() => window.__clip);
+  ok(C.hex(t.decode(lockText.split('\n'))) === C.hex(t.decode(lockParts)), 'Copy as text on the shown vault: the same vault as the moving code, a part a line');
   ok(C.hex(t.decode(lockParts)) === V.fvpl_hex && (await S.textContent('#simAddr')) === V.address, 'Show a vault: the moving code is the KEY\'s public lock for these words, byte for byte, and its address');
-  await W.click('#addVault'); await t.scanText(W, lockParts.join('\n')); await W.waitForSelector('#vChip');
+  await W.click('#addVault'); await t.scanText(W, lockText); await W.waitForSelector('#vChip');
   await t.depositByHand(W, '', V.funding.tx_hex); await t.payment(W, { pay: a0, btc: '0.0006', change: a1, rate: 1 });
   await W.click('#findSpend'); await W.waitForSelector('#reqQr img', { timeout: 300000 });
   const reqParts = await t.grab(W, '#reqQr');
@@ -36,6 +39,8 @@ const WORDS = 'abandon abandon abandon abandon abandon abandon abandon abandon a
   await S.click('#simEnter'); await S.waitForSelector('#simAnsQr img');
   ok(Object.keys(await S.evaluate(() => JSON.parse(localStorage.getItem('favilla-vault-sim-v1')).recs)).length === 1, 'ENTER: the never-twice record is kept');
   const ansParts = await t.grab(S, '#simAnsQr');
+  await W.click('#reqCopy'); ok(C.hex(t.decode((await W.evaluate(() => window.__clip)).split('\n'))) === C.hex(t.decode(reqParts)), 'the request for the KEY copies as text too');
+  await S.click('#simAnsCopy'); ok(C.hex(t.decode((await S.evaluate(() => window.__clip)).split('\n'))) === C.hex(t.decode(ansParts)), 'and so does the simulator\'s answer');
   await W.click('#scanKeyAnswer'); await t.scanText(W, ansParts.join('\n')); await W.waitForSelector('#txHex', { state: 'attached', timeout: 60000 });
   const txh = await W.inputValue('#txHex');
   ok(execFileSync(VF, { input: `${C.hex(new Uint8Array([0, 32, ...C.unhex(V.program_hex)]))} 100000 ${txh}\n` }).toString().trim() === 'ok', "the vault page takes the simulator's answer, and Bitcoin Core's consensus library accepts the transaction");
