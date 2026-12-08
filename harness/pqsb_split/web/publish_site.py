@@ -9,7 +9,7 @@ src = (here / 'vault-test.html').read_text(encoding='utf-8')
 def swap(s, a, b):
     assert s.count(a) == 1, 'expected once: ' + a[:60]
     return s.replace(a, b)
-out = swap(src, '<link rel="preconnect" href="https://fonts.googleapis.com">\n<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;800&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet">',
+out = swap(src, '<link rel="preconnect" href="https://fonts.googleapis.com">\n<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@300;400;600;700&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet">',
            '<link rel="stylesheet" href="/fonts/fonts.css">\n<link rel="icon" href="/favicon.svg" type="image/svg+xml">')
 out = swap(out, "font:16px/1.5 Archivo,system-ui,sans-serif;margin:0;overflow-x:clip}", "font:16px/1.5 'Archivo',system-ui,sans-serif;margin:0;overflow-x:clip}")
 out = swap(out, '<footer><a href="https://favillakey.io/">favillakey.io</a>', '<footer><a href="/quantum/">About the quantum vault</a> &nbsp;·&nbsp; <a href="/">favillakey.io</a>')
