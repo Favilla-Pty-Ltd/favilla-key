@@ -18,6 +18,9 @@ const { chromium } = require('playwright'); const t = require('./tlib.js'); cons
   await look('home'); await p.click('#addVault'); await look('scanner'); await p.reload();
   await t.addVault(p, V.fvpl_hex); await look('vault ready'); await p.click('#depByHand').catch(() => {}); await look('vault by hand');
   await t.depositByHand(p, '', V.funding.tx_hex); await look('vault loaded');
+  for (const [tab, has] of [['History', '#histIn'], ['Coins', '#coin0'], ['Receive', null], ['Send', '#payAddr']]) { await p.click('#tab' + tab); if (has) await p.waitForSelector(has); await look('vault tab ' + tab); }
+  await p.waitForTimeout(900);   // the balance runs up to its figure
+  t.ok((await p.textContent('.bal')) === '0.00100000 BTC' && (await p.textContent('main')).includes('100,000 sats'), 'the balance as the app shows it, in BTC and in sats');
   await t.payment(p, { pay: a0, btc: '0.0006', change: a1, rate: 1 }); await look('send filled');
   await p.click('#onComputer'); await look('remote choose'); await p.click('#viaQr'); await look('remote qr');
   await p.click('#searchHere'); await p.waitForSelector('#reqQr img', { timeout: 200000 }); await look('request');
