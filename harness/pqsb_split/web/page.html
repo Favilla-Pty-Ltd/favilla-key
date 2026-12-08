@@ -1045,7 +1045,7 @@ function reader() {
 }
 /* Pasted code text, a part each: a part starts at its own UR:BYTES/, so the text is read the same with its line
    breaks lost (some apps join the lines on a paste) or with breaks added in the middle of a part (a wrapped message). */
-const urLines = t => /ur:bytes\//i.test(t) ? t.replace(/\s+/g, '').split(/(?=ur:bytes\/)/i) : t.split(/\s+/);
+const urLines = t => /ur:bytes\//i.test(t) ? t.replace(/\\[nrt]/g, ' ').replace(/<br\s*\/?>/gi, ' ').replace(/[^A-Za-z0-9:\/-]+/g, '').split(/(?=ur:bytes\/)/i) : t.split(/\s+/);   // only a part's own letters are kept: an app may put marks no eye sees between the lines
 function got(text) {                           // a text from any source: a part of a moving code, or a single code
   if (!scan_) return true;
   if (scan_.single) { const o = scan_; o.live = false; if (o.stream) o.stream.getTracks().forEach(t => t.stop()); closeScanner(); o.done(text); return true; }
@@ -1056,7 +1056,7 @@ function got(text) {                           // a text from any source: a part
 }
 $('scRead').onclick = () => { if (!scan_) return; const t = $('scText').value; if (scan_.single) return got(t.trim());
   scan_.rd = reader(); for (const line of urLines(t)) if (line && scan_ && got(line)) return;
-  if (scan_) { const [g, n] = scan_.rd.progress(); scannerMsg('bad', n ? `${g} of ${n} parts: the rest are missing.` : (scan_.rd.err || 'No Favilla code in that text.')); } };
+  if (scan_) { const [g, n] = scan_.rd.progress(); scannerMsg('bad', n ? `${g} of ${n} parts read` + (scan_.rd.err ? ` (the others: ${scan_.rd.err}).` : ': the rest are missing.') : (scan_.rd.err || 'No Favilla code in that text.')); } };
 $('scCam').onclick = async () => {
   if (!scan_) return; const box = $('scBox');
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return scannerMsg('bad', 'No camera here: pick a video or photo.');
