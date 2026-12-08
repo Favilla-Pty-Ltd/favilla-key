@@ -51,7 +51,7 @@ static int selftest(void) {
     int n_yes = 0, n_no = 0, n_und = 0, bad = 0;
     for (int it = 0; it < 200000; it++) {
         uint8_t s[32], d[32], u[32], co[7]; int e = (rnd8() & 1) ? 1 : -1; uint8_t D = (uint8_t)(55 + rnd8() % 5);
-        memcpy(s, a->s[rnd8() % PQV_N], 32);
+        memcpy(s, a->s[rnd8() % a->n], 32);
         for (int i = 25; i < 32; i++) s[i] = rnd8();                  /* vary s inside its coarse interval */
         pqv_coarse(s, co);
         /* pick t near an edge: a, L, n - L or n - a, +- up to 2^210 */
@@ -111,12 +111,12 @@ int main(int argc, char **argv) {
     int rc = pqv_derive(ctx, seed, (uint32_t)atoi(argv[3]), (uint8_t)atoi(argv[4]), &L);
     if (rc) { printf("derive %d\n", rc); return 1; }
     if (!strcmp(argv[1], "export") && argc == 6) {
-        uint8_t o[PQV_EXPORT_LEN]; size_t n = pqv_export(&L, o, sizeof o); writef(argv[5], o, n); return 0;
+        uint8_t o[PQV_EXPORT_MAX]; size_t n = pqv_export(&L, o, sizeof o); writef(argv[5], o, n); return 0;
     }
     if (!strcmp(argv[1], "script") && argc == 6) { writef(argv[5], L.script, L.script_len); return 0; }
     if (!strcmp(argv[1], "secrets") && argc == 6) {                   /* host tests only: the lock's secrets as hex */
         FILE *f = fopen(argv[5], "w");
-        for (int j = 0; j < PQV_N; j++) { for (int i = 0; i < 32; i++) fprintf(f, "%02x", L.s[j][i]); fprintf(f, "\n"); }
+        for (int j = 0; j < L.n; j++) { for (int i = 0; i < 32; i++) fprintf(f, "%02x", L.s[j][i]); fprintf(f, "\n"); }
         for (int i = 0; i < 32; i++) fprintf(f, "%02x", L.key[i]);
         fprintf(f, "\n"); fclose(f); return 0;
     }

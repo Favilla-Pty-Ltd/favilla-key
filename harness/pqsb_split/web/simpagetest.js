@@ -2,7 +2,7 @@
 // words restored, a vault shown and added, the spend found, the request approved on the simulator, its answer
 // scanned, and Bitcoin Core's rules take the transaction. Then never twice, and the words screens.
 const { chromium } = require('playwright'); const fs = require('fs'); const { execFileSync } = require('child_process');
-const C = require('./core_node.js'); const V = require('../vectors.json'); const t = require('./tlib.js'); const ok = t.ok;
+const C = require('./core_node.js'); const V = require('../vectors_tags.json') /* the simulator's default: a V2 vault, the lock with tags */; const t = require('./tlib.js'); const ok = t.ok;
 const VF = __dirname + '/../verify/target/release/pqv_verify';
 const WORDS = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
 (async () => {

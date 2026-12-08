@@ -75,9 +75,9 @@ static void bounds(uint8_t D, uint8_t a[32], uint8_t L[32]) {
 }
 
 /* ---------------------------------------------------------------- layouts (theirs, docs/pins.md) */
-int pqv_layout(uint8_t level, uint8_t D[PQV_H]) {
-    uint8_t first;
-    switch (level) {
+int pqv_layout(uint8_t level, uint8_t D[PQV_H_MAX]) {
+    uint8_t first; const int h = (level & PQV_TAGS) ? PQV_H_TAGS : PQV_H_PINS;
+    switch (level & 0x7F) {                                           /* the same names in both locks */
     case PQV_LEVEL_TEST: first = 59; break;
     case 64: first = 58; break;
     case 72: first = 57; break;
@@ -85,9 +85,10 @@ int pqv_layout(uint8_t level, uint8_t D[PQV_H]) {
     case 88: first = 55; break;
     default: return 0;
     }
+    memset(D, 0, PQV_H_MAX);
     D[0] = first;
-    for (int i = 1; i < PQV_H; i++) D[i] = 59;
-    return 1;
+    for (int i = 1; i < h; i++) D[i] = 59;
+    return h;
 }
 
 /* ---------------------------------------------------------------- encodings */
@@ -112,8 +113,8 @@ static uint32_t get32le(const uint8_t *p) { return p[0] | (uint32_t)p[1] << 8 | 
 static uint64_t get64le(const uint8_t *p) { uint64_t v = 0; for (int i = 7; i >= 0; i--) v = v << 8 | p[i]; return v; }
 
 /* ---------------------------------------------------------------- the script (their layout, docs/pins.md) */
-enum { OP_0 = 0x00, OP_1 = 0x51, OP_2DROP = 0x6d, OP_DROP = 0x75, OP_OVER = 0x78, OP_PICK = 0x79, OP_ROLL = 0x7a,
-       OP_SIZE = 0x82, OP_EQUALVERIFY = 0x88, OP_ADD = 0x93, OP_RIPEMD160 = 0xa6, OP_HASH160 = 0xa9,
+enum { OP_0 = 0x00, OP_1 = 0x51, OP_2DROP = 0x6d, OP_2DUP = 0x6e, OP_3DUP = 0x6f, OP_DROP = 0x75, OP_OVER = 0x78, OP_PICK = 0x79, OP_ROLL = 0x7a,
+       OP_SIZE = 0x82, OP_EQUALVERIFY = 0x88, OP_ABS = 0x90, OP_ADD = 0x93, OP_SUB = 0x94, OP_RIPEMD160 = 0xa6, OP_HASH160 = 0xa9,
        OP_CODESEPARATOR = 0xab, OP_CHECKSIG = 0xac, OP_CHECKSIGVERIFY = 0xad };
 
 typedef struct { uint8_t *p; size_t n, cap; int bad; } wbuf;
@@ -134,20 +135,21 @@ static void wnum(wbuf *w, int v) {                                   /* the shor
 /* Labels of the witness items under the pool, bottom first: [tag] T A H B idx for each position, the last first. */
 enum { LB_TAG, LB_T, LB_A, LB_H, LB_B, LB_IDX };
 #define LBL(t, i) ((t) * 16 + (i))
-static int build_script(pqv_lock_t *L) {
-    int below[PQV_H * 6], nb = 0;
-    for (int i = PQV_H - 1; i >= 0; i--) {
+static void gates_and_key(pqv_lock_t *L, wbuf *w, int pool);
+static int build_script_pins(pqv_lock_t *L) {
+    int below[PQV_H_PINS * 6], nb = 0;
+    for (int i = PQV_H_PINS - 1; i >= 0; i--) {
         if (i < PQV_K) below[nb++] = LBL(LB_TAG, i);
         below[nb++] = LBL(LB_T, i); below[nb++] = LBL(LB_A, i); below[nb++] = LBL(LB_H, i);
         below[nb++] = LBL(LB_B, i); below[nb++] = LBL(LB_IDX, i);
     }
-    int pool = PQV_N, top = 0;
+    int pool = PQV_N_PINS, top = 0;
 #define FIND(lb) ({ int _k = -1; for (int _j = 0; _j < nb; _j++) if (below[_j] == (lb)) { _k = _j; break; } _k; })
 #define DEPTH(lb) (top + pool + nb - 1 - FIND(lb))
 #define REMOVE(lb) do { int _k = FIND(lb); for (int _j = _k; _j < nb - 1; _j++) below[_j] = below[_j + 1]; nb--; } while (0)
     wbuf w = { L->script, 0, sizeof L->script, 0 };
-    for (int j = PQV_N; j >= 1; j--) wpush(&w, L->com[j - 1], 20);   /* C_n first, C_1 on top */
-    for (int i = 0; i < PQV_H; i++) {
+    for (int j = PQV_N_PINS; j >= 1; j--) wpush(&w, L->com[j - 1], 20);   /* C_n first, C_1 on top */
+    for (int i = 0; i < PQV_H_PINS; i++) {
         if (i < PQV_K) { wnum(&w, DEPTH(LBL(LB_IDX, i))); w1(&w, OP_PICK); }
         else { wnum(&w, DEPTH(LBL(LB_IDX, i))); w1(&w, OP_ROLL); REMOVE(LBL(LB_IDX, i)); }
         w1(&w, OP_ROLL); pool--; top = 1;
@@ -163,22 +165,99 @@ static int build_script(pqv_lock_t *L) {
 #undef FIND
 #undef DEPTH
 #undef REMOVE
-    for (int i = 0; i < pool / 2; i++) w1(&w, OP_2DROP);
-    if (pool % 2) w1(&w, OP_DROP);
-    L->codes[0] = 0;
-    for (int i = 0; i < PQV_H; i++) {
-        w1(&w, OP_OVER); wnum(&w, 3); w1(&w, OP_PICK); w1(&w, OP_CHECKSIGVERIFY);
-        wnum(&w, 3); w1(&w, OP_PICK); w1(&w, OP_SIZE); wnum(&w, L->D[i]); w1(&w, OP_EQUALVERIFY);
-        w1(&w, OP_OVER); w1(&w, OP_CHECKSIGVERIFY);
-        w1(&w, OP_CODESEPARATOR); L->codes[i + 1] = (uint16_t)w.n;
-        w1(&w, OP_CHECKSIGVERIFY); w1(&w, OP_CHECKSIGVERIFY);
-    }
-    wpush(&w, L->pub, 33); w1(&w, OP_CHECKSIG);
+    gates_and_key(L, &w, pool);
     if (w.bad) return 0;
     L->script_len = (uint16_t)w.n;
     sha256(L->script, w.n, L->program);
     return 1;
 }
+
+/* The end of both scripts: the pool dropped, the gate of each position, the co-signature key. */
+static void gates_and_key(pqv_lock_t *L, wbuf *w, int pool) {
+    for (int i = 0; i < pool / 2; i++) w1(w, OP_2DROP);
+    if (pool % 2) w1(w, OP_DROP);
+    L->codes[0] = 0;
+    for (int i = 0; i < L->h; i++) {
+        w1(w, OP_OVER); wnum(w, 3); w1(w, OP_PICK); w1(w, OP_CHECKSIGVERIFY);
+        wnum(w, 3); w1(w, OP_PICK); w1(w, OP_SIZE); wnum(w, L->D[i]); w1(w, OP_EQUALVERIFY);
+        w1(w, OP_OVER); w1(w, OP_CHECKSIGVERIFY);
+        w1(w, OP_CODESEPARATOR); L->codes[i + 1] = (uint16_t)w->n;
+        w1(w, OP_CHECKSIGVERIFY); w1(w, OP_CHECKSIGVERIFY);
+    }
+    wpush(w, L->pub, 33); w1(w, OP_CHECKSIG);
+}
+
+/* ---------------------------------------------------------------- the lock with tags (their layout, docs/tags.md)
+ * One layout: schedule AllBlCllllf, joins 422. A, B, C check a group's tag: the group's witness numbers are
+ * fetched and joined into one number, which picks the tag's commitment. l is a lookup of the group whose copy
+ * is on top, f a lookup with a number of its own. Positions are numbered by the order of the lookups. */
+static const char TAG_SCHED[] = "AllBlCllllf";
+static const uint8_t TAG_M[PQV_G] = { 3, 2, 2 };                  /* copies of each group: joins 4, 2, 2 */
+#define TAG_EV 11
+typedef struct { char typ; uint8_t g, j, above, pos; } tag_ev;    /* typ: 'T' a tag check, 'l', 'f' */
+typedef struct { tag_ev ev[TAG_EV]; uint8_t cp[PQV_G][3]; uint8_t last[PQV_G]; } tag_plan;
+static void tag_events(tag_plan *P) {
+    uint8_t stg[8], stj[8]; int ns = 0, pos = 0;
+    memset(P, 0, sizeof *P);
+    for (int i = 0; i < TAG_EV; i++) {
+        const char ch = TAG_SCHED[i]; tag_ev *e = &P->ev[i];
+        if (ch >= 'A' && ch <= 'C') {
+            const uint8_t g = (uint8_t)(ch - 'A');
+            for (uint8_t j = 0; j < TAG_M[g]; j++) { stg[ns] = g; stj[ns] = j; ns++; }
+            e->typ = 'T'; e->g = g; e->above = (uint8_t)ns;
+        } else if (ch == 'l') {
+            ns--; e->typ = 'l'; e->g = stg[ns]; e->j = stj[ns]; e->above = (uint8_t)ns; e->pos = (uint8_t)pos;
+            P->cp[e->g][e->j] = (uint8_t)pos; P->last[e->g] = (uint8_t)i; pos++;
+        } else { e->typ = 'f'; e->above = (uint8_t)ns; e->pos = (uint8_t)pos; pos++; }
+    }
+}
+/* the joined number of a group: w0 - w1 + w2 (join 4), |w0 - w1| (join 2) */
+static int tag_join(int g, const int *w) { if (TAG_M[g] == 3) return w[0] - w[1] + w[2]; return w[0] > w[1] ? w[0] - w[1] : w[1] - w[0]; }
+
+static int build_script_tags(pqv_lock_t *L) {
+    tag_plan P; tag_events(&P);
+    int below[PQV_G + PQV_H_TAGS * 5], nb = 0;
+    for (int g = 0; g < PQV_G; g++) below[nb++] = LBL(LB_TAG, g);
+    for (int i = PQV_H_TAGS - 1; i >= 0; i--) {
+        below[nb++] = LBL(LB_T, i); below[nb++] = LBL(LB_A, i); below[nb++] = LBL(LB_H, i);
+        below[nb++] = LBL(LB_B, i); below[nb++] = LBL(LB_IDX, i);
+    }
+    int pool = PQV_N_TAGS, top = 0;
+#define FIND(lb) ({ int _k = -1; for (int _j = 0; _j < nb; _j++) if (below[_j] == (lb)) { _k = _j; break; } _k; })
+#define DEPTH(lb) (top + pool + nb - 1 - FIND(lb))
+#define REMOVE(lb) do { int _k = FIND(lb); for (int _j = _k; _j < nb - 1; _j++) below[_j] = below[_j + 1]; nb--; } while (0)
+    wbuf w = { L->script, 0, sizeof L->script, 0 };
+    for (int j = PQV_N_TAGS; j >= 1; j--) wpush(&w, L->com[j - 1], 20);   /* C_n first, C_1 on top */
+    for (int i = 0; i < TAG_EV; i++) {
+        const tag_ev *e = &P.ev[i];
+        if (e->typ == 'T') {
+            for (int q = 0; q < TAG_M[e->g]; q++) {                       /* the group's numbers, fetched once */
+                const int lb = LBL(LB_IDX, P.cp[e->g][q]);
+                wnum(&w, DEPTH(lb)); w1(&w, OP_ROLL); REMOVE(lb); top++;
+            }
+            if (TAG_M[e->g] == 3) { w1(&w, OP_3DUP); w1(&w, OP_SUB); w1(&w, OP_SUB); }
+            else { w1(&w, OP_2DUP); w1(&w, OP_SUB); w1(&w, OP_ABS); }
+            top++;                                                        /* copies kept, the joined number on top */
+            w1(&w, OP_ROLL); pool--;                                      /* the commitment of the tag */
+            wnum(&w, DEPTH(LBL(LB_TAG, e->g))); w1(&w, OP_ROLL); w1(&w, OP_RIPEMD160); w1(&w, OP_EQUALVERIFY);
+            REMOVE(LBL(LB_TAG, e->g)); top--;
+        } else {
+            if (e->typ == 'f') { const int lb = LBL(LB_IDX, e->pos); wnum(&w, DEPTH(lb)); w1(&w, OP_ROLL); REMOVE(lb); top++; }
+            w1(&w, OP_ROLL); pool--;                                      /* the commitment of the position */
+            wnum(&w, DEPTH(LBL(LB_H, e->pos))); w1(&w, OP_PICK); w1(&w, OP_HASH160); w1(&w, OP_EQUALVERIFY); top--;
+        }
+    }
+#undef FIND
+#undef DEPTH
+#undef REMOVE
+    if (top != 0) return 0;
+    gates_and_key(L, &w, pool);
+    if (w.bad) return 0;
+    L->script_len = (uint16_t)w.n;
+    sha256(L->script, w.n, L->program);
+    return 1;
+}
+static int build_script(pqv_lock_t *L) { return (L->level & PQV_TAGS) ? build_script_tags(L) : build_script_pins(L); }
 
 /* ---------------------------------------------------------------- the secrets, from the seed */
 typedef struct { uint8_t root[64]; uint32_t index; uint8_t level; } drbg;
@@ -199,8 +278,10 @@ volatile uint8_t pqv_stage = 0;
 int pqv_derive(const secp256k1_context *ctx, const uint8_t seed[64], uint32_t index, uint8_t level, pqv_lock_t *L) {
     static const char LABEL[] = "Favilla PQSB lock v1";
     memset(L, 0, sizeof *L);
-    if (!pqv_layout(level, L->D)) return PQV_E_ARG;
-    L->level = level; L->index = index;
+    const int H = pqv_layout(level, L->D);
+    if (!H) return PQV_E_ARG;
+    L->level = level; L->index = index; L->h = (uint8_t)H; L->n = (level & PQV_TAGS) ? PQV_N_TAGS : PQV_N_PINS;
+    const int N_ = L->n;
     drbg g; g.index = index; g.level = level;
     hmac_sha512((const uint8_t *)LABEL, sizeof LABEL - 1, seed, 64, g.root);
 
@@ -213,19 +294,19 @@ int pqv_derive(const secp256k1_context *ctx, const uint8_t seed[64], uint32_t in
     u_add(lo, Lm, one);
     memcpy(hi, NN, 32); u_sub(hi, hi, one); { uint8_t c = 0; for (int i = 0; i < 32; i++) { uint8_t nb = hi[i] & 1; hi[i] = (uint8_t)(hi[i] >> 1 | c << 7); c = nb; } }
     u_sub(hi, hi, Lm);
-    u_sub(t, hi, lo); u_add(t, t, one); u_div_small(width, t, PQV_N);
+    u_sub(t, hi, lo); u_add(t, t, one); u_div_small(width, t, (uint32_t)N_);
     u_sub(spread, width, Lm); u_sub(spread, spread, Lm); u_sub(spread, spread, one);
     int sbits = u_bitlen(spread);
     if (sbits <= 200) return PQV_E_INTERNAL;
 
-    uint8_t cells[PQV_N];
-    for (int i = 0; i < PQV_N; i++) cells[i] = (uint8_t)i;
-    for (int i = PQV_N - 1; i > 0; i--) {                             /* Fisher-Yates; bias below 2^-248 */
+    uint8_t cells[PQV_N_MAX];
+    for (int i = 0; i < N_; i++) cells[i] = (uint8_t)i;
+    for (int i = N_ - 1; i > 0; i--) {                             /* Fisher-Yates; bias below 2^-248 */
         uint8_t r[32], q[32]; draw(&g, "perm", (uint32_t)i, 0, r);
         uint32_t j = u_div_small(q, r, (uint32_t)i + 1);
         uint8_t x = cells[i]; cells[i] = cells[j]; cells[j] = x;
     }
-    for (int j = 0; j < PQV_N; j++) {
+    for (int j = 0; j < N_; j++) {
         uint8_t x[32];
         for (uint32_t ctr = 0;; ctr++) {
             draw(&g, "scal", (uint32_t)j, ctr, x);
@@ -240,8 +321,8 @@ int pqv_derive(const secp256k1_context *ctx, const uint8_t seed[64], uint32_t in
         L->open_len[j] = (uint8_t)der_sig(L->open[j], RX, sizeof RX, L->s[j]);
         hash160(L->open[j], L->open_len[j], L->com[j]);
     }
-    for (int i = 0; i < PQV_N; i++)
-        for (int j = i + 1; j < PQV_N; j++)
+    for (int i = 0; i < N_; i++)
+        for (int j = i + 1; j < N_; j++)
             if (!memcmp(L->com[i], L->com[j], 20)) return PQV_E_INTERNAL;
 
     for (uint32_t ctr = 0;; ctr++) {
@@ -265,12 +346,12 @@ void pqv_coarse(const uint8_t s[32], uint8_t out[7]) {
 }
 
 size_t pqv_export(const pqv_lock_t *L, uint8_t *out, size_t cap) {
-    if (cap < PQV_EXPORT_LEN) return 0;
+    if (cap < (size_t)PQV_EXPORT_OF(L->n)) return 0;
     size_t k = 0;
     memcpy(out, "FVPL", 4); k = 4; out[k++] = 1; out[k++] = L->level; put32le(out + k, L->index); k += 4;
-    memcpy(out + k, L->program, 32); k += 32; memcpy(out + k, L->pub, 33); k += 33; out[k++] = PQV_N;
-    for (int j = 0; j < PQV_N; j++) { memcpy(out + k, L->com[j], 20); k += 20; }
-    for (int j = 0; j < PQV_N; j++) { pqv_coarse(L->s[j], out + k); k += 7; }
+    memcpy(out + k, L->program, 32); k += 32; memcpy(out + k, L->pub, 33); k += 33; out[k++] = L->n;
+    for (int j = 0; j < L->n; j++) { memcpy(out + k, L->com[j], 20); k += 20; }
+    for (int j = 0; j < L->n; j++) { pqv_coarse(L->s[j], out + k); k += 7; }
     return k;
 }
 
@@ -304,10 +385,10 @@ static int exact_test(const uint8_t d[32], int e, const uint8_t s[32], uint8_t D
 }
 
 /* ---------------------------------------------------------------- picks and pins (their rules, docs/pins.md) */
-static int picks(const uint8_t ent[PQV_H], uint8_t idx[PQV_H], uint8_t tags[PQV_K]) {
-    uint8_t pool[PQV_N]; int len = PQV_N;
-    for (int p = 0; p < PQV_N; p++) pool[p] = (uint8_t)p;
-    for (int i = 0; i < PQV_H; i++) {
+static int picks(const uint8_t ent[PQV_H_PINS], uint8_t idx[PQV_H_PINS], uint8_t tags[PQV_K]) {
+    uint8_t pool[PQV_N_PINS]; int len = PQV_N_PINS;
+    for (int p = 0; p < PQV_N_PINS; p++) pool[p] = (uint8_t)p;
+    for (int i = 0; i < PQV_H_PINS; i++) {
         int d = -1;
         for (int p = 0; p < len; p++) if (pool[p] == ent[i]) { d = p; break; }
         if (d < 0) return 0;
@@ -316,7 +397,7 @@ static int picks(const uint8_t ent[PQV_H], uint8_t idx[PQV_H], uint8_t tags[PQV_
         if (i < PQV_K) {
             if (d + i >= len) return 0;
             uint8_t x = pool[d + i];
-            for (int j = i + 1; j < PQV_H; j++) if (ent[j] == x) return 0;
+            for (int j = i + 1; j < PQV_H_PINS; j++) if (ent[j] == x) return 0;
             tags[i] = x;
             memmove(pool + d + i, pool + d + i + 1, (size_t)(len - d - i - 1)); len--;
         }
@@ -325,33 +406,101 @@ static int picks(const uint8_t ent[PQV_H], uint8_t idx[PQV_H], uint8_t tags[PQV_
 }
 
 /* How many orders of the spend's openings the script takes with only its K tags to show. */
-static uint32_t arrangements(const uint8_t gates[PQV_H], const uint8_t tags[PQV_K], unsigned used, unsigned shown, int i) {
-    if (i == PQV_K) { uint32_t f = 1; for (int x = 2; x <= PQV_H - PQV_K; x++) f *= (uint32_t)x; return f; }
+static uint32_t arrangements(const uint8_t gates[PQV_H_PINS], const uint8_t tags[PQV_K], unsigned used, unsigned shown, int i) {
+    if (i == PQV_K) { uint32_t f = 1; for (int x = 2; x <= PQV_H_PINS - PQV_K; x++) f *= (uint32_t)x; return f; }
     uint32_t total = 0;
-    for (int g = 0; g < PQV_H; g++) {
+    for (int g = 0; g < PQV_H_PINS; g++) {
         if (used >> g & 1) continue;
         int at = gates[g] + 1, skip = i;
         for (;;) {
-            if (at >= PQV_N) break;
+            if (at >= PQV_N_PINS) break;
             int gone = 0;
-            for (int x = 0; x < PQV_H; x++) if ((used >> x & 1) && gates[x] == at) gone = 1;
+            for (int x = 0; x < PQV_H_PINS; x++) if ((used >> x & 1) && gates[x] == at) gone = 1;
             for (int x = 0; x < PQV_K; x++) if ((shown >> x & 1) && tags[x] == at) gone = 1;
             if (!gone && !skip) break;
             if (!gone) skip--;
             at++;
         }
-        if (at >= PQV_N) continue;
+        if (at >= PQV_N_PINS) continue;
         for (int x = 0; x < PQV_K; x++)
             if (!(shown >> x & 1) && tags[x] == at) total += arrangements(gates, tags, used | 1u << g, shown | 1u << x, i + 1);
     }
     return total;
 }
 
+/* ---------------------------------------------------------------- tags over groups (their rules, docs/tags.md)
+ * The pool is the entries not yet taken, in order; an entry's place is its number less the taken ones below it. */
+typedef struct { const tag_plan *P; uint8_t gone[PQV_N_TAGS]; } tag_pool;
+static int tag_rank(const tag_pool *t, int o) { int r = 0; for (int x = 0; x < o; x++) r += !t->gone[x]; return r; }
+
+/* The model of the picks: the witness number of each position for these openings and these tags' entries.
+ * 1 if every entry is in the pool when it is wanted and every group's joined number points at its tag. */
+static int tag_run(const tag_plan *P, const uint8_t ent[PQV_H_TAGS], const uint8_t tg[PQV_G], uint8_t wnumber[PQV_H_TAGS]) {
+    tag_pool t; int w[PQV_H_TAGS], trank[PQV_G] = {0}, tab[PQV_G] = {0};
+    t.P = P; memset(t.gone, 0, sizeof t.gone);
+    for (int i = 0; i < TAG_EV; i++) {
+        const tag_ev *e = &P->ev[i];
+        if (e->typ == 'T') {
+            if (t.gone[tg[e->g]]) return 0;
+            trank[e->g] = tag_rank(&t, tg[e->g]); tab[e->g] = e->above; t.gone[tg[e->g]] = 1;
+        } else {
+            const int o = ent[e->pos];
+            if (t.gone[o]) return 0;
+            w[e->pos] = tag_rank(&t, o) + e->above; t.gone[o] = 1;
+            if (e->typ == 'l' && i == P->last[e->g]) {
+                int wg[3]; for (int q = 0; q < TAG_M[e->g]; q++) wg[q] = w[P->cp[e->g][q]];
+                if (tag_join(e->g, wg) - tab[e->g] != trank[e->g]) return 0;
+            }
+        }
+    }
+    for (int i = 0; i < PQV_H_TAGS; i++) { if (w[i] < 0 || w[i] > 127) return 0; wnumber[i] = (uint8_t)w[i]; }
+    return 1;
+}
+
+/* How many (order of the openings, aim of the tags) the script takes when only these openings and these tags
+ * can be shown, counted up to cap + 1. The spend itself is one of them. */
+typedef struct { tag_pool t; const uint8_t *ent, *tg; unsigned usedo, usedt; int w[PQV_H_TAGS], trank[PQV_G], tab[PQV_G]; uint32_t found, cap; } tag_arr;
+static void tag_arr_go(tag_arr *a, int i) {
+    if (a->found > a->cap) return;
+    if (i == TAG_EV) { a->found++; return; }
+    const tag_ev *e = &a->t.P->ev[i];
+    if (e->typ == 'T') {
+        for (int x = 0; x < PQV_G; x++) {
+            const int tgt = a->tg[x];
+            if ((a->usedt >> x & 1) || a->t.gone[tgt]) continue;
+            const int r0 = a->trank[e->g], b0 = a->tab[e->g];
+            a->trank[e->g] = tag_rank(&a->t, tgt); a->tab[e->g] = e->above; a->t.gone[tgt] = 1; a->usedt |= 1u << x;
+            tag_arr_go(a, i + 1);
+            a->usedt &= ~(1u << x); a->t.gone[tgt] = 0; a->trank[e->g] = r0; a->tab[e->g] = b0;
+        }
+        return;
+    }
+    for (int x = 0; x < PQV_H_TAGS; x++) {
+        const int o = a->ent[x];
+        if ((a->usedo >> x & 1) || a->t.gone[o]) continue;
+        const int w0 = a->w[e->pos];
+        a->w[e->pos] = tag_rank(&a->t, o) + e->above;
+        int fits = 1;
+        if (e->typ == 'l' && i == a->t.P->last[e->g]) {
+            int wg[3]; for (int q = 0; q < TAG_M[e->g]; q++) wg[q] = a->w[a->t.P->cp[e->g][q]];
+            fits = tag_join(e->g, wg) - a->tab[e->g] == a->trank[e->g];
+        }
+        if (fits) { a->t.gone[o] = 1; a->usedo |= 1u << x; tag_arr_go(a, i + 1); a->usedo &= ~(1u << x); a->t.gone[o] = 0; }
+        a->w[e->pos] = w0;
+    }
+}
+static uint32_t tag_arrangements(const tag_plan *P, const uint8_t ent[PQV_H_TAGS], const uint8_t tg[PQV_G], uint32_t cap) {
+    tag_arr a; memset(&a, 0, sizeof a);
+    a.t.P = P; a.ent = ent; a.tg = tg; a.cap = cap;
+    tag_arr_go(&a, 0);
+    return a.found;
+}
+
 /* ---------------------------------------------------------------- the spend */
 typedef struct {
     uint8_t prev[32]; uint32_t vout; uint64_t amount; uint32_t seq, locktime;
     uint8_t n_out; uint64_t value[2]; uint8_t spk[2][34]; uint8_t spk_len[2];
-    uint8_t ent[PQV_H]; int8_t e[PQV_H];
+    uint8_t ent[PQV_H_MAX]; int8_t e[PQV_H_MAX]; uint8_t tg[PQV_G];
 } req_t;
 
 static int standard_spk(const uint8_t *s, uint8_t n) {
@@ -380,12 +529,13 @@ static int parse_req(const pqv_lock_t *L, const uint8_t *p, size_t n, req_t *r) 
         NEED(r->spk_len[o]); memcpy(r->spk[o], p + k, r->spk_len[o]); k += r->spk_len[o];
         if (!standard_spk(r->spk[o], r->spk_len[o])) return PQV_E_OUTPUTS;
     }
-    NEED(2 * PQV_H);
-    for (int i = 0; i < PQV_H; i++) {
+    NEED(2 * (size_t)L->h);
+    for (int i = 0; i < L->h; i++) {
         r->ent[i] = p[k++]; uint8_t sg = p[k++];
-        if (r->ent[i] >= PQV_N || sg > 1) return PQV_E_ARG;
+        if (r->ent[i] >= L->n || sg > 1) return PQV_E_ARG;
         r->e[i] = sg ? -1 : 1;
     }
+    if (L->level & PQV_TAGS) { NEED(PQV_G); for (int g = 0; g < PQV_G; g++) { r->tg[g] = p[k++]; if (r->tg[g] >= L->n) return PQV_E_ARG; } }
     if (k != n) return PQV_E_ARG;
 #undef NEED
     /* audit V1: never a time-locked spend */
@@ -439,21 +589,21 @@ static int key_of(const secp256k1_context *ctx, uint8_t x[32], uint8_t out[33]) 
 
 int pqv_spend(const secp256k1_context *ctx, const pqv_lock_t *L, const uint8_t *req, size_t req_len,
               int reveal, pqv_record_t *rec, pqv_summary_t *sum, uint8_t *out, size_t cap, size_t *out_len) {
-    req_t r; int rc;
+    req_t r; int rc; const int H = L->h, tagged = (L->level & PQV_TAGS) != 0;
     if (out_len) *out_len = 0;
     if ((rc = parse_req(L, req, req_len, &r)) != PQV_OK) return rc;
 
     /* the digests, all from the KEY's own script and the request's transaction */
-    uint8_t ob[2 * 43], hp[32], hs[32], ho[32], b[36], z[PQV_H + 1][32];
+    uint8_t ob[2 * 43], hp[32], hs[32], ho[32], b[36], z[PQV_H_MAX + 1][32];
     memcpy(b, r.prev, 32); put32le(b + 32, r.vout); sha256d(b, 36, hp);
     put32le(b, r.seq); sha256d(b, 4, hs);
     sha256d(ob, outputs_ser(&r, ob), ho);
-    for (int i = 0; i <= PQV_H; i++) { digest(L, &r, hp, hs, ho, L->codes[i], z[i]); }
+    for (int i = 0; i <= H; i++) { digest(L, &r, hp, hs, ho, L->codes[i], z[i]); }
     pqv_stage = 5;
 
     /* every position must pass on the coarse values alone, so the answer depends on nothing the phone lacks */
-    uint8_t d[PQV_H][32];
-    for (int i = 0; i < PQV_H; i++) {
+    uint8_t d[PQV_H_MAX][32];
+    for (int i = 0; i < H; i++) {
         uint8_t z0[32], z1[32], df[32], co[7];
         memcpy(z1, z[i], 32); memcpy(z0, z[i + 1], 32); u_reduce(z0); u_reduce(z1);
         m_sub(df, z0, z1); m_add(d[i], df, df);
@@ -461,10 +611,23 @@ int pqv_spend(const secp256k1_context *ctx, const pqv_lock_t *L, const uint8_t *
         if (pqv_coarse_test(d[i], r.e[i], co, L->D[i]) != 1) return PQV_E_UNDECIDED;
     }
     pqv_stage = 6;
-    uint8_t idx[PQV_H], tags[PQV_K];
-    for (int i = 0; i < PQV_H; i++) for (int j = i + 1; j < PQV_H; j++) if (r.ent[i] == r.ent[j]) return PQV_E_PINS;
-    if (!picks(r.ent, idx, tags)) return PQV_E_PINS;
-    if (arrangements(r.ent, tags, 0, 0, 0) > PQV_CUTOFF) return PQV_E_PINS;
+    uint8_t idx[PQV_H_MAX], tags[PQV_K];
+    for (int i = 0; i < H; i++) for (int j = i + 1; j < H; j++) if (r.ent[i] == r.ent[j]) return PQV_E_PINS;
+    if (tagged) {
+        /* the tags the phone names must be the ones the joined numbers point at, and the spend must leave a
+         * forger no more than the cap of arrangements: the bound of a level holds only within the cap */
+        tag_plan P; tag_events(&P);
+        for (int g = 0; g < PQV_G; g++) {
+            for (int j = g + 1; j < PQV_G; j++) if (r.tg[g] == r.tg[j]) return PQV_E_PINS;
+            for (int i = 0; i < H; i++) if (r.tg[g] == r.ent[i]) return PQV_E_PINS;
+        }
+        if (!tag_run(&P, r.ent, r.tg, idx)) return PQV_E_PINS;
+        const uint32_t left = tag_arrangements(&P, r.ent, r.tg, PQV_CAP_TAGS);
+        if (left < 1 || left > PQV_CAP_TAGS) return PQV_E_PINS;
+    } else {
+        if (!picks(r.ent, idx, tags)) return PQV_E_PINS;
+        if (arrangements(r.ent, tags, 0, 0, 0) > PQV_CUTOFF) return PQV_E_PINS;
+    }
     pqv_stage = 7;
 
     /* never twice (F1, 6 Dec 2026): the record is the hash of the WHOLE request, the amount included.
@@ -483,8 +646,8 @@ int pqv_spend(const secp256k1_context *ctx, const pqv_lock_t *L, const uint8_t *
     if (!rec || !out) return PQV_E_ARG;
 
     /* the openings */
-    uint8_t T[PQV_H][PQV_OPEN_MAX], A[PQV_H][33], B[PQV_H][33]; uint8_t Tl[PQV_H];
-    for (int i = 0; i < PQV_H; i++) {
+    uint8_t T[PQV_H_MAX][PQV_OPEN_MAX], A[PQV_H_MAX][33], B[PQV_H_MAX][33]; uint8_t Tl[PQV_H_MAX];
+    for (int i = 0; i < H; i++) {
         const uint8_t *s = L->s[r.ent[i]];
         uint8_t u[32], c[32], x[32], z0[32], z1[32];
         if (!exact_test(d[i], r.e[i], s, L->D[i], u)) return PQV_E_INTERNAL;   /* the coarse test already said yes */
@@ -497,7 +660,7 @@ int pqv_spend(const secp256k1_context *ctx, const pqv_lock_t *L, const uint8_t *
         pqv_stage = (uint8_t)(10 + i);
     }
     secp256k1_ecdsa_signature sg; uint8_t cs[74]; size_t csl = 72;
-    if (!secp256k1_ecdsa_sign(ctx, &sg, z[PQV_H], L->key, NULL, NULL)) return PQV_E_INTERNAL;
+    if (!secp256k1_ecdsa_sign(ctx, &sg, z[H], L->key, NULL, NULL)) return PQV_E_INTERNAL;
     secp256k1_ecdsa_signature_serialize_der(ctx, cs, &csl, &sg); cs[csl++] = 0x01;
     pqv_stage = 20;
 
@@ -507,11 +670,12 @@ int pqv_spend(const secp256k1_context *ctx, const pqv_lock_t *L, const uint8_t *
     wbuf w = { out, 0, cap, 0 };
     const char *m = "FVPW"; for (int i = 0; i < 4; i++) w1(&w, (uint8_t)m[i]);
     w1(&w, 1);
-    w1(&w, (uint8_t)(1 + PQV_H * 5 + PQV_K));
+    w1(&w, (uint8_t)(1 + H * 5 + (tagged ? PQV_G : PQV_K)));
 #define ITEM(p, l) do { w1(&w, (uint8_t)(l)); for (size_t _q = 0; _q < (size_t)(l); _q++) w1(&w, (p)[_q]); } while (0)
     ITEM(cs, csl);
-    for (int i = PQV_H - 1; i >= 0; i--) {
-        if (i < PQV_K) { uint8_t tg[32]; sha256(L->open[tags[i]], L->open_len[tags[i]], tg); ITEM(tg, 32); }
+    if (tagged) for (int g = 0; g < PQV_G; g++) { uint8_t tg[32]; sha256(L->open[r.tg[g]], L->open_len[r.tg[g]], tg); ITEM(tg, 32); }
+    for (int i = H - 1; i >= 0; i--) {
+        if (!tagged && i < PQV_K) { uint8_t tg[32]; sha256(L->open[tags[i]], L->open_len[tags[i]], tg); ITEM(tg, 32); }
         ITEM(T[i], Tl[i]); ITEM(A[i], 33); ITEM(L->open[r.ent[i]], L->open_len[r.ent[i]]); ITEM(B[i], 33);
         if (idx[i]) { uint8_t v = idx[i]; ITEM(&v, 1); } else w1(&w, 0);
     }

@@ -438,3 +438,105 @@ maths and its oracle claim sound (C1 to C6, C8, C9, F2) and never-twice broken. 
 Not built yet: the app's search on the phone's GPU (iPhone, Android), the Legacy
 lock, the vault on the U375 (KEYPQ1), where there is room for it in the normal
 image.
+
+## 12. The lock with tags (V2, 8 Dec 2026, issue #121)
+
+On 7 Dec 2026 PQSB replaced its SegWit lock with pins by a lock with **tags over groups**
+(their `docs/tags.md`, `qsb2/p2wsh_tags.py`). At the level of the same name it needs about 20 times
+fewer tries, for a script of 2,686 bytes and a spend of about 1,180 vB (pins: 1,985 bytes, 1,061 vB).
+Their implementation is MIT-licensed since the same day. The KEY's code, the phone's and the
+simulator's are still our own, written from their notes.
+
+This build makes both. A lock is named by its level byte: with `0x80` set it is the lock with
+tags (`0xD0` is level 80, `0xD8` is level 88). On the KEY and the vault page the two are called
+**V2** (tags; what a new vault gets) and **V1** (pins; kept so that a vault made from 6 to 8 Dec can
+still be shown and spent). The level byte is part of the derivation, so vault n at level 88 V1 and
+vault n at level 88 V2 are two different vaults, both from the same words.
+
+### 12.1 What is the same
+
+- The gates, the digests, the predicate and the search are PQSB's `p2wsh.py`, unchanged by the
+  new lock. The phone's interval test on coarse values (section 3) is the same test.
+- The strictest length is the same: 56 bytes at level 80 and 55 at level 88, 59 elsewhere. So
+  `P = 204` gives the same unclear rates (about 1 in 1,000 at 55, 1 in 260,000 at 56).
+- The seed derivation, the cells, the co-signature key, the time-lock rule, the never-twice
+  record and the deposit proof (FVPS v2) are unchanged. The cells are now cut for 113 scalars.
+
+### 12.2 What is new
+
+| | V1 (pins) | V2 (tags) |
+|---|---|---|
+| commitments | 79 | 113 |
+| positions a spend opens | 9 | 8 |
+| tags shown | 4, one a pinned position | 3, one a group (schedule `AllBlCllllf`, joins `422`) |
+| most arrangements a spend may leave | 120 | 1 (their cap for levels 64 to 88) |
+| tries, level 80 | 2^31.79 | 2^27.46 |
+| tries, level 88 | 2^39.79 | 2^35.46 |
+| public lock (FVPL) | 2,209 bytes | 3,127 bytes |
+| witness items | 51 | 45 |
+
+A group's witness numbers are joined into one number (`w0 - w1 + w2` for group A, `|w0 - w1|`
+for B and C), and that number picks a further commitment out of the pool, which has to be opened
+by its tag: SHA-256 of an opening that itself stays secret. Not every solution of the search has
+tags that fit, and one that does may still leave a forger more than one arrangement of its
+openings and tags. Their bound holds only for a spend within the cap.
+
+**Both new tests take no secret.** Whether tags fit, and how many arrangements are left, depend
+only on which numbered entries were picked. So:
+
+- the phone, or a searching computer, runs both exactly on each hit and drops a hit that fails
+  (about a third pass: their "part kept", 32.7%, already counted in the tries above);
+- the request names the three tags' entries after the positions: FVPS gains 3 bytes;
+- **the KEY repeats both** (`tag_run`, `tag_arrangements` in `g0/src/pqv.c`): the tags named must
+  be the ones the joined numbers point at, none may be an opened entry, and the spend must leave
+  exactly one arrangement. A hacked phone cannot have a weaker spend opened. Refused with
+  `PQV_E_PINS`;
+- the KEY's answer (FVPW) is the co-signature, the three tags, then `T A opening B number` for
+  each position, the last first.
+
+The search answer from a computer (FVSR) does not carry the tags: the phone finds them again from
+the entries, the same each time.
+
+### 12.3 What was checked (host, 8 Dec 2026)
+
+- The KEY's script is PQSB's byte for byte at levels 64, 72, 80 and 88: their `TagLock` built
+  from the KEY's scalars and key gives the same 2,686 bytes (their `LEVELS`, schedule, joins).
+- A spend at the test layout and at level 64, found by the phone's code on coarse values alone,
+  opened by the KEY's code, is accepted by Bitcoin Core's consensus library and is within the
+  relay limits (45 items, the largest 72 bytes). The same witness with one satoshi less is
+  refused.
+- The KEY refuses: another entry as any group's tag, the tag of an opened entry, one tag twice,
+  a request without its tags, and a spend that passes every position and has tags but leaves two
+  arrangements or more.
+- The vault page's core gives the same nonce, request, checks and transaction as the reference,
+  byte for byte (`vectors_tags.json`), and the page with the signer simulator (the same `pqv.c`
+  in WebAssembly) runs a V2 vault end to end.
+- The V1 vector is unchanged byte for byte, so vaults made before are not affected.
+
+### 12.4 What was not checked
+
+- **Nothing of V2 has run on a KEY.** The G0 code is 2.1 KB larger (measured for the Cortex-M0+);
+  whether the test image still fits under its cap is for the build to say. The arrangement count
+  took at most about 15,500 steps on 30 random draws; its time on the G0 is not measured.
+- **No V2 spend has been made on mainnet**, by us or by PQSB (their `docs/tags.md`, "What has not
+  run"). No spend above level 80 has run at its real lengths anywhere.
+- **Their proof** covers this layout's counting and bound in Lean with entries as indices, not
+  the script, the hashes or the interpreter. The part kept is simulated, not proved.
+- **The outside review (4.8) was of V1.** Its at-rest bound was worked for 79 scalars and
+  79 x 51 public bits. For 113 it has to be worked again; until then section 4.8 says nothing
+  about V2.
+- **Times at level 88** (about a minute on an RTX 3070 Ti, about an hour on a phone) are V1's
+  times divided by 20, not measurements.
+- Level 95 is not made: its 54-byte position would leave about 1 hit in 4 unclear at `P = 204`.
+
+### 12.5 Formats
+
+- FVPL v1: the level byte may have `0x80`; then n is 113.
+- FVPS v1 and v2: with `0x80`, eight positions (entry, sign), then the three tags' entries.
+- FVPW v1: with tags, 44 items as above (the phone appends the script as the 45th).
+- FVSJ, FVSR: unchanged in shape; FVSR has eight positions for a V2 vault.
+- G0 register `PQV_IN`: the level byte as above. Records are keyed as before (level byte, number,
+  program), so a V1 and a V2 vault of the same number and level have separate records.
+
+The apps (iPhone, Android) accept levels 80 and 88 only and will refuse a V2 vault until they are
+taught it: a V2 vault is for the vault test page and the simulator for now.

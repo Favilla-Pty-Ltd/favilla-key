@@ -107,7 +107,7 @@ static void runPasskeysNostr();  // 2 Nov 2026 (2b): the same entry in the NOSTR
 #include "icon_data.h"
 #include "esp_app_desc.h"
 #ifndef FAVILLA_BENCH_DROP
-#define FAVILLA_BENCH_DROP "11if"   // the bench drop name, printed at boot ([BUILD] line)
+#define FAVILLA_BENCH_DROP "11ig"   // the bench drop name, printed at boot ([BUILD] line)
 const char g_fwDrop[] = FAVILLA_BENCH_DROP;   // 8y: for ble_kbd.h (included earlier)
 #endif
 #include "vchan_hid.h"   // 4 Nov 2026 (Vault phase 5 stage 2 PROBE): the Favilla channel for the extension (WebHID); envs favilla_key_fido_vchan and favilla_key_fido_pmv

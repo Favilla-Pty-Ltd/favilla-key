@@ -677,7 +677,7 @@ static void btcSendAddresses() {
   spr.fillSprite(C_BG); uiHeader("ADDRESSES", C_BTC_ACCENT);
   fSet(F_BODY); spr.setTextColor(C_EB_GREY); fDrawCentre("Working out 120 addresses", 120, 108); fEnd();
   dispPush();
-  static PS_ARRAY(uint8_t, msg, 2560);
+  static PS_ARRAY(uint8_t, msg, 3328);
   const size_t hdr = ur_cbor_w_bstr_hdr(msg, fvab_size(100, 20));          // UR "bytes" is a CBOR byte string
   const size_t n = fvab_build(msg + hdr, sizeof(msg) - hdr, g_btc_master_fp, btc_derive_pubkey_pub,
                               (uint32_t)k * 100u, 100, (uint32_t)k * 20u, 20);
@@ -685,9 +685,9 @@ static void btcSendAddresses() {
   if (!n) { dispError("Address batch failed"); errorPause(); return; }
   LOG_BOOT("[btc] address-only batch %d: receive %d-%d, change %d-%d, %u bytes\n", k, k * 100, k * 100 + 99, k * 20, k * 20 + 19, (unsigned)n);
   static char (*frags)[640] = nullptr;
-  if (!frags) { frags = (char(*)[640])ps_malloc(48 * 640); if (!frags) frags = (char(*)[640])malloc(48 * 640); }
+  if (!frags) { frags = (char(*)[640])ps_malloc(64 * 640); if (!frags) frags = (char(*)[640])malloc(64 * 640); }
   if (!frags) { dispError("No memory"); errorPause(); return; }
-  const int nf = ur_encode_message("bytes", msg, hdr + n, frags, 640, 48);
+  const int nf = ur_encode_message("bytes", msg, hdr + n, frags, 640, 64);
   if (nf < 1) { dispError("UR encode failed"); errorPause(); return; }
   btcAddrCard((uint32_t)k * 100u);
   int fi = 0; unsigned long lastFrame = 0, shownAt = millis();
@@ -709,9 +709,12 @@ static void btcSendAddresses() {
 // Sign: scan the phone's request (FVPS), show what it pays, ENTER, spend PIN, the G0 checks it all
 // and keeps its never-twice record, then the openings (FVPW) as a QR. Nothing here trusts the
 // request: the G0 rebuilds the transaction from its own secrets and refuses anything else.
-// The levels this KEY makes and signs: PQSB's 9-position layouts at 80 (a phone, minutes) and 88
-// (256 times the forgery work; a computer's graphics card). 64 and 72 are too weak to offer.
-static bool pqvLevelOk(uint8_t level) { return level == 80 || level == 88; }
+// The levels this KEY makes and signs: 80 and 88 (256 times the forgery work). 64 and 72 are too weak to offer.
+// Two locks (8 Dec 2026, firmware issue #121): PQSB's lock with tags over groups, which a new vault gets
+// (113 commitments, 8 positions, about 20 times fewer tries; the level byte has 0x80 set), and the first
+// lock, with pins (79 commitments, 9 positions), kept so that a vault made before can still be shown and spent.
+static bool pqvLevelOk(uint8_t level) { const uint8_t b = level & 0x7F; return b == 80 || b == 88; }
+static const char* pqvLockName(uint8_t level) { return (level & 0x80) ? "V2" : "V1"; }
 
 #include "pqv_icon.h"   // the app's vault symbol (scripts/make_pqv_icon.py)
 static void pqvCard(const char* label, const char* title, const char* a, const char* b) {
@@ -747,14 +750,14 @@ static int pqvSpendPin(uint8_t pkt[G0_SEED_IN_LEN], uint8_t* kind, const char* w
 
 // An animated UR "bytes" QR of payload, until ENTER or BACK (5 min).
 static void pqvShowUr(const uint8_t* payload, size_t n) {
-  static PS_ARRAY(uint8_t, msg, 2560);
+  static PS_ARRAY(uint8_t, msg, 3328);
   if (n + 3 > sizeof(msg)) { dispError("Too big for a QR"); errorPause(); return; }
   const size_t hdr = ur_cbor_w_bstr_hdr(msg, n);
   memcpy(msg + hdr, payload, n);
   static char (*frags)[640] = nullptr;
-  if (!frags) { frags = (char(*)[640])ps_malloc(48 * 640); if (!frags) frags = (char(*)[640])malloc(48 * 640); }
+  if (!frags) { frags = (char(*)[640])ps_malloc(64 * 640); if (!frags) frags = (char(*)[640])malloc(64 * 640); }
   if (!frags) { dispError("No memory"); errorPause(); return; }
-  const int nf = ur_encode_message("bytes", msg, hdr + n, frags, 640, 48);
+  const int nf = ur_encode_message("bytes", msg, hdr + n, frags, 640, 64);
   mbedtls_platform_zeroize(msg, hdr + n);
   if (nf < 1) { dispError("UR encode failed"); errorPause(); return; }
   int fi = 0; unsigned long lastFrame = 0, shownAt = millis();
@@ -799,13 +802,17 @@ static void btcVaultShow() {
   const int k = msPickFrom("Show vault", items, 10, descs);
   if (k < 0) return;
   static const char* lvItems[] = { "Level 80", "Level 88" };
-  static const char* lvDescs[] = { "Phone search: minutes", "256x harder: a computer" };
+  static const char* lvDescs[] = { "The quicker search", "256x harder to forge" };
   const int lp = msPickFrom("Vault level", lvItems, 2, lvDescs);
-  if (lp < 0 || !pqvReady()) return;
-  const uint8_t level = lp == 1 ? 88 : 80;
+  if (lp < 0) return;
+  static const char* lkItems[] = { "New vault (V2)", "Made before (V1)" };
+  static const char* lkDescs[] = { "20x fewer tries", "Vaults of 6 to 8 Dec" };
+  const int lk = msPickFrom("Vault lock", lkItems, 2, lkDescs);
+  if (lk < 0 || !pqvReady()) return;
+  const uint8_t level = (uint8_t)((lp == 1 ? 88 : 80) | (lk == 0 ? 0x80 : 0));
   uint8_t pkt[G0_SEED_IN_LEN] = {0}; uint8_t kind = 0;
   if (pqvSpendPin(pkt, &kind, "MAKING VAULT", "VAULT READY") != 1) return;
-  static PS_ARRAY(uint8_t, lock, 2304);
+  static PS_ARRAY(uint8_t, lock, 3200);
   size_t n = 0; uint8_t rc = 0xFF; bool ok;
   emberWorkingArm(32);
   { BgSpin _s(C_EB_BRASS); ok = g0_pqv(1, level, (uint32_t)k, nullptr, 0, pkt, kind, lock, sizeof lock, &n, &rc); }
@@ -815,8 +822,8 @@ static void btcVaultShow() {
   }
   pinAnimSuccess();
   char addr[100]; pqvAddr(lock + 10, addr);
-  LOG_BOOT("[pqv] vault %d (level %u): %s, public lock %u bytes\n", k, level, addr, (unsigned)n);
-  char lbl[24]; snprintf(lbl, sizeof lbl, "VAULT %d  LEVEL %u", k, level);
+  LOG_BOOT("[pqv] vault %d (level %u, lock %s): %s, public lock %u bytes\n", k, level & 0x7F, pqvLockName(level), addr, (unsigned)n);
+  char lbl[28]; snprintf(lbl, sizeof lbl, "VAULT %d  LEVEL %u %s", k, level & 0x7F, pqvLockName(level));
   char tail[24]; snprintf(tail, sizeof tail, "%.8s...%.6s", addr, addr + strlen(addr) - 6);
   pqvCard(lbl, "Quantum-safe", tail, "Send it one payment only.");   // audit V3: a second coin here is stuck
   pqvShowUr(lock, n);
@@ -850,7 +857,7 @@ static bool pqvParseReq(const uint8_t* p, size_t n, pqv_req_view* v) {
     if (v->value[o] > v->amount - sum) return false;
     sum += v->value[o];
   }
-  return k + 18 == n;
+  return k + ((v->level & 0x80) ? 16u + 3u : 18u) == n;   // an entry and a sign a position; with tags, the three tags' entries
 }
 
 static void btcVaultSign() {
@@ -885,7 +892,7 @@ static void btcVaultSign() {
   approvalExtrasClear();
   approvalBody[0] = 0;
   formatSats(v.amount, amt);
-  { char t[220]; snprintf(t, sizeof t, "FROM VAULT %lu, LEVEL %u\n%s\nHOLDS %s sats (proven)\n", (unsigned long)v.index, v.level, vaddr, amt); strncat(approvalBody, t, APPROVAL_BODY_SZ - 1 - strlen(approvalBody)); }
+  { char t[220]; snprintf(t, sizeof t, "FROM VAULT %lu, LEVEL %u, %s\n%s\nHOLDS %s sats (proven)\n", (unsigned long)v.index, v.level & 0x7F, pqvLockName(v.level), vaddr, amt); strncat(approvalBody, t, APPROVAL_BODY_SZ - 1 - strlen(approvalBody)); }
   uint64_t sum = 0;
   for (int o = 0; o < v.n_out; o++) {
     if (!psbtSpkToAddr(v.spk[o], v.spk_len[o], a)) strcpy(a, "(unknown script)");
@@ -923,7 +930,7 @@ static void btcVaultSign() {
   if (!ok || n < 7 || memcmp(ans, "FVPW", 4) || ans[4] != 1) { dispError(pqvRcText(rc)); errorPause(); return; }
   pinAnimSuccess();
   LOG_BOOT("[pqv] vault %lu opened: %u bytes of openings\n", (unsigned long)v.index, (unsigned)n);
-  char lbl[24]; snprintf(lbl, sizeof lbl, "VAULT %lu  LEVEL %u", (unsigned long)v.index, v.level);
+  char lbl[28]; snprintf(lbl, sizeof lbl, "VAULT %lu  LEVEL %u %s", (unsigned long)v.index, v.level & 0x7F, pqvLockName(v.level));
   pqvCard(lbl, "Opened", "For this spend only.", "Scan it, then send it at once.");
   pqvShowUr(ans, n);
   mbedtls_platform_zeroize(ans, n);

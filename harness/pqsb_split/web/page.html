@@ -383,6 +383,10 @@ function vaultState(k) {
 }
 let lock = null, spend = null, screen = 'home';
 const key = () => lock ? lock.level + ':' + lock.index : '';
+/* the two locks (8 Dec 2026): V2 is the lock with tags over groups, which a new vault gets; V1 the first lock, with pins */
+const lockName = L => L.tagged ? 'V2' : 'V1';
+const EXPECT2 = {0: 2 ** 3.46, 64: 2 ** 11.46, 72: 2 ** 19.46, 80: 2 ** 27.46, 88: 2 ** 35.46};
+const expectOf = L => (L.tagged ? EXPECT2 : EXPECT)[L.bits];
 let vtab = null;   // the tab the owner picked on a vault's page (none: Receive until it has its deposit, then Send)
 function openVault(k) { lock = parseLock(unhex(store.vaults[k])); store.active = k; save(); screen = 'vault'; vtab = null; render(); readVault(true); }
 function home() { lock = null; store.active = null; save(); screen = 'home'; render(); }
@@ -416,7 +420,7 @@ function pageHome(m) {
   for (const k of ks) {
     const L = parseLock(unhex(store.vaults[k])), [st, kind] = vaultState(k), d = store.deps[k];
     const c = card(); c.classList.add('vcard'); c.dataset.vault = k; c.onclick = () => openVault(k);
-    const t = el('div', 't'); t.append(el('p', 'strong', `Vault ${L.index} · level ${L.level}`), small(d && st !== 'SPENT' ? btc(d.amount) : st === 'SPENT' ? 'Spent' : 'Takes one deposit'));
+    const t = el('div', 't'); t.append(el('p', 'strong', `Vault ${L.index} · level ${L.bits} · ${lockName(L)}`), small(d && st !== 'SPENT' ? btc(d.amount) : st === 'SPENT' ? 'Spent' : 'Takes one deposit'));
     c.append(symbol(), t, chip(st, kind)); m.append(c); if (d && st !== 'SPENT') checkSpent(k);
   }
   if (!ks.length) m.append(card(symbol('big'), strong('No vault yet'), small('On the KEY: Bitcoin > Wallets > Single-sig > Quantum vault'), help('On the KEY: Bitcoin > Wallets > Single-sig > Quantum vault > Show a vault. Pick a vault number you have never used and its level, then add it here.')));
@@ -447,7 +451,7 @@ function pageVault(m) {
   const k = key(), sp = store.spends[k], d = store.deps[k], [st, kind] = vaultState(k), job = store.jobs[k], here = !!(current && current.vault === k);
   const head = el('div', 'vhead');
   const sw = el('div', 'symw ' + (st === 'SPENT' ? 'spent' : here || (job && !sp) ? 'busy' : st === 'LOADED' ? 'loaded' : '')); sw.append(symbol('big', sw.classList.contains('busy') ? 2.4 : 1));
-  const ch = chip(st, kind); ch.id = 'vChip'; head.append(sw, el('p', 'strong', `Vault ${lock.index} · level ${lock.level}`), ch);
+  const ch = chip(st, kind); ch.id = 'vChip'; head.append(sw, el('p', 'strong', `Vault ${lock.index} · level ${lock.bits} · ${lockName(lock)}`), ch);
   const amount = d && st !== 'SPENT' ? d.amount : 0, bal = el('p', 'bal' + (amount ? '' : ' none')), n = el('span', '', (amount / 1e8).toFixed(8));
   if (amount) { n.dataset.count = amount; n.dataset.bare = '1'; } bal.append(n, ' ', el('span', 'unit', 'BTC'));
   const rp = el('button', 'readpill'); rp.id = 'vRead'; rp.innerHTML = '<svg><use href="#icoRead"/></svg>'; rp.append(el('span', '', readText())); rp.onclick = () => readVault(false);
@@ -578,7 +582,7 @@ function pageSend(m, d) {
   m.append(pay, amountCard, fee, prob,
     caps('Find the spend'),
     choices([['Local', 'On this device', () => go(false), 'findSpend'], ['Remote', 'On my computer', () => go(true), 'onComputer']]),
-    help((lock.level >= 88 ? 'Level 88 is 256 times a level 80 search: under an hour on a computer\'s graphics card, most of a day on a phone. ' : 'About four thousand million tries: minutes on a graphics card. ') + 'Either way the KEY then checks the spend and you approve it there.'));
+    help('About ' + triesText(expectOf(lock)) + ' tries on average' + (lock.bits >= 88 ? ', 256 times a level 80 search: a job for a computer\'s graphics card. ' : '. ') + (lock.tagged ? '' : 'This is a V1 vault: a V2 vault of the same level takes about 20 times fewer tries. ') + 'Either way the KEY then checks the spend and you approve it there.'));
   const showPart = () => { part.hidden = w.checked; facts(); };
   w.onchange = showPart; [amt, fc].forEach(x => x.oninput = facts); $('payAddr').oninput = facts; $('chgAddr').oninput = facts; showPart();
   if (!feeRates) mp('/v1/fees/recommended').then(t => { feeRates = JSON.parse(t); facts(); }).catch(() => { if (feePick < 3) { feePick = 3; render(); } });
@@ -616,7 +620,7 @@ const searchJob = () => ({ fvpl: store.vaults[key()], tx: spend.tx, raw: spend.r
 const spendOf = j => ({ tx: j.tx, raw: j.raw, vout: j.vout, amount: j.amount, outs: j.outs.map(([v, k]) => [v, unhex(k)]) });
 function makeSp(s) { return makeSpend(lock, unhex(s.tx).reverse(), s.vout, s.amount, s.outs.map(([v, k]) => [v, k])); }
 function summary(s) {
-  const c = card(caps(`From vault ${lock.index} · level ${lock.level}`));
+  const c = card(caps(`From vault ${lock.index} · level ${lock.bits} · ${lockName(lock)}`));
   for (const [v, k] of s.outs) { const o = el('div', 'out'); o.append(el('p', 'strong', btc(v)), el('p', 'mono', spkToAddr(k))); c.append(o); }
   const paid = s.outs.reduce((a, [v]) => a + Number(v), 0); c.append(small('Fee ' + sats(s.amount - paid))); return c;
 }
@@ -630,11 +634,11 @@ function spkToAddr(k) {
 /* ---- the search: one engine for this page's own search and for a computer searching a phone's job */
 let current = null;
 const rateText = r => r >= 1e8 ? (r / 1e9).toFixed(2) + ' billion' : r >= 1e6 ? (r / 1e6).toFixed(1) + ' million' : Math.round(r / 1000).toLocaleString() + ' thousand';
-function progressFor(level) {
+function progressFor(L) { const EX = expectOf(L);
   const t0 = performance.now(); let lastSave = 0;
-  return { t0, line(t, label) { const sec = (performance.now() - t0) / 1000, f = t / EXPECT[level], r = t / Math.max(sec, 0.001);
+  return { t0, line(t, label) { const sec = (performance.now() - t0) / 1000, f = t / EX, r = t / Math.max(sec, 0.001);
     if (sec > 5 && sec - lastSave > 10) { lastSave = sec; if (label.gpu) rateGpu = r; else rateCpu = r; try { localStorage.setItem(label.gpu ? RATEKEY + '-gpu' : RATEKEY, String(Math.round(r))); } catch (e) {} }
-    return { f, text: `${triesText(t)} tries, ${rateText(r)} a second ${label.text}. ` + (f < 1 ? dur((EXPECT[level] - t) / r).replace(/^a/, 'A') + ' left if it takes the usual number of tries; it can end sooner or run a few times longer.' : 'Past the usual number of tries; it can run a few times longer.') }; } };
+    return { f, text: `${triesText(t)} tries, ${rateText(r)} a second ${label.text}. ` + (f < 1 ? dur((EX - t) / r).replace(/^a/, 'A') + ' left if it takes the usual number of tries; it can end sooner or run a few times longer.' : 'Past the usual number of tries; it can run a few times longer.') }; } };
 }
 function runSearch(L, fvpl, sp, useGpu, hooks) {
   let stopped = false, ws = [];
@@ -675,7 +679,7 @@ function mainThread(L, sp0, tries, progress, found, stopped) {
 }
 let searchView = { f: 0, text: 'Starting.', note: null };
 function startSearch() {
-  const k = key(), pr = progressFor(lock.level);
+  const k = key(), pr = progressFor(lock);
   searchView = { f: 0, text: 'Starting.', note: null };
   const h = runSearch(lock, unhex(store.vaults[k]), makeSp(spend), gpuOn(), {
     note: (c, t) => { searchView.note = [c, t]; paint(); },
@@ -689,7 +693,7 @@ function startSearch() {
 function pageSearching(m) {
   const mt = el('div', 'meter'), i = el('i'); i.id = 'prog'; mt.append(i);
   const p = small(searchView.text); p.id = 'progMsg';
-  m.append(card(caps(`Searching · level ${lock.level}`), mt, p, msg('progNote'), small('Keep this page open.'), help('Keep this page open and the computer awake. Nothing has been sent to the KEY yet.'),
+  m.append(card(caps(`Searching · level ${lock.bits}`), mt, p, msg('progNote'), small('Keep this page open.'), help('Keep this page open and the computer awake. Nothing has been sent to the KEY yet.'),
     link('Stop', () => { if (current) current.stop(); current = null; render(); }, 'stopSearch')), summary(spend));
 }
 /* A solution found here, or by a computer: the request, kept, and shown to the KEY. */
@@ -707,7 +711,7 @@ function pageComputer(m, job) {
   const away = sure('Throw this job away', 'Tap again to throw it away', () => { delete store.jobs[k]; if (link_.pending && link_.pending.vault === k) cancelPending(); save(); render(); }, 'throwJob');
   const here = link('Search here instead', () => { delete store.jobs[k]; save(); startSearch(); }, 'searchHere');
   if (!job.via) {                                 // first: how the job goes to the computer
-    m.append(card(caps(`Find the spend · remote · level ${lock.level}`), small('Only public numbers leave this phone.'), help('The computer gets the vault\'s public lock and this payment, nothing secret. It never sees the openings, and this page checks its answer before the KEY sees anything.')),
+    m.append(card(caps(`Find the spend · remote · level ${lock.bits}`), small('Only public numbers leave this phone.'), help('The computer gets the vault\'s public lock and this payment, nothing secret. It never sees the openings, and this page checks its answer before the KEY sees anything.')),
       caps('Send the job'),
       choices([['Nostr link', NT && link_.pc ? 'To ' + shortNpub(link_.pc) : 'Link the computer first', () => via('nostr'), 'viaNostr'], ['QR code', 'The computer\'s camera reads it', () => via('qr'), 'viaQr']]),
       summary(spend), here, away);
@@ -770,7 +774,7 @@ function pageRequest(m, sp) {
   const qr = el('div', 'qr'); qr.id = 'reqQr'; m.append(qr);
   if (req[4] !== 2) qr.textContent = 'This request was made before the KEY checked deposits, and the KEY refuses it.'; else { animate(qr, req, 'For the KEY', 100); m.append(copyCode(req, 'reqCopy')); }
   if (sp.how) m.append(small(sp.how));
-  m.append(summary(spend), card(caps('On the KEY'), small('KEY: Quantum vault > Sign a vault spend'), help(`Bitcoin > Wallets > Single-sig > Quantum vault > Sign a vault spend. Hold the KEY on this moving code. Check the KEY shows FROM VAULT ${lock.index}, LEVEL ${lock.level}, HOLDS ${Number(spend.amount).toLocaleString()} sats (proven), and the same address, amounts and fee as here. Press ENTER and give the spend PIN.`)),
+  m.append(summary(spend), card(caps('On the KEY'), small('KEY: Quantum vault > Sign a vault spend'), help(`Bitcoin > Wallets > Single-sig > Quantum vault > Sign a vault spend. Hold the KEY on this moving code. Check the KEY shows FROM VAULT ${lock.index}, LEVEL ${lock.bits}, ${lockName(lock)}, HOLDS ${Number(spend.amount).toLocaleString()} sats (proven), and the same address, amounts and fee as here. Press ENTER and give the spend PIN.`)),
     card(caps('Have the next step ready'), small('Stay online. Scan the answer straight away.'), help('The KEY\'s answer is what opens the vault. Scan it straight away: this page sends the payment by itself the moment the answer passes its checks. Be online before pressing ENTER on the KEY.')),
     btn('Scan the KEY\'s answer', () => openScanner({ title: 'The KEY\'s answer', hint: 'Hold the camera on the KEY\'s moving code until it is read, or film it for about 10 seconds.', done: keyAnswer }), 'scanKeyAnswer'),
     help('A vault opens once, for this exact request. If the KEY has already answered it, show it this same code again: it gives the same answer.'),
@@ -866,20 +870,20 @@ function pcSetJob(b) {
 function pcPaint() {
   if (screen !== 'pc') return;
   const f = $('pcFacts'); if (!f) return; f.innerHTML = '';
-  if (pcJob) { const L = pcJob.lock, sp = pcJob.sp; f.append(el('p', 'strong', `Vault ${L.index} · level ${L.level}`), small('Holds ' + sats(sp.amount)));
-    for (const [v, k] of sp.outputs) f.append(small(sats(v) + ' to ' + spkToAddr(k))); f.append(small('About ' + triesText(EXPECT[L.level]) + ' tries on average.')); }
+  if (pcJob) { const L = pcJob.lock, sp = pcJob.sp; f.append(el('p', 'strong', `Vault ${L.index} · level ${L.bits} · ${lockName(L)}`), small('Holds ' + sats(sp.amount)));
+    for (const [v, k] of sp.outputs) f.append(small(sats(v) + ' to ' + spkToAddr(k))); f.append(small('About ' + triesText(expectOf(L)) + ' tries on average.')); }
   else f.append(small('Scan the job the phone shows, or link the phone so it sends it here.'));
   $('pcGo').disabled = !pcJob || !!pcRun; $('pcStop').hidden = !pcRun;
   if (pcView) { $('pcMeter').style.width = Math.min(100, 100 * pcView.f) + '%'; setMsg($('pcMsg'), pcView.cls || '', pcView.text); if (pcView.note) setMsg($('pcGpuMsg'), pcView.note[0], pcView.note[1]);
     const a = $('pcAns'); a.hidden = !pcView.ans; if (pcView.ans && !a.dataset.on) { a.dataset.on = '1'; animate(a, pcView.ans, 'Search answer for Vault ' + pcJob.lock.index); } }
 }
 function pcGo() {
-  if (!pcJob || pcRun) return; const L = pcJob.lock, pr = progressFor(L.level);
+  if (!pcJob || pcRun) return; const L = pcJob.lock, pr = progressFor(L);
   pcView = { text: 'Starting.', f: 0, ans: null, note: null }; if ($('pcAns')) delete $('pcAns').dataset.on;
   const h = runSearch(L, pcJob.fvpl, pcJob.sp, gpuOn(), {
     note: (c, t) => { pcView.note = [c, t]; pcPaint(); },
     progress: (t, label) => { const l = pr.line(t, label); pcView.f = l.f; pcView.text = l.text; pcPaint();
-      if (performance.now() - pr.t0 > 3000) pcStatus({ state: 'searching', tries: t, rate: Math.round(t / ((performance.now() - pr.t0) / 1000)), expected: EXPECT[L.level], engine: label.gpu ? 'gpu' : 'cpu', text: l.text }); },
+      if (performance.now() - pr.t0 > 3000) pcStatus({ state: 'searching', tries: t, rate: Math.round(t / ((performance.now() - pr.t0) / 1000)), expected: expectOf(L), engine: label.gpu ? 'gpu' : 'cpu', text: l.text }); },
     found: (d, label) => { pcRun = null; const sp = pcJob.sp; sp.seq = d.seq; sp.locktime = d.lt; const ans = answerBytes(sp, d.sol);
       pcView.ans = ans; pcView.cls = 'good'; pcView.text = 'Found ' + label.text + ' after ' + took((performance.now() - pr.t0) / 1000) + '. The phone scans this answer' + (pcFrom ? ', and it is sent over Nostr too.' : '.'); pcPaint(); pcAnswered(ans); },
     failed: t => { pcRun = null; pcView.text = t; pcView.cls = 'bad'; pcPaint(); pcStopped(t); } });
@@ -994,7 +998,7 @@ function pcGotJob(m, from, at) {
     if (!link_.phones.includes(from)) { link_.phones.push(from); saveLink(); if (screen === 'pc') render(); }
     pcQueue.push({ m, from }); return pcNext(); }
   const box = card(); box.dataset.job = m.id; box._from = from; box.style.border = '1px solid var(--brass)';
-  box.append(strong(`A phone sent a search job: Vault ${job.lock.index}, level ${job.lock.level}, ${sats(job.sp.amount)}`), small('The phone is ' + shortNpub(from) + (link_.phones.includes(from) ? '.' : '. It is not linked yet: check the phone shows the same code.')));
+  box.append(strong(`A phone sent a search job: Vault ${job.lock.index}, level ${job.lock.bits} ${lockName(job.lock)}, ${sats(job.sp.amount)}`), small('The phone is ' + shortNpub(from) + (link_.phones.includes(from) ? '.' : '. It is not linked yet: check the phone shows the same code.')));
   const go = trust => { const i = pcInboxItems.indexOf(box); if (i < 0) return; pcInboxItems.splice(i, 1); if (trust && !link_.phones.includes(from)) { link_.phones.push(from); saveLink(); } pcQueue.push({ m, from }); if (screen === 'pc') render(); pcNext(); };
   box._go = go;
   box.append(btn('Search it and link this phone', () => go(true), 'pcTrust'), link('Search it once', () => go(false)), link('Ignore', () => { markDone(m.id); const i = pcInboxItems.indexOf(box); if (i >= 0) pcInboxItems.splice(i, 1); box.remove(); }));
@@ -1005,7 +1009,7 @@ function pcNext() {
   if (screen !== 'pc') { screen = 'pc'; render(); }
   try { pcJob = readJob(unhex(m.job)); } catch (e) { return pcNext(); }
   pcFrom = { from, id: m.id, sent: 0 }; pcView = { text: 'Job from ' + shortNpub(from) + ' arrived over Nostr.', f: 0, ans: null, note: null }; pcPaint();
-  pcStatus({ state: 'accepted', expected: EXPECT[pcJob.lock.level], text: 'Job accepted. Starting the search.' }, true); pcGo();
+  pcStatus({ state: 'accepted', expected: expectOf(pcJob.lock), text: 'Job accepted. Starting the search.' }, true); pcGo();
 }
 /* to the phone: accepted at once, then where the search is every 30 seconds (tries, speed, the usual number of tries; text for older builds) */
 function pcStatus(s, now_) { if (!pcFrom) return; const t = Date.now(); if (!now_ && t - pcFrom.sent < 30000) return; pcFrom.sent = t; sendTo(pcFrom.from, { type: 'status', v: 1, id: pcFrom.id, ...s }).catch(() => {}); }

@@ -8,7 +8,7 @@
  * the never-twice records. docs/PQSB_SPLIT.md.
  *
  * REGISTERS (exact length or dropped)
- *   0x26 PQV_IN   W 256  op 1 | level 1 | lock number u32 LE | request length u16 LE | request (up to 248)
+ *   0x26 PQV_IN   W 256  op 1 | level 1 (with 0x80: the lock with tags, 8 Dec 2026) | lock number u32 LE | request length u16 LE | request (up to 248)
  *   0x27 PQV_OUT  R      readable in SIG_READY from the offset last written:
  *                        "PQVO" | ver 1 | op | rc | length u16 LE | payload
  *                 W 2    the read offset, u16 LE (only in SIG_READY)
@@ -39,7 +39,7 @@
 #define G0_REG_PQV_OUT  0x27
 #define G0_CMD_PQV      0x2B
 #define PQV_IN_LEN      256u
-#define PQV_OUT_MAX     (9u + PQV_EXPORT_LEN)
+#define PQV_OUT_MAX     (9u + PQV_EXPORT_MAX)
 #define PQV_REC_PAGE    0x0801D000u   /* must be writable under the MPU: main.c mpu_init, g_mpu_srd 0x03 in this image */
 #ifndef PQV_MAP                                  /* host tests map the page onto RAM */
 #define PQV_MAP(a)      ((const uint8_t *)(uintptr_t)(a))
@@ -108,8 +108,8 @@ static int do_pqv(void) {
     const uint32_t index = g_pqv_in[2] | (uint32_t)g_pqv_in[3] << 8 | (uint32_t)g_pqv_in[4] << 16 | (uint32_t)g_pqv_in[5] << 24;
     const size_t rl = g_pqv_in[6] | (size_t)g_pqv_in[7] << 8;
     if (op == 0) { pqv_out(0, 0, (const uint8_t *)"PQV1", 4); return 0; }
-    uint8_t D[PQV_H];
-    if ((op != 1 && op != 2) || !pqv_layout(level, D) || level == PQV_LEVEL_TEST || rl > PQV_IN_LEN - 8 || (op == 2 && rl < 42)) {
+    uint8_t D[PQV_H_MAX];
+    if ((op != 1 && op != 2) || !pqv_layout(level, D) || (level & 0x7F) == PQV_LEVEL_TEST || rl > PQV_IN_LEN - 8 || (op == 2 && rl < 42)) {
         pqv_out(op, 0xC1, NULL, 0); return 0;
     }
     /* OPEN: the record is checked before the seed is fetched, so a full page costs no PIN burn */
@@ -128,7 +128,7 @@ static int do_pqv(void) {
     secure_wipe(seed, 64);
     if (rc != PQV_OK) { secure_wipe(&g_pqv_lock, sizeof g_pqv_lock); pqv_out(op, (uint8_t)(0x80 - rc), NULL, 0); return 0; }
     if (op == 1) {
-        size_t n = pqv_export(&g_pqv_lock, g_pqv_out + 9, PQV_EXPORT_LEN);
+        size_t n = pqv_export(&g_pqv_lock, g_pqv_out + 9, PQV_EXPORT_MAX);
         secure_wipe(&g_pqv_lock, sizeof g_pqv_lock);
         pqv_out(op, n ? 0 : 0xC1, g_pqv_out + 9, n);
         return 0;

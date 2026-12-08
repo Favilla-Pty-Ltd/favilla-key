@@ -1,5 +1,5 @@
 const C = require('./core_node.js');
-const V = require('../vectors.json');
+const V = require(process.argv[2] || '../vectors.json');   // node test.js ../vectors_tags.json: the lock with tags
 let fails = 0; const ok = (c, m) => { console.log((c ? '  ok   ' : '  FAIL ') + m); if (!c) fails++; };
 const crypto = require('crypto');
 ok(C.hex(C.sha256(Buffer.from('abc'))) === crypto.createHash('sha256').update('abc').digest('hex'), 'SHA-256');
@@ -49,7 +49,7 @@ try { C.addrToSpk('bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyv'); ok(false, 'bad 
   const sol = V.solution.map(x => [x.entry, x.sign]);
   J.sp.seq = V.sequence; J.sp.locktime = V.locktime;
   const ans = C.answerBytes(J.sp, sol);
-  ok(ans.length === 35, 'the answer is 35 bytes (one small QR)');
+  ok(ans.length === 17 + 2 * L.h, 'the answer is ' + ans.length + ' bytes (one small QR)');
   const a = C.checkSearchAnswer(sp0, ans);
   ok(JSON.stringify(a.sol) === JSON.stringify(sol) && a.seq === V.sequence && a.lt === V.locktime, "the phone's check takes the computer's answer");
   sp0.seq = a.seq; sp0.locktime = a.lt;

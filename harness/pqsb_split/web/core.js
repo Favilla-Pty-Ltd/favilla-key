@@ -4,8 +4,11 @@
 const N = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141n;
 const FP = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2Fn;
 const NUM = 79, H = 9, K = 4, P = 204n, CUTOFF = 120;
-const LAYOUTS = {0: [59,59,59,59,59,59,59,59,59], 64: [58,59,59,59,59,59,59,59,59], 72: [57,59,59,59,59,59,59,59,59],
-                 80: [56,59,59,59,59,59,59,59,59], 88: [55,59,59,59,59,59,59,59,59]};
+/* Two locks (8 Dec 2026): the lock with pins (79 commitments, 9 positions), and PQSB's lock with tags over groups that
+   replaced it (113 commitments, 8 positions, about 20 times fewer tries), named by its level with 0x80 set. */
+const TAGS = 0x80, TNUM = 113, TH = 8, TG = 3, TCAP = 1, TSCHED = 'AllBlCllllf', TM = [3, 2, 2];
+const LAYOUTS = {};
+for (const [lv, f] of [[0, 59], [64, 58], [72, 57], [80, 56], [88, 55]]) { LAYOUTS[lv] = [f, 59, 59, 59, 59, 59, 59, 59, 59]; LAYOUTS[TAGS | lv] = [f, 59, 59, 59, 59, 59, 59, 59]; }
 const LT0 = 500000000, LTN = 1 << 29, SEQBIT = 0x80000000;
 
 /* ---------- bytes */
@@ -231,13 +234,106 @@ function scriptOf(coms, pub, D) {
   s.push(33, ...pub, 0xac);
   return { script: new Uint8Array(s), codes };
 }
+/* ---------- the lock with tags over groups (their rules, docs/tags.md): one layout, schedule AllBlCllllf, joins 422.
+   A, B, C check a group's tag: the group's witness numbers are joined into one number, which picks the tag's
+   commitment. l is a lookup of the group whose copy is on top, f a lookup with a number of its own. */
+const TEV = (() => {
+  const st = [], ev = [], cp = {}, last = {}; let pos = 0;
+  [...TSCHED].forEach((c, i) => {
+    if ('ABC'.includes(c)) { const g = 'ABC'.indexOf(c); for (let j = 0; j < TM[g]; j++) st.push([g, j]); ev.push(['T', g, null, st.length, null]); }
+    else if (c === 'l') { const [g, j] = st.pop(); ev.push(['l', g, j, st.length, pos]); (cp[g] = cp[g] || [])[j] = pos; last[g] = i; pos++; }
+    else { ev.push(['f', null, null, st.length, pos]); pos++; }
+  });
+  return { ev, cp, last };
+})();
+const tagJoin = (g, w) => TM[g] === 3 ? w[0] - w[1] + w[2] : Math.abs(w[0] - w[1]);
+function tagScriptOf(coms, pub, D) {
+  const { ev, cp } = TEV, below = []; for (let g = 0; g < TG; g++) below.push('tag' + g);
+  for (let i = TH - 1; i >= 0; i--) below.push('T' + i, 'A' + i, 'H' + i, 'B' + i, 'idx' + i);
+  let pool = TNUM, top = 0; const depth = l => top + pool + below.length - 1 - below.indexOf(l); const rm = l => below.splice(below.indexOf(l), 1);
+  const s = [];
+  for (let j = TNUM; j >= 1; j--) s.push(20, ...coms[j - 1]);
+  for (const [typ, g, , , p] of ev) {
+    if (typ === 'T') {
+      for (const q of cp[g]) { s.push(...num(depth('idx' + q)), 0x7a); rm('idx' + q); top++; }
+      if (TM[g] === 3) s.push(0x6f, 0x94, 0x94); else s.push(0x6e, 0x94, 0x90); top++;
+      s.push(0x7a); pool--;
+      s.push(...num(depth('tag' + g)), 0x7a, 0xa6, 0x88); rm('tag' + g); top--;
+    } else {
+      if (typ === 'f') { s.push(...num(depth('idx' + p)), 0x7a); rm('idx' + p); top++; }
+      s.push(0x7a); pool--;
+      s.push(...num(depth('H' + p)), 0x79, 0xa9, 0x88); top--;
+    }
+  }
+  for (let i = 0; i < pool >> 1; i++) s.push(0x6d); if (pool & 1) s.push(0x75);
+  const codes = [0];
+  for (let i = 0; i < TH; i++) { s.push(0x78, ...num(3), 0x79, 0xad, ...num(3), 0x79, 0x82, ...num(D[i]), 0x88, 0x78, 0xad, 0xab); codes.push(s.length); s.push(0xad, 0xad); }
+  s.push(33, ...pub, 0xac);
+  return { script: new Uint8Array(s), codes };
+}
+/* the witness number of each position for these openings and these tags' entries, or null (as the KEY) */
+function tagRun(ent, tags) {
+  const { ev, cp, last } = TEV, pool = Array.from({ length: TNUM }, (_, i) => i), w = [], trank = {};
+  for (let i = 0; i < ev.length; i++) { const [typ, g, , above, p] = ev[i];
+    if (typ === 'T') { const r = pool.indexOf(tags[g]); if (r < 0) return null; trank[g] = [r, above]; pool.splice(r, 1); }
+    else { const r = pool.indexOf(ent[p]); if (r < 0) return null; w[p] = r + above; pool.splice(r, 1);
+      if (typ === 'l' && i === last[g] && tagJoin(g, cp[g].map(q => w[q])) - trank[g][1] !== trank[g][0]) return null; } }
+  return w;
+}
+/* the tags' entries for openings by position: the first that fit, or null. A tag's entry stays unopened. */
+function tagSolve(ent) {
+  const { ev, cp, last } = TEV, opens = new Set(ent);
+  const go = (i, pool, trank, w, tags) => {
+    if (i === ev.length) return tags;
+    const [typ, g, , above, p] = ev[i];
+    if (typ === 'T') {
+      for (let r = 0; r < pool.length; r++) { const t = pool[r]; if (opens.has(t)) continue;
+        const p2 = pool.slice(); p2.splice(r, 1); const tr = trank.slice(); tr[g] = [r, above]; const tg = tags.slice(); tg[g] = t;
+        const got = go(i + 1, p2, tr, w, tg); if (got) return got; }
+      return null;
+    }
+    const r = pool.indexOf(ent[p]); if (r < 0) return null;
+    const w2 = w.slice(); w2[p] = r + above;
+    if (typ === 'l' && i === last[g] && tagJoin(g, cp[g].map(q => w2[q])) - trank[g][1] !== trank[g][0]) return null;
+    const p2 = pool.slice(); p2.splice(r, 1);
+    return go(i + 1, p2, trank, w2, tags);
+  };
+  return go(0, Array.from({ length: TNUM }, (_, i) => i), [], [], []);
+}
+/* how many (order of the openings, aim of the tags) the script takes with only these to show, to cap + 1 */
+function tagArrangements(ent, tags, cap = TCAP) {
+  const { ev, cp, last } = TEV; let found = 0;
+  const go = (i, pool, usedo, usedt, trank, w) => {
+    if (found > cap) return;
+    if (i === ev.length) { found++; return; }
+    const [typ, g, , above, p] = ev[i];
+    if (typ === 'T') { for (let x = 0; x < tags.length; x++) { if (usedt >> x & 1) continue; const r = pool.indexOf(tags[x]); if (r < 0) continue;
+        const p2 = pool.slice(); p2.splice(r, 1); const tr = trank.slice(); tr[g] = [r, above]; go(i + 1, p2, usedo, usedt | 1 << x, tr, w); } return; }
+    for (let x = 0; x < ent.length; x++) { if (usedo >> x & 1) continue; const r = pool.indexOf(ent[x]); if (r < 0) continue;
+      const w2 = w.slice(); w2[p] = r + above;
+      if (typ === 'l' && i === last[g] && tagJoin(g, cp[g].map(q => w2[q])) - trank[g][1] !== trank[g][0]) continue;
+      const p2 = pool.slice(); p2.splice(r, 1); go(i + 1, p2, usedo | 1 << x, usedt, trank, w2); }
+  };
+  go(0, Array.from({ length: TNUM }, (_, i) => i), 0, 0, [], []);
+  return found;
+}
+function tagAssign(cand) {                 // one entry a position, tags that fit, no more than the cap left: a solution or null
+  const out = [];
+  const go = i => {
+    if (i === TH) { const ent = out.map(x => x[0]), tags = tagSolve(ent); return !!tags && tagArrangements(ent, tags) <= TCAP; }
+    for (const c of cand[i]) if (!out.some(x => x[0] === c[0])) { out.push(c); if (go(i + 1)) return true; out.pop(); }
+    return false;
+  };
+  return go(0) ? out.slice() : null;
+}
 function parseLock(b) {
-  if (b.length !== 76 + NUM * 27 || String.fromCharCode(...b.subarray(0, 4)) !== 'FVPL' || b[4] !== 1 || b[75] !== NUM) throw new Error('not a vault (FVPL v1)');
-  const level = b[5], D = LAYOUTS[level]; if (!D) throw new Error('unknown level');
-  const L = { level, index: rd32(b, 6), program: b.slice(10, 42), pub: b.slice(42, 75), D, coms: [], coarse: [] };
-  for (let j = 0; j < NUM; j++) L.coms.push(b.slice(76 + 20 * j, 96 + 20 * j));
-  for (let j = 0; j < NUM; j++) L.coarse.push(toBig(b.subarray(76 + 20 * NUM + 7 * j, 83 + 20 * NUM + 7 * j)));
-  Object.assign(L, scriptOf(L.coms, L.pub, D));
+  if (b.length < 76 || String.fromCharCode(...b.subarray(0, 4)) !== 'FVPL' || b[4] !== 1) throw new Error('not a vault (FVPL v1)');
+  const level = b[5], D = LAYOUTS[level], tagged = !!(level & TAGS), n = tagged ? TNUM : NUM; if (!D) throw new Error('unknown level');
+  if (b.length !== 76 + n * 27 || b[75] !== n) throw new Error('not a vault (FVPL v1)');
+  const L = { level, bits: level & 0x7f, tagged, n, h: D.length, index: rd32(b, 6), program: b.slice(10, 42), pub: b.slice(42, 75), D, coms: [], coarse: [] };
+  for (let j = 0; j < n; j++) L.coms.push(b.slice(76 + 20 * j, 96 + 20 * j));
+  for (let j = 0; j < n; j++) L.coarse.push(toBig(b.subarray(76 + 20 * n + 7 * j, 83 + 20 * n + 7 * j)));
+  Object.assign(L, (tagged ? tagScriptOf : scriptOf)(L.coms, L.pub, D));
   if (!eq(sha256(L.script), L.program)) throw new Error('the script does not match the program');
   L.address = segwitAddr(0, L.program); L.spk = cat(new Uint8Array([0, 32]), L.program);
   return L;
@@ -255,7 +351,7 @@ function coarseTest(d, e, c, D) {
   return -1;
 }
 function candidates(lock, d, D) {
-  const o = []; for (let j = 0; j < NUM; j++) for (const e of [1, -1]) if (coarseTest(d, e, lock.coarse[j], D) === 1) o.push([j, e]);
+  const o = []; for (let j = 0; j < lock.n; j++) for (const e of [1, -1]) if (coarseTest(d, e, lock.coarse[j], D) === 1) o.push([j, e]);
   return o;
 }
 function picks(ent) {
@@ -297,10 +393,10 @@ function headOf(sp, at, seq) {
   return cat(u32le(2), sha256d(op), sha256d(u32le(seq)), op, varint(code.length), code, u64le(sp.amount), u32le(seq), sha256d(outsBytes(sp)));
 }
 function digests(sp) { const end = cat(u32le(sp.locktime), u32le(1)); return sp.lock.codes.map(at => toBig(sha256d(cat(headOf(sp, at, sp.seq), end)))); }
-function exactCheck(sp) {                 // all positions on coarse values, then the pins: a solution or null
+function exactCheck(sp) {                 // all positions on coarse values, then the pins or the tags: a solution or null
   const z = digests(sp), lock = sp.lock, cand = [];
-  for (let i = 0; i < H; i++) { const c = candidates(lock, mod(2n * (z[i + 1] - z[i])), lock.D[i]); if (!c.length) return null; cand.push(c); }
-  return assign(cand);
+  for (let i = 0; i < lock.h; i++) { const c = candidates(lock, mod(2n * (z[i + 1] - z[i])), lock.D[i]); if (!c.length) return null; cand.push(c); }
+  return lock.tagged ? tagAssign(cand) : assign(cand);
 }
 /* Fast filter: the top 48 bits of d against widened windows; superset of the exact test. */
 function filterTable(lock, D) {
@@ -367,13 +463,15 @@ function readTx(tx) {
   need(4); if (k + 4 !== tx.length) throw new Error('Extra bytes after the deposit transaction');
   return { txid: sha256d(cat(tx.subarray(0, 4), tx.subarray(body0, body1), tx.subarray(k, k + 4))), outs };
 }
+/* the tags' entries of a solution of a lock with tags: found again from its entries, the same each time */
+function tagsOf(sol) { const t = tagSolve(sol.map(x => x[0])); if (!t) throw new Error('the tags of this solution cannot be met'); return t; }
 function request(sp, sol, prevTx) {         // prevTx given: FVPS v2, what the KEY accepts; else v1 (what its G0 is handed)
   const L = sp.lock;
   if (prevTx) { const t = readTx(prevTx); if (!eq(t.txid, sp.prev)) throw new Error('The deposit transaction is not the one spent'); }
   const v1 = cat(new TextEncoder().encode('FVPS'), new Uint8Array([prevTx ? 2 : 1, L.level]), u32le(L.index), L.program, sp.prev,
     u32le(sp.vout), u64le(sp.amount), u32le(sp.seq), u32le(sp.locktime), new Uint8Array([sp.outputs.length]),
     ...sp.outputs.map(([v, s]) => cat(u64le(v), new Uint8Array([s.length]), s)),
-    new Uint8Array(sol.flatMap(([j, e]) => [j, e === 1 ? 0 : 1])));
+    new Uint8Array(sol.flatMap(([j, e]) => [j, e === 1 ? 0 : 1])), new Uint8Array(L.tagged ? tagsOf(sol) : []));
   return prevTx ? cat(v1, new Uint8Array([prevTx.length & 255, prevTx.length >> 8]), prevTx) : v1;
 }
 /* Search on another computer (7 Dec 2026, docs/PQSB_SPLIT.md 4.7). The phone hands the search, and only the
@@ -382,7 +480,8 @@ function request(sp, sol, prevTx) {         // prevTx given: FVPS v2, what the K
    the request; nothing in it is trusted, and the KEY checks everything again.
      FVSJ v1: "FVSJ" | 1 | lock length u16 LE | FVPL | prev txid 32 (internal order) | prev vout u32 LE |
               amount u64 LE | n_out u8 | n_out x (value u64 LE | script length u8 | script)
-     FVSR v1: "FVSR" | 1 | program, first 4 bytes | sequence u32 LE | locktime u32 LE | 9 x (entry u8 | sign u8: 0 is +, 1 is -) */
+     FVSR v1: "FVSR" | 1 | program, first 4 bytes | sequence u32 LE | locktime u32 LE | H x (entry u8 | sign u8: 0 is +, 1 is -)
+              H is 9 with pins, 8 with tags. The tags are not in it: the phone finds them again from the entries. */
 function jobBytes(fvpl, sp) {
   return cat(new TextEncoder().encode('FVSJ'), new Uint8Array([1, fvpl.length & 255, fvpl.length >> 8]), fvpl, sp.prev, u32le(sp.vout), u64le(sp.amount),
     new Uint8Array([sp.outputs.length]), ...sp.outputs.map(([v, s]) => cat(u64le(v), new Uint8Array([s.length]), s)));
@@ -405,6 +504,7 @@ function answerBytes(sp, sol) {
 }
 /* The answer against this phone's own spend: the vault, the time-lock rule, and the picks the nonce really gives. */
 function checkSearchAnswer(sp, b) {
+  const H = sp.lock.h, NUM = sp.lock.n;
   if (b.length !== 17 + 2 * H || new TextDecoder().decode(b.subarray(0, 4)) !== 'FVSR') throw new Error('Not a Favilla search answer');
   if (b[4] !== 1) throw new Error('A search answer of a newer version: update this page');
   if (!eq(b.subarray(5, 9), sp.lock.program.subarray(0, 4))) throw new Error('This answer is for another vault');
@@ -465,10 +565,15 @@ function readAnswer(b) {
   if (k !== b.length) throw new Error('trailing bytes'); return items;
 }
 function checkAndBuild(sp, sol, answer) {
-  const L = sp.lock, items = readAnswer(answer), z = digests(sp), problems = [];
-  if (items.length !== 1 + H * 5 + K) throw new Error('wrong number of items');
-  const p = picks(sol.map(x => x[0])); if (!p) throw new Error('pins not met'); const [idx, tags] = p;
-  const groups = []; let k = 1;
+  const L = sp.lock, items = readAnswer(answer), z = digests(sp), problems = [], H = L.h, K = L.tagged ? 0 : 4;
+  if (items.length !== 1 + H * 5 + (L.tagged ? TG : K)) throw new Error('wrong number of items');
+  let idx, tags, k = 1;
+  if (L.tagged) {
+    const ent = sol.map(x => x[0]); tags = tagsOf(sol); idx = tagRun(ent, tags); if (!idx) throw new Error('tags not met');
+    if (tagArrangements(ent, tags) > TCAP) throw new Error('this spend would leave a forger more than the cap of arrangements');
+    for (let g = 0; g < TG; g++) { const t = items[k++]; if (t.length !== 32 || !eq(ripemd160(t), L.coms[tags[g]])) problems.push('group ' + 'ABC'[g] + ': the tag is not this vault\'s'); }
+  } else { const p = picks(sol.map(x => x[0])); if (!p) throw new Error('pins not met'); [idx, tags] = p; }
+  const groups = [];
   for (let i = H - 1; i >= 0; i--) { const g = {}; if (i < K) g.tag = items[k++]; g.T = items[k++]; g.A = items[k++]; g.S = items[k++]; g.B = items[k++]; g.idx = items[k++]; groups[i] = g; }
   for (let i = 0; i < H; i++) {
     const g = groups[i], j = sol[i][0], z1 = z[i], z0 = z[i + 1];
@@ -486,4 +591,4 @@ function checkAndBuild(sp, sol, answer) {
   const vsize = Math.ceil((3 * base.length + tx.length) / 4), txid = hex(sha256d(base).reverse());
   return { tx, txid, vsize, problems };
 }
-if (typeof module !== 'undefined') module.exports = { readTx, urParts, UR_KEY_MAX, chooseFragments, bwEncode, crc32, cborBstr, hex, unhex, sha256, sha256d, ripemd160, hash160, segwitAddr, addrToSpk, urEncodeBytes, URCollector, bwDecode, parseLock, makeSpend, search, exactCheck, request, checkAndBuild, digests, filterTable, LT0, LTN, SEQBIT, N, jobBytes, readJob, answerBytes, checkSearchAnswer };
+if (typeof module !== 'undefined') module.exports = { tagSolve, tagRun, tagArrangements, TEV, readTx, urParts, UR_KEY_MAX, chooseFragments, bwEncode, crc32, cborBstr, hex, unhex, sha256, sha256d, ripemd160, hash160, segwitAddr, addrToSpk, urEncodeBytes, URCollector, bwDecode, parseLock, makeSpend, search, exactCheck, request, checkAndBuild, digests, filterTable, LT0, LTN, SEQBIT, N, jobBytes, readJob, answerBytes, checkSearchAnswer };

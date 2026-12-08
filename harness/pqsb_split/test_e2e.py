@@ -64,14 +64,16 @@ def payee(tag):
     return b'\x00\x14' + hashlib.sha256(tag).digest()[:20]          # any 20 bytes: a P2WPKH output
 
 
-for level in [int(x) for x in os.environ.get('PQV_LEVELS', '0 64').split()]:
-    print(f'level {level or "test (59 bytes at every position)"}')
+# 128 and 192: the lock with tags (0x80 in the level byte) at its test layout and at level 64
+for level in [int(x) for x in os.environ.get('PQV_LEVELS', '0 64 128 192').split()]:
+    tagged, bits = bool(level & 0x80), level & 0x7f
+    print(f'level {bits or "test (59 bytes at every position)"}, the lock with {"tags" if tagged else "pins"}')
     lockf = os.path.join(TMP, f'lock{level}.bin')
     host('export', SEED, 7, level, lockf)
     blob = open(lockf, 'rb').read()
     lock = phone.PublicLock(blob)
-    check(len(blob) == 76 + 79 * 27, f'the public lock is {len(blob)} bytes: commitments, key and coarse values only')
-    check(len(lock.script) == 1985, 'the phone rebuilds the 1,985-byte script and it matches the program')
+    check(len(blob) == 76 + lock.n * 27 and lock.n == (113 if tagged else 79), f'the public lock is {len(blob)} bytes: commitments, key and coarse values only')
+    check(len(lock.script) == (2686 if tagged else 1985), f'the phone rebuilds the {len(lock.script):,}-byte script and it matches the program')
 
     amount = 100_000
     dep = phone.deposit(lock.spk(), amount, 1, b'favilla pqv test funding %d' % level)   # the vault is output 1
@@ -86,12 +88,12 @@ for level in [int(x) for x in os.environ.get('PQV_LEVELS', '0 64').split()]:
         code, v1 = esp32(sp.request(sol, dep))
         check(code == 0 and v1 == req, 'the ESP32 proves the amount from the deposit and hands the G0 exactly v1')
         check(esp32(req)[0] == 2, 'a request without the deposit (v1): refused, "update the app"')
-        lie = phone.Spend(lock, prev, 1, amount - 1000, sp.outputs); lie.seq, lie.locktime = sp.seq, sp.locktime
+        lie = phone.Spend(lock, prev, 1, amount - 1000, sp.outputs); lie.seq, lie.locktime, lie.tags = sp.seq, sp.locktime, sp.tags
         check(esp32(lie.request(sol, dep))[0] == 5, 'a request whose amount is not the deposit\'s: refused')
         other = phone.deposit(payee(b'not the vault'), amount, 1, b'favilla pqv test funding %d' % level)
-        o = phone.Spend(lock, phone.txid_of(other), 1, amount, sp.outputs); o.seq, o.locktime = sp.seq, sp.locktime
+        o = phone.Spend(lock, phone.txid_of(other), 1, amount, sp.outputs); o.seq, o.locktime, o.tags = sp.seq, sp.locktime, sp.tags
         check(esp32(o.request(sol, other))[0] == 4, 'a deposit to another address: refused')
-        w = phone.Spend(lock, prev, 0, amount, sp.outputs); w.seq, w.locktime = sp.seq, sp.locktime
+        w = phone.Spend(lock, prev, 0, amount, sp.outputs); w.seq, w.locktime, w.tags = sp.seq, sp.locktime, sp.tags
         check(esp32(w.request(sol, dep))[0] == 4, 'the deposit\'s other output: refused')
         v2 = bytearray(sp.request(sol, dep)); v2[len(v2) - len(dep) + 10] ^= 1      # the deposit's own input
         check(esp32(bytes(v2))[0] == 3, 'a changed deposit transaction (another txid): refused')
@@ -110,19 +112,20 @@ for level in [int(x) for x in os.environ.get('PQV_LEVELS', '0 64').split()]:
     check(verify(lock.spk(), amount, tx) == 'ok', "Bitcoin Core's consensus library accepts the spend")
     vsize = -(-(3 * (len(tx) - 2 - sum(len(phone.varint(len(x))) + len(x) for x in items) - 1) + len(tx)) // 4)
     big = max(len(x) for x in items[:-1])
-    check(len(items) <= 100 and big <= 80 and len(items[-1]) <= 3600,
+    check(len(items) == (45 if tagged else 51) and len(items) <= 100 and big <= 80 and len(items[-1]) <= 3600,
           f'relay limits: {len(items)} items, the largest {big} bytes, script {len(items[-1])} bytes')
     print(f'  spend: about {vsize} vB')
 
     # the same witness paying one satoshi less: refused by the consensus library
-    sp2 = phone.Spend(lock, prev, 0, amount, [(98_939, payee(b'to'))]); sp2.seq, sp2.locktime = sp.seq, sp.locktime
+    sp2 = phone.Spend(lock, prev, 0, amount, [(98_939, payee(b'to'))]); sp2.seq, sp2.locktime, sp2.tags = sp.seq, sp.locktime, sp.tags
     tx2, _ = sp2.transaction(open(ansf, 'rb').read())
     check(verify(lock.spk(), amount, tx2).startswith('refused'), 'the same openings with one satoshi less are refused')
 
     # the KEY refuses
     rc, code, _ = host('check', SEED, 7, level, write('r.bin', sp2.request(sol)), write('blank.bin', b''))
     check(code == -4, 'a changed output: the positions no longer pass, refused')
-    bad = bytearray(req); bad[-2] = (sol[0][0] + 1) % 79
+    e0 = len(req) - 2 * lock.h - (3 if tagged else 0)             # where the entries start
+    bad = bytearray(req); bad[e0 + 2 * lock.h - 2] = (sol[-1][0] + 1) % lock.n
     rc, code, _ = host('check', SEED, 7, level, write('r.bin', bytes(bad)), write('blank.bin', b''))
     check(code in (-4, -5), 'another entry at a position: refused')
     bad = bytearray(req); bad[6] ^= 1
@@ -131,9 +134,39 @@ for level in [int(x) for x in os.environ.get('PQV_LEVELS', '0 64').split()]:
     bad = bytearray(req); bad[10] ^= 1
     rc, code, _ = host('check', SEED, 7, level, write('r.bin', bytes(bad)), write('blank.bin', b''))
     check(code == -2, 'another program: refused')
-    over = phone.Spend(lock, prev, 0, amount, [(amount + 1, payee(b'to'))]); over.seq, over.locktime = sp.seq, sp.locktime
+    over = phone.Spend(lock, prev, 0, amount, [(amount + 1, payee(b'to'))]); over.seq, over.locktime, over.tags = sp.seq, sp.locktime, sp.tags
     rc, code, _ = host('check', SEED, 7, level, write('r.bin', over.request(sol)), write('blank.bin', b''))
     check(code == -3, 'outputs above the amount: refused')
+    if tagged:
+        # the tags (8 Dec 2026): the KEY takes only the tags the joined numbers point at, and only a spend that
+        # leaves a forger no more than the cap of arrangements
+        for g in range(3):
+            bad = bytearray(req); bad[e0 + 2 * lock.h + g] = next(x for x in range(lock.n) if x not in sp.tags and all(x != j for j, _ in sol))
+            rc, code, _ = host('check', SEED, 7, level, write('r.bin', bytes(bad)), write('blank.bin', b''))
+            check(code == -5, f'another entry as the tag of group {"ABC"[g]}: refused')
+        bad = bytearray(req); bad[e0 + 2 * lock.h] = sol[0][0]
+        rc, code, _ = host('check', SEED, 7, level, write('r.bin', bytes(bad)), write('blank.bin', b''))
+        check(code == -5, 'the tag of an entry that is opened: refused')
+        bad = bytearray(req); bad[e0 + 2 * lock.h + 1] = bad[e0 + 2 * lock.h]
+        rc, code, _ = host('check', SEED, 7, level, write('r.bin', bytes(bad)), write('blank.bin', b''))
+        check(code == -5, 'one tag named twice: refused')
+        rc, code, _ = host('check', SEED, 7, level, write('r.bin', req[:-1]), write('blank.bin', b''))
+        check(code == -1, 'a request without its tags: refused')
+        if bits == 0:
+            # a spend whose tags fit but that leaves a forger two arrangements or more: the phone drops it, and
+            # a phone that did not would be refused by the KEY
+            wide = phone.Spend(lock, prev, 1, amount, [(97_000, payee(b'wide'))]); found = None
+            for lt in range(phone.LOCKTIME_START, phone.LOCKTIME_START + 20000):
+                wide.locktime = lt; z = wide.digests()
+                cand = [phone.candidates(lock, 2 * (z[i + 1] - z[i]) % phone.N, lock.D[i]) for i in range(lock.h)]
+                if not all(cand) or len({c[0][0] for c in cand}) != lock.h: continue
+                ent = [c[0][0] for c in cand]; tg = phone.tag_solve(ent)
+                if tg and phone.tag_arrangements(ent, tg, 6) > 1: found = ([c[0] for c in cand], tg); break
+            check(found is not None, 'found a spend that passes every position, has tags, and leaves more than one arrangement')
+            if found:
+                wide.tags = found[1]
+                rc, code, _ = host('check', SEED, 7, level, write('r.bin', wide.request(found[0])), write('blank.bin', b''))
+                check(code == -5, 'the KEY refuses it: more arrangements than the cap')
     # audit V1: a time-locked spend (the openings held for months while the record refuses any other spend)
     for name, seq, lt in [('a relative lock (sequence bit 31 clear, 65,535 blocks)', 0x0000FFFF, sp.locktime),
                           ('a locktime in 2106', sp.seq, 0xFFFF0000), ('locktime 0', sp.seq, 0),
@@ -157,11 +190,13 @@ for level in [int(x) for x in os.environ.get('PQV_LEVELS', '0 64').split()]:
         r = subprocess.run([GLUE, SEED, lockf, ansf, os.path.join(TMP, 'req.bin'), reqb], capture_output=True, text=True)
         for line in r.stdout.splitlines(): print('  ' + line.strip() if not line.startswith('  ') else line)
         check(r.returncode == 0, "the vault TEST image's command layer (records, refusals, paging)")
-    if level == 0:
+    if bits == 0:
         sp3 = phone.Spend(lock, prev, 0, amount, [(90_000, payee(b'thief'))])
         sol3, _ = sp3.search()
         rc, code, _ = host('check', SEED, 7, level, write('r3.bin', sp3.request(sol3)), recf)
         check(code == -6, 'a second, different spend of the same lock: refused at the check')
+        for name in ('ans3.bin', 'f1b.bin'):                          # left by an earlier level of this run
+            if os.path.exists(os.path.join(TMP, name)): os.remove(os.path.join(TMP, name))
         rc, code, _ = host('spend', SEED, 7, level, os.path.join(TMP, 'r3.bin'), recf, os.path.join(TMP, 'ans3.bin'))
         check(code == -6 and not os.path.exists(os.path.join(TMP, 'ans3.bin')), 'and refused at the reveal, nothing written')
         rc, code, _ = host('spend', SEED, 7, level, os.path.join(TMP, 'r3.bin'), write('fresh.bin', b''), os.path.join(TMP, 'ans3.bin'))
@@ -176,8 +211,13 @@ for level in [int(x) for x in os.environ.get('PQV_LEVELS', '0 64').split()]:
             sa, _ = a.search(start_seq=sq)
             b.seq, b.locktime = a.seq, a.locktime
             z = b.digests()
-            cand = [phone.candidates(lock, 2 * (z[i + 1] - z[i]) % phone.N, lock.D[i]) for i in range(phone.H)]
-            sb = phone.assign(cand) if all(cand) else None
+            cand = [phone.candidates(lock, 2 * (z[i + 1] - z[i]) % phone.N, lock.D[i]) for i in range(lock.h)]
+            sb = None
+            if all(cand):
+                if tagged:
+                    got = phone.tag_assign(cand)
+                    if got: sb, b.tags = got
+                else: sb = phone.assign(cand)
             if sb: break
             sq = (a.seq & 0x7fffffff) + 1
         ra, rb = a.request(sa), b.request(sb)

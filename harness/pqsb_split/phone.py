@@ -4,16 +4,23 @@
 51 bits of each secret. From those it builds the lock's script, searches for a transaction whose every position
 passes on the coarse values alone, sends the KEY a request (FVPS), and builds the spend from the KEY's answer (FVPW).
 
-Our own code, written from the PQSB paper and notes (github.com/EspressoSystems/PQSB, no licence stated: nothing is
-copied). The script layout, the predicate and the pins are theirs; the coarse search is ours.
+Our own code, written from the PQSB paper and notes (github.com/EspressoSystems/PQSB; MIT-licensed since 7 Dec 2026,
+nothing is copied). The script layouts, the predicate, the pins and the tags are theirs; the coarse search is ours.
+
+Two locks (8 Dec 2026): the lock with pins (79 commitments, 9 positions), and the lock with tags over groups that
+replaced it upstream (113 commitments, 8 positions, about 20 times fewer tries), named by its level with 0x80 set.
 """
 import bisect
 import hashlib
 import struct
 
 N = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
-NUM, H, K, P, CUTOFF = 79, 9, 4, 204, 120
-LAYOUTS = {0: (59,) * 9, 64: (58,) + (59,) * 8, 72: (57,) + (59,) * 8, 80: (56,) + (59,) * 8, 88: (55,) + (59,) * 8}
+NUM, H, K, P, CUTOFF = 79, 9, 4, 204, 120                # the lock with pins
+TAGS, TNUM, TH, TG, TCAP = 0x80, 113, 8, 3, 1            # the lock with tags: schedule AllBlCllllf, joins 422, cap 1
+TSCHED, TM = 'AllBlCllllf', (3, 2, 2)
+FIRST = {0: 59, 64: 58, 72: 57, 80: 56, 88: 55}
+LAYOUTS = {lv: (f,) + (59,) * 8 for lv, f in FIRST.items()}
+LAYOUTS.update({TAGS | lv: (f,) + (59,) * 7 for lv, f in FIRST.items()})
 LOCKTIME_START, LOCKTIME_COUNT = 500_000_000, 1 << 29     # times from 1985: always in the past
 SEQ_NO_RELATIVE = 0x80000000
 
@@ -29,13 +36,15 @@ class PublicLock:
         if blob[:4] != b'FVPL' or blob[4] != 1: raise ValueError('not an FVPL v1 lock')
         self.level, self.index = blob[5], struct.unpack('<I', blob[6:10])[0]
         self.program, self.pub = blob[10:42], blob[42:75]
-        if blob[75] != NUM: raise ValueError('unexpected number of commitments')
-        k = 76
-        self.coms = [blob[k + 20 * j:k + 20 * j + 20] for j in range(NUM)]; k += 20 * NUM
-        self.coarse = [int.from_bytes(blob[k + 7 * j:k + 7 * j + 7], 'big') for j in range(NUM)]; k += 7 * NUM
+        self.tagged, self.bits = bool(self.level & TAGS), self.level & 0x7f
+        self.n, self.h = (TNUM, TH) if self.tagged else (NUM, H)
+        if blob[75] != self.n: raise ValueError('unexpected number of commitments')
+        n, k = self.n, 76
+        self.coms = [blob[k + 20 * j:k + 20 * j + 20] for j in range(n)]; k += 20 * n
+        self.coarse = [int.from_bytes(blob[k + 7 * j:k + 7 * j + 7], 'big') for j in range(n)]; k += 7 * n
         if k != len(blob): raise ValueError('trailing bytes')
         self.D = LAYOUTS[self.level]
-        self.script, self.codes = script_of(self.coms, self.pub, self.D)
+        self.script, self.codes = (tag_script_of if self.tagged else script_of)(self.coms, self.pub, self.D)
         if sha256(self.script) != self.program: raise ValueError('the script does not match the program')
         # (t_lo offset v, entry, e): t_lo = d + v mod n for the interval of that entry and sign
         w = 1 << P
@@ -78,14 +87,153 @@ def script_of(coms, pub, D):
             if i: s += num(i) + b'\x93'
             s += b'\x7a'; pool -= 1; top = 1
             s += num(depth(('tag', i))) + b'\x7a\xa6\x88'; below.remove(('tag', i)); top = 0
+    return gates_and_key(s, pool, pub, D)
+
+
+def gates_and_key(s, pool, pub, D):
+    """The end of both scripts: the pool dropped, the gate of each position, the co-signature key."""
     s += b'\x6d' * (pool // 2) + b'\x75' * (pool % 2)
     codes = [0]
-    for i in range(H):
+    for i in range(len(D)):
         s += b'\x78' + num(3) + b'\x79\xad' + num(3) + b'\x79\x82' + num(D[i]) + b'\x88\x78\xad\xab'
         codes.append(len(s))
         s += b'\xad\xad'
     s += bytes([33]) + pub + b'\xac'
     return bytes(s), codes
+
+
+# ---------------------------------------------------------------- the lock with tags over groups (their rules)
+def tag_events():
+    """([type, group, copy, copies left above the pool, position] an event, the positions of each group's copies,
+    the event of each group's last lookup). 'T' checks a group's tag, 'l' is a lookup of the group on top, 'f' a
+    lookup with a number of its own."""
+    st, ev, pos, cp, last = [], [], 0, {}, {}
+    for i, c in enumerate(TSCHED):
+        if c in 'ABC':
+            g = 'ABC'.index(c); st += [(g, j) for j in range(TM[g])]; ev.append(('T', g, None, len(st), None))
+        elif c == 'l':
+            g, j = st.pop(); ev.append(('l', g, j, len(st), pos)); cp.setdefault(g, {})[j] = pos; last[g] = i; pos += 1
+        else:
+            ev.append(('f', None, None, len(st), pos)); pos += 1
+    return ev, {g: [cp[g][j] for j in range(TM[g])] for g in cp}, last
+
+
+def tag_join(g, w): return w[0] - w[1] + w[2] if TM[g] == 3 else abs(w[0] - w[1])
+
+
+def tag_script_of(coms, pub, D):
+    """SegWit PQSB's lock with tags over groups (their layout, docs/tags.md), and where each digest's code starts."""
+    ev, cp, _ = tag_events()
+    below = [('tag', g) for g in range(TG)]
+    for i in reversed(range(TH)): below += [('T', i), ('A', i), ('H', i), ('B', i), ('idx', i)]
+    pool, top = TNUM, 0
+    depth = lambda lb: top + pool + len(below) - 1 - below.index(lb)
+    s = bytearray()
+    for j in range(TNUM, 0, -1): s += bytes([20]) + coms[j - 1]
+    for typ, g, j, above, p in ev:
+        if typ == 'T':
+            for q in cp[g]: s += num(depth(('idx', q))) + b'\x7a'; below.remove(('idx', q)); top += 1
+            s += b'\x6f\x94\x94' if TM[g] == 3 else b'\x6e\x94\x90'; top += 1
+            s += b'\x7a'; pool -= 1
+            s += num(depth(('tag', g))) + b'\x7a\xa6\x88'; below.remove(('tag', g)); top -= 1
+        else:
+            if typ == 'f': s += num(depth(('idx', p))) + b'\x7a'; below.remove(('idx', p)); top += 1
+            s += b'\x7a'; pool -= 1
+            s += num(depth(('H', p))) + b'\x79\xa9\x88'; top -= 1
+    assert top == 0
+    return gates_and_key(s, pool, pub, D)
+
+
+def tag_run(entries, tags):
+    """The witness number of each position for these openings and these tags' entries, or None when an entry is not
+    in the pool when wanted or a group's joined number does not point at its tag. The KEY runs the same."""
+    ev, cp, last = tag_events()
+    pool, w, trank = list(range(TNUM)), [None] * TH, {}
+    for i, (typ, g, j, above, p) in enumerate(ev):
+        if typ == 'T':
+            if tags[g] not in pool: return None
+            trank[g] = (pool.index(tags[g]), above); pool.remove(tags[g])
+        else:
+            if entries[p] not in pool: return None
+            w[p] = pool.index(entries[p]) + above; pool.remove(entries[p])
+            if typ == 'l' and i == last[g]:
+                r, ab = trank[g]
+                if tag_join(g, [w[q] for q in cp[g]]) - ab != r: return None
+    return w
+
+
+def tag_solve(entries):
+    """The tags' entries for openings by position, the first that fit, or None. Each group's tag is an entry that
+    stays unopened; a choice is dropped as soon as a group's last lookup shows its joined number misses."""
+    ev, cp, last = tag_events()
+    opens = set(entries)
+
+    def go(i, pool, trank, w, tags):
+        if i == len(ev): return tags
+        typ, g, j, above, p = ev[i]
+        if typ == 'T':
+            for t in pool:
+                if t in opens: continue
+                p2 = list(pool); r = p2.index(t); p2.remove(t)
+                got = go(i + 1, p2, {**trank, g: (r, above)}, w, {**tags, g: t})
+                if got: return got
+            return None
+        o = entries[p]
+        if o not in pool: return None
+        w2 = list(w); w2[p] = pool.index(o) + above
+        p2 = list(pool); p2.remove(o)
+        if typ == 'l' and i == last[g]:
+            r, ab = trank[g]
+            if tag_join(g, [w2[q] for q in cp[g]]) - ab != r: return None
+        return go(i + 1, p2, trank, w2, tags)
+    got = go(0, list(range(TNUM)), {}, [None] * TH, {})
+    return [got[g] for g in range(TG)] if got else None
+
+
+def tag_arrangements(entries, tags, cap=TCAP):
+    """How many (order of the openings, aim of the tags) the script takes with only these to show, to cap + 1."""
+    ev, cp, last = tag_events()
+    found = 0
+
+    def go(i, pool, usedo, usedt, trank, w):
+        nonlocal found
+        if found > cap: return
+        if i == len(ev): found += 1; return
+        typ, g, j, above, p = ev[i]
+        if typ == 'T':
+            for t in tags:
+                if t in usedt or t not in pool: continue
+                p2 = list(pool); r = p2.index(t); p2.remove(t)
+                go(i + 1, p2, usedo, usedt | {t}, {**trank, g: (r, above)}, w)
+            return
+        for o in entries:
+            if o in usedo or o not in pool: continue
+            w2 = list(w); w2[p] = pool.index(o) + above
+            if typ == 'l' and i == last[g]:
+                r, ab = trank[g]
+                if tag_join(g, [w2[q] for q in cp[g]]) - ab != r: continue
+            p2 = list(pool); p2.remove(o)
+            go(i + 1, p2, usedo | {o}, usedt, trank, w2)
+    go(0, list(range(TNUM)), frozenset(), frozenset(), {}, [None] * TH)
+    return found
+
+
+def tag_assign(cand):
+    """One entry a position, all distinct, with tags that fit and no more than the cap of arrangements left:
+    ([(entry, e)], the tags' entries), or None."""
+    out = []
+    def go(i):
+        if i == TH:
+            ent = [j for j, _ in out]; tags = tag_solve(ent)
+            return tags if tags and tag_arrangements(ent, tags) <= TCAP else None
+        for j, e in cand[i]:
+            if all(j != x for x, _ in out):
+                out.append((j, e)); got = go(i + 1)
+                if got: return got
+                out.pop()
+        return None
+    tags = go(0)
+    return (list(out), tags) if tags else None
 
 
 # ---------------------------------------------------------------- the predicate on coarse values
@@ -200,7 +348,7 @@ class Spend:
     def __init__(self, lock, prev_txid, vout, amount, outputs):
         """prev_txid in internal byte order; outputs [(value, scriptPubKey)]."""
         self.lock, self.prev, self.vout, self.amount, self.outputs = lock, prev_txid, vout, amount, outputs
-        self.seq, self.locktime = SEQ_NO_RELATIVE | 1, LOCKTIME_START
+        self.seq, self.locktime, self.tags = SEQ_NO_RELATIVE | 1, LOCKTIME_START, None   # tags: the tags' entries, with a lock with tags
 
     def outs(self): return b''.join(struct.pack('<q', v) + varint(len(s)) + s for v, s in self.outputs)
 
@@ -218,7 +366,7 @@ class Spend:
     def search(self, limit=None, start_seq=1, step=1):
         """Find a transaction that passes on coarse values: sets seq and locktime, returns ([(entry, e)], tries)."""
         lock, tries = self.lock, 0
-        f = min(range(H), key=lambda i: lock.D[i])               # the strictest position first
+        f = min(range(lock.h), key=lambda i: lock.D[i])               # the strictest position first
         for sq in range(start_seq, 1 << 31, step):              # step > 1: one share of a parallel search
             self.seq = SEQ_NO_RELATIVE | sq
             h1 = hashlib.sha256(self.preimage_head(lock.codes[f]))
@@ -231,10 +379,14 @@ class Spend:
                 if candidates(lock, 2 * (z0 - z1) % N, lock.D[f]):
                     self.locktime = lt
                     z = self.digests()
-                    cand = [candidates(lock, 2 * (z[i + 1] - z[i]) % N, lock.D[i]) for i in range(H)]
+                    cand = [candidates(lock, 2 * (z[i + 1] - z[i]) % N, lock.D[i]) for i in range(lock.h)]
                     if all(cand):
-                        sol = assign(cand)
-                        if sol: return sol, tries
+                        if lock.tagged:
+                            got = tag_assign(cand)
+                            if got: self.tags = got[1]; return got[0], tries
+                        else:
+                            sol = assign(cand)
+                            if sol: return sol, tries
                 if limit and tries >= limit: return None, tries
 
     def request(self, sol, prev_tx=None):
@@ -244,6 +396,7 @@ class Spend:
         b += self.prev + struct.pack('<IqII', self.vout, self.amount, self.seq, self.locktime)
         b += bytes([len(self.outputs)]) + b''.join(struct.pack('<q', v) + bytes([len(s)]) + s for v, s in self.outputs)
         b += b''.join(bytes([j, 0 if e == 1 else 1]) for j, e in sol)
+        if self.lock.tagged: b += bytes(self.tags)
         if prev_tx is not None:
             if txid_of(prev_tx) != self.prev: raise ValueError('the deposit transaction is not the one spent')
             b += struct.pack('<H', len(prev_tx)) + prev_tx

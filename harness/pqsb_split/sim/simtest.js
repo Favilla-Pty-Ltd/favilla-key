@@ -1,6 +1,7 @@
 // The KEY's code in the browser build against the KEY's code on the host (../vectors.json, made by host_pqv):
 // the same public lock and the same openings, byte for byte, from the same words.
-const fs = require('fs'); const V = require('../vectors.json');
+const fs = require('fs'); const V = require(process.argv[2] || '../vectors.json');   // node simtest.js ../vectors_tags.json: the lock with tags (V2)
+V.level = V.level_byte !== undefined ? V.level_byte : V.level;
 const hex = b => Buffer.from(b).toString('hex'), unhex = h => Uint8Array.from(Buffer.from(h, 'hex'));
 let bad = 0; const ok = (c, m) => { console.log((c ? '  ok   ' : '  FAIL ') + m); if (!c) bad++; };
 (async () => {
@@ -20,5 +21,6 @@ let bad = 0; const ok = (c, m) => { console.log((c ? '  ok   ' : '  FAIL ') + m)
   ok(n < 0, 'a changed request is refused (' + n + ')');
   n = x.sim_export(3, 81); ok(n < 0, 'an unknown level is refused (' + n + ')');
   n = x.sim_export(3, 88); ok(n === 4 + 1 + 1 + 4 + 32 + 33 + 1 + 79 * 27, 'a level 88 lock is made');
+  n = x.sim_export(3, 0x80 | 88); ok(n === 4 + 1 + 1 + 4 + 32 + 33 + 1 + 113 * 27, 'a level 88 lock with tags (V2) is made: 113 commitments');
   console.log(bad ? bad + ' FAILED' : 'SIM PASSED'); process.exit(bad ? 1 : 0);
 })();

@@ -44,8 +44,11 @@ static size_t pqv_req_v1_len(const uint8_t *p, size_t n) {
     if (sl > 34 || n - k < sl) return 0;
     k += sl;
   }
-  if (n - k < 18) return 0;                              /* nine positions: entry and sign */
-  return k + 18;
+  /* an entry and a sign a position: nine with pins; with tags (level byte 0x80 set, 8 Dec 2026) eight, then
+   * the three tags' entries */
+  const size_t tail = (p[5] & 0x80) ? 16 + 3 : 18;
+  if (n - k < tail) return 0;
+  return k + tail;
 }
 
 /* Checks FVPS v2 in p[0..n) and on success rewrites it as v1 in place: *v1_len its length.
