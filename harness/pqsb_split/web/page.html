@@ -232,6 +232,17 @@ h1{font-weight:700;letter-spacing:-.025em}
 .txrow .top{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
 .txrow .amt{margin:0;font-weight:600;font-variant-numeric:tabular-nums}
 .txrow .amt.in{color:var(--green)}
+.testtag{font:600 10px Archivo,sans-serif;letter-spacing:.18em;color:var(--brass);border:1px solid rgba(201,164,92,.5);border-radius:999px;padding:3px 8px 3px 9px;flex:none}
+.tabs{position:relative}
+.tabs .pill{position:absolute;top:6px;bottom:6px;left:6px;width:calc((100% - 24px)/4);border-radius:12px;background:rgba(201,164,92,.14);transition:transform .32s cubic-bezier(.2,.8,.2,1);pointer-events:none}
+.tab{position:relative;transition:color .2s}
+.tab.on{background:none}
+.vbody.fromR{animation:slideR .3s cubic-bezier(.2,.8,.2,1) both}.vbody.fromL{animation:slideL .3s cubic-bezier(.2,.8,.2,1) both}
+@keyframes slideR{from{opacity:0;transform:translateX(34px)}}@keyframes slideL{from{opacity:0;transform:translateX(-34px)}}
+/* receive: the code small enough to sit on the first screen; a tap copies the address */
+.rcv{text-align:center}
+.rcv .qr{width:min(210px,max(130px,calc(100dvh - 430px)));padding:10px;margin:2px auto 12px;cursor:copy}
+.rcv .mono{cursor:copy}
 /* one solid action a screen; a second action is the same size, outlined */
 .btn.alt{background:linear-gradient(180deg,rgba(255,255,255,.045),rgba(255,255,255,0) 42%),var(--card);color:var(--brass);border:1.5px solid rgba(201,164,92,.75);box-shadow:inset 0 1px 0 rgba(255,255,255,.05);padding:14.5px 16px;margin-top:4px}
 main.enter .btn.alt::after{display:none}
@@ -253,7 +264,7 @@ footer a{color:var(--brass);text-decoration:none}
 
 @media(prefers-reduced-motion:reduce){main.enter .btn::after,.media.live::after{animation:none;display:none}}
 
-@media(prefers-reduced-motion:reduce){.readpill.busy svg{animation:none}main.enter>*,main.enter .qr,.sheet,.sheet .in,main.showhelp .help{animation:none}.symw.loaded .sym,.chip.ok::before,.meter i::after{animation:none}.symw.busy::before{animation-duration:4s}.tick circle,.tick path{animation:none;stroke-dashoffset:0}}
+@media(prefers-reduced-motion:reduce){.readpill.busy svg,.vbody.fromR,.vbody.fromL{animation:none}.tabs .pill{transition:none}main.enter>*,main.enter .qr,.sheet,.sheet .in,main.showhelp .help{animation:none}.symw.loaded .sym,.chip.ok::before,.meter i::after{animation:none}.symw.busy::before{animation-duration:4s}.tick circle,.tick path{animation:none;stroke-dashoffset:0}}
 
 .full{position:fixed;inset:0;background:#fff;z-index:30;display:grid;place-items:center;cursor:zoom-out}
 .full img{width:min(94vw,88vh);height:auto;aspect-ratio:1/1;image-rendering:pixelated}
@@ -275,7 +286,7 @@ footer{color:#6f685e;font-size:12px;margin-top:24px;text-align:center}
 <symbol id="icoGear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol></svg>
 
 <div class="col">
-  <div class="bar"><a class="home" id="homeLink" href="https://favillakey.io/" aria-label="Favilla KEY home"><svg class="ember" viewBox="0 0 100 100" shape-rendering="crispEdges" aria-hidden="true"><rect x="7" y="7" width="14" height="14" fill="#1B1712" style="--d:0ms"/><rect x="25" y="7" width="14" height="14" fill="#2E261A" style="--d:210ms"/><rect x="43" y="7" width="14" height="14" fill="#5C4A2C" style="--d:0ms"/><rect x="61" y="7" width="14" height="14" fill="#2E261A" style="--d:210ms"/><rect x="79" y="7" width="14" height="14" fill="#1B1712" style="--d:0ms"/><rect x="7" y="25" width="14" height="14" fill="#2E261A" style="--d:70ms"/><rect x="25" y="25" width="14" height="14" fill="#7A6238" style="--d:280ms"/><rect x="43" y="25" width="14" height="14" fill="#C9A45C" style="--d:70ms"/><rect x="61" y="25" width="14" height="14" fill="#7A6238" style="--d:280ms"/><rect x="79" y="25" width="14" height="14" fill="#2E261A" style="--d:70ms"/><rect x="7" y="43" width="14" height="14" fill="#5C4A2C" style="--d:140ms"/><rect x="25" y="43" width="14" height="14" fill="#C9A45C" style="--d:350ms"/><rect x="43" y="43" width="14" height="14" fill="#F4F2EE" style="--d:140ms"/><rect x="61" y="43" width="14" height="14" fill="#C9A45C" style="--d:350ms"/><rect x="79" y="43" width="14" height="14" fill="#5C4A2C" style="--d:140ms"/><rect x="7" y="61" width="14" height="14" fill="#2E261A" style="--d:210ms"/><rect x="25" y="61" width="14" height="14" fill="#7A6238" style="--d:0ms"/><rect x="43" y="61" width="14" height="14" fill="#C9A45C" style="--d:210ms"/><rect x="61" y="61" width="14" height="14" fill="#7A6238" style="--d:0ms"/><rect x="79" y="61" width="14" height="14" fill="#2E261A" style="--d:210ms"/><rect x="7" y="79" width="14" height="14" fill="#1B1712" style="--d:280ms"/><rect x="25" y="79" width="14" height="14" fill="#2E261A" style="--d:70ms"/><rect x="43" y="79" width="14" height="14" fill="#5C4A2C" style="--d:280ms"/><rect x="61" y="79" width="14" height="14" fill="#2E261A" style="--d:70ms"/><rect x="79" y="79" width="14" height="14" fill="#1B1712" style="--d:280ms"/></svg></a><button class="back" id="back" hidden>‹ Vaults</button><div class="word" id="word">FAVILLA <span>QUANTUM VAULT</span></div><button class="gear helpb" id="helpBtn" aria-label="Explain this screen" hidden>?</button><button class="gear" id="settingsBtn" aria-label="Settings"><svg class="ico" style="width:22px;height:22px"><use href="#icoGear"/></svg></button></div>
+  <div class="bar"><a class="home" id="homeLink" href="https://favillakey.io/" aria-label="Favilla KEY home"><svg class="ember" viewBox="0 0 100 100" shape-rendering="crispEdges" aria-hidden="true"><rect x="7" y="7" width="14" height="14" fill="#1B1712" style="--d:0ms"/><rect x="25" y="7" width="14" height="14" fill="#2E261A" style="--d:210ms"/><rect x="43" y="7" width="14" height="14" fill="#5C4A2C" style="--d:0ms"/><rect x="61" y="7" width="14" height="14" fill="#2E261A" style="--d:210ms"/><rect x="79" y="7" width="14" height="14" fill="#1B1712" style="--d:0ms"/><rect x="7" y="25" width="14" height="14" fill="#2E261A" style="--d:70ms"/><rect x="25" y="25" width="14" height="14" fill="#7A6238" style="--d:280ms"/><rect x="43" y="25" width="14" height="14" fill="#C9A45C" style="--d:70ms"/><rect x="61" y="25" width="14" height="14" fill="#7A6238" style="--d:280ms"/><rect x="79" y="25" width="14" height="14" fill="#2E261A" style="--d:70ms"/><rect x="7" y="43" width="14" height="14" fill="#5C4A2C" style="--d:140ms"/><rect x="25" y="43" width="14" height="14" fill="#C9A45C" style="--d:350ms"/><rect x="43" y="43" width="14" height="14" fill="#F4F2EE" style="--d:140ms"/><rect x="61" y="43" width="14" height="14" fill="#C9A45C" style="--d:350ms"/><rect x="79" y="43" width="14" height="14" fill="#5C4A2C" style="--d:140ms"/><rect x="7" y="61" width="14" height="14" fill="#2E261A" style="--d:210ms"/><rect x="25" y="61" width="14" height="14" fill="#7A6238" style="--d:0ms"/><rect x="43" y="61" width="14" height="14" fill="#C9A45C" style="--d:210ms"/><rect x="61" y="61" width="14" height="14" fill="#7A6238" style="--d:0ms"/><rect x="79" y="61" width="14" height="14" fill="#2E261A" style="--d:210ms"/><rect x="7" y="79" width="14" height="14" fill="#1B1712" style="--d:280ms"/><rect x="25" y="79" width="14" height="14" fill="#2E261A" style="--d:70ms"/><rect x="43" y="79" width="14" height="14" fill="#5C4A2C" style="--d:280ms"/><rect x="61" y="79" width="14" height="14" fill="#2E261A" style="--d:70ms"/><rect x="79" y="79" width="14" height="14" fill="#1B1712" style="--d:280ms"/></svg></a><button class="back" id="back" hidden>‹ Vaults</button><div class="word" id="word">FAVILLA <span>QUANTUM VAULT</span></div><span class="testtag" id="testTag" title="A test build, not reviewed yet. Small amounts only.">TEST</span><button class="gear helpb" id="helpBtn" aria-label="Explain this screen" hidden>?</button><button class="gear" id="settingsBtn" aria-label="Settings"><svg class="ico" style="width:22px;height:22px"><use href="#icoGear"/></svg></button></div>
   <main id="main"></main>
   <footer><a href="https://favillakey.io/">favillakey.io</a> &nbsp;·&nbsp; Test build. Small amounts only.</footer>
 </div>
@@ -390,12 +401,13 @@ function countUp(m) { if (calm()) return;
     requestAnimationFrame(step); } }
 const EMBER = '<svg class="ember" viewBox="0 0 100 100" shape-rendering="crispEdges" aria-hidden="true"><rect x="7" y="7" width="14" height="14" fill="#1B1712" style="--d:0ms"/><rect x="25" y="7" width="14" height="14" fill="#2E261A" style="--d:210ms"/><rect x="43" y="7" width="14" height="14" fill="#5C4A2C" style="--d:0ms"/><rect x="61" y="7" width="14" height="14" fill="#2E261A" style="--d:210ms"/><rect x="79" y="7" width="14" height="14" fill="#1B1712" style="--d:0ms"/><rect x="7" y="25" width="14" height="14" fill="#2E261A" style="--d:70ms"/><rect x="25" y="25" width="14" height="14" fill="#7A6238" style="--d:280ms"/><rect x="43" y="25" width="14" height="14" fill="#C9A45C" style="--d:70ms"/><rect x="61" y="25" width="14" height="14" fill="#7A6238" style="--d:280ms"/><rect x="79" y="25" width="14" height="14" fill="#2E261A" style="--d:70ms"/><rect x="7" y="43" width="14" height="14" fill="#5C4A2C" style="--d:140ms"/><rect x="25" y="43" width="14" height="14" fill="#C9A45C" style="--d:350ms"/><rect x="43" y="43" width="14" height="14" fill="#F4F2EE" style="--d:140ms"/><rect x="61" y="43" width="14" height="14" fill="#C9A45C" style="--d:350ms"/><rect x="79" y="43" width="14" height="14" fill="#5C4A2C" style="--d:140ms"/><rect x="7" y="61" width="14" height="14" fill="#2E261A" style="--d:210ms"/><rect x="25" y="61" width="14" height="14" fill="#7A6238" style="--d:0ms"/><rect x="43" y="61" width="14" height="14" fill="#C9A45C" style="--d:210ms"/><rect x="61" y="61" width="14" height="14" fill="#7A6238" style="--d:0ms"/><rect x="79" y="61" width="14" height="14" fill="#2E261A" style="--d:210ms"/><rect x="7" y="79" width="14" height="14" fill="#1B1712" style="--d:280ms"/><rect x="25" y="79" width="14" height="14" fill="#2E261A" style="--d:70ms"/><rect x="43" y="79" width="14" height="14" fill="#5C4A2C" style="--d:280ms"/><rect x="61" y="79" width="14" height="14" fill="#2E261A" style="--d:70ms"/><rect x="79" y="79" width="14" height="14" fill="#1B1712" style="--d:280ms"/></svg>';
 const buzz = n => { try { if (navigator.vibrate) navigator.vibrate(n); } catch (e) {} };
+const viewSig = m => screen + '|' + [...m.querySelectorAll('[id]')].map(e => e.id).join(',');
 function render() {
   const m = $('main'); m.innerHTML = ''; window.scrollTo(0, 0);
   $('back').hidden = screen === 'home'; $('word').hidden = screen !== 'home';
   if (screen === 'home') pageHome(m); else if (screen === 'pc') pagePc(m); else if (screen === 'sim') pageSim(m); else pageVault(m);
   m.classList.toggle('showhelp', showHelp); $('helpBtn').hidden = !m.querySelector('.help'); $('helpBtn').classList.toggle('on', showHelp);
-  const view = screen + '|' + [...m.querySelectorAll('[id]')].map(e => e.id).join(',');
+  const view = viewSig(m);
   if (view !== lastView) { lastView = view; m.classList.remove('enter'); void m.offsetWidth; m.classList.add('enter'); countUp(m); }
 }
 function pageHome(m) {
@@ -429,21 +441,36 @@ async function readVault(quiet) {
       spentAsked[k] = 0; await checkSpent(k); } }
   if (p()) { p().classList.remove('busy'); p().lastChild.textContent = readText(); }
 }
+const TABS = ['history', 'receive', 'send', 'coins'];
+const tabNow = () => { const k = key(); return current && current.vault === k ? 'send' : vtab || (store.deps[k] ? 'send' : 'receive'); };
 function pageVault(m) {
   const k = key(), sp = store.spends[k], d = store.deps[k], [st, kind] = vaultState(k), job = store.jobs[k], here = !!(current && current.vault === k);
   const head = el('div', 'vhead');
   const sw = el('div', 'symw ' + (st === 'SPENT' ? 'spent' : here || (job && !sp) ? 'busy' : st === 'LOADED' ? 'loaded' : '')); sw.append(symbol('big', sw.classList.contains('busy') ? 2.4 : 1));
-  const ch = chip(st, kind); ch.id = 'vChip'; head.append(sw, el('p', 'strong', `Vault ${lock.index} · level ${lock.level} · TEST`), ch);
+  const ch = chip(st, kind); ch.id = 'vChip'; head.append(sw, el('p', 'strong', `Vault ${lock.index} · level ${lock.level}`), ch);
   const amount = d && st !== 'SPENT' ? d.amount : 0, bal = el('p', 'bal' + (amount ? '' : ' none')), n = el('span', '', (amount / 1e8).toFixed(8));
   if (amount) { n.dataset.count = amount; n.dataset.bare = '1'; } bal.append(n, ' ', el('span', 'unit', 'BTC'));
   const rp = el('button', 'readpill'); rp.id = 'vRead'; rp.innerHTML = '<svg><use href="#icoRead"/></svg>'; rp.append(el('span', '', readText())); rp.onclick = () => readVault(false);
-  m.append(head, bal, small(sats(amount)), rp, card(caps('Test'), small('Not reviewed yet. Keep amounts small.')));
-  const tab = here ? 'send' : vtab || (d ? 'send' : 'receive'), tabs = card(); tabs.classList.add('tabs');
+  m.append(head, bal, small(sats(amount)), rp);
+  const tab = tabNow(), tabs = card(), pill = el('i', 'pill'); tabs.classList.add('tabs'); tabs.id = 'vTabs'; pill.style.transform = `translateX(calc(${TABS.indexOf(tab)} * (100% + 4px)))`; tabs.append(pill);
   for (const [id, sym, text] of [['history', 'icoHist', 'History'], ['receive', 'icoIn', 'Receive'], ['send', 'icoOut', 'Send'], ['coins', 'icoCoins', 'Coins']]) {
-    const b = el('button', 'tab' + (tab === id ? ' on' : '')); b.id = 'tab' + text; b.innerHTML = `<svg><use href="#${sym}"/></svg>`; b.append(el('span', '', text));
-    b.disabled = here && id !== 'send'; b.onclick = () => { vtab = id; render(); }; tabs.append(b); }
-  m.append(tabs);
+    const b = el('button', 'tab' + (tab === id ? ' on' : '')); b.id = 'tab' + text; b.dataset.tab = id; b.innerHTML = `<svg><use href="#${sym}"/></svg>`; b.append(el('span', '', text));
+    b.disabled = here && id !== 'send'; b.onclick = () => showTab(id); tabs.append(b); }
+  const body = el('div', 'vbody'); m.append(tabs, body);
   if (d && !(sp && sp.sent) && !d.spentBy) checkSpent(k);
+  vaultBody(body, tab);
+}
+/* a tab changes what is under the tabs, in place: the head stays, the marker slides to the tab, its page slides in */
+function showTab(id) {
+  const m = $('main'), old = m.querySelector('.vbody'), tabs = $('vTabs'), was = tabNow(); if (current && current.vault === key()) return;
+  vtab = id; if (!old || !tabs) return render(); if (was === id) return;
+  for (const b of tabs.querySelectorAll('.tab')) b.classList.toggle('on', b.dataset.tab === id);
+  tabs.querySelector('.pill').style.transform = `translateX(calc(${TABS.indexOf(id)} * (100% + 4px)))`;
+  const body = el('div', 'vbody ' + (TABS.indexOf(id) > TABS.indexOf(was) ? 'fromR' : 'fromL')); old.replaceWith(body); vaultBody(body, id);
+  $('helpBtn').hidden = !m.querySelector('.help'); lastView = viewSig(m);
+}
+function vaultBody(m, tab) {
+  const k = key(), sp = store.spends[k], d = store.deps[k], st = vaultState(k)[0], job = store.jobs[k];
   if (tab === 'history') return pageHistory(m, d, sp);
   if (tab === 'coins') return pageCoins(m, d, st);
   if (tab === 'receive') return d ? m.append(card(strong('This vault has had its deposit'), small('One deposit a vault. For another, make the next vault.'), help('A vault takes one deposit and opens once, so its address is not shown again. For another deposit, make the next vault on the KEY: Bitcoin > Wallets > Single-sig > Quantum vault > Show a vault, the next number, and add it here.'))) : pageReceive(m);
@@ -451,9 +478,9 @@ function pageVault(m) {
   if (d && d.spentBy) return pageSpentElsewhere(m, d);
   if (sp && sp.answered) return pageReady(m, sp);
   if (sp) return pageRequest(m, sp);
-  if (here) return pageSearching(m);
+  if (current && current.vault === k) return pageSearching(m);
   if (job) return pageComputer(m, job);
-  if (!d) return m.append(card(strong('Nothing to send yet'), small('Pay into the vault first.'), link('Receive', () => { vtab = 'receive'; render(); }, 'goReceive')));
+  if (!d) return m.append(card(strong('Nothing to send yet'), small('Pay into the vault first.'), link('Receive', () => showTab('receive'), 'goReceive')));
   return pageSend(m, d);
 }
 function txRow(label, amount, id, note, cls) {
@@ -478,11 +505,11 @@ function pageCoins(m, d, st) {
 /* receive: the address until a deposit is seen */
 function pageReceive(m) {
   const q = qrcode(0, 'M'); q.addData('bitcoin:' + lock.address.toUpperCase()); q.make();
-  const qr = el('div', 'qr'); qr.innerHTML = q.createImgTag(5, 8); qr.onclick = () => full(qr.querySelector('img').outerHTML, 'Vault ' + lock.index);
-  const a = el('p', 'mono', lock.address); a.id = 'vAddr';
-  m.append(qr, card(caps('Pay into it once'), a, small('One payment only. Check the address on the KEY.'), help('One payment, the whole amount at once. A vault opens once: a second coin sent here can never be spent through the KEY. Check the address against the KEY\'s screen.'), link('Copy the address', () => copy(lock.address, 'Address copied')), link('Copy the public lock (for the proof)', () => copy(store.vaults[key()], 'Public lock copied'))));
+  const qr = el('div', 'qr'); qr.id = 'vQr'; qr.innerHTML = q.createImgTag(5, 8); qr.setAttribute('role', 'button'); qr.setAttribute('aria-label', 'Copy the address');
+  const a = el('p', 'mono', lock.address); a.id = 'vAddr'; qr.onclick = a.onclick = () => { copy(lock.address, 'Address copied'); buzz(12); };
+  const rc = card(qr, a, small('Tap to copy. One payment only.'), help('One payment, the whole amount at once. A vault opens once: a second coin sent here can never be spent through the KEY. Check the address against the KEY\'s screen.'), link('Copy the public lock (for the proof)', () => copy(store.vaults[key()], 'Public lock copied'))); rc.classList.add('rcv'); m.append(rc);
   const msgP = msg('depMsg');
-  m.append(btn('Check for the deposit', findDeposit, 'depFind'), msgP);
+  m.append(btn('Check for the deposit', () => findDeposit(false), 'depFind'), msgP);
   const man = el('div'); man.hidden = true; man.id = 'depManual';
   const tf = field('fTxid', 'Deposit transaction id', (t, err) => { if (err) return setMsg($('depMsg'), 'bad', err); const h = /[0-9a-f]{64}/i.exec(t || ''); if (!h) return setMsg($('depMsg'), 'bad', 'No transaction id in that.'); ti.value = h[0].toLowerCase(); }, 'Scan the transaction id'), ti = tf.querySelector('input');
   const tr = el('textarea'); tr.id = 'fRaw'; tr.placeholder = 'Raw transaction (hex). Leave empty to fetch it by its id'; tr.spellcheck = false; tr.style.marginTop = '8px';

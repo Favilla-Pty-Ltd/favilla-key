@@ -16,9 +16,12 @@ const { chromium } = require('playwright'); const t = require('./tlib.js'); cons
     t.ok(!bad.length, name + (bad.length ? ': ' + bad.join('; ') : `: ${r.btn.length} button(s), ${r.tile.length + r.choice.length} row(s), all in line`)); };
   try {
   await look('home'); await p.click('#addVault'); await look('scanner'); await p.reload();
-  await t.addVault(p, V.fvpl_hex); await look('vault ready'); await p.click('#depByHand').catch(() => {}); await look('vault by hand');
+  await t.addVault(p, V.fvpl_hex); await look('vault ready');
+  t.ok(await p.evaluate(() => { const r = document.getElementById('vQr').getBoundingClientRect(); return r.bottom <= innerHeight && r.width >= 130 && Math.abs(r.width - r.height) < 2; }) && await p.isVisible('#testTag') && !(await p.textContent('main')).includes('Not reviewed yet'), 'the receive code is square and whole on the first screen; TEST is a small tag in the bar'); await p.click('#depByHand').catch(() => {}); await look('vault by hand');
   await t.depositByHand(p, '', V.funding.tx_hex); await look('vault loaded');
+  await p.evaluate(() => { document.getElementById('vChip').dataset.same = '1'; });
   for (const [tab, has] of [['History', '#histIn'], ['Coins', '#coin0'], ['Receive', null], ['Send', '#payAddr']]) { await p.click('#tab' + tab); if (has) await p.waitForSelector(has); await look('vault tab ' + tab); }
+  t.ok(await p.evaluate(() => document.getElementById('vChip').dataset.same === '1' && document.querySelector('#tabSend').classList.contains('on')), 'a tab changes the page in place: the head is not drawn again');
   await p.waitForTimeout(900);   // the balance runs up to its figure
   t.ok((await p.textContent('.bal')) === '0.00100000 BTC' && (await p.textContent('main')).includes('100,000 sats'), 'the balance as the app shows it, in BTC and in sats');
   await t.payment(p, { pay: a0, btc: '0.0006', change: a1, rate: 1 }); await look('send filled');
