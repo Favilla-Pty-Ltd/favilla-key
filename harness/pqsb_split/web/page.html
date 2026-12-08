@@ -1043,6 +1043,9 @@ function reader() {
       const [g, n] = col.progress(); if (n) { $('scMeter').style.width = (100 * g / n) + '%'; scannerMsg('', `${g} of ${n} parts`); } return !!col.done; },
     progress: () => col.progress() };
 }
+/* Pasted code text, a part each: a part starts at its own UR:BYTES/, so the text is read the same with its line
+   breaks lost (some apps join the lines on a paste) or with breaks added in the middle of a part (a wrapped message). */
+const urLines = t => /ur:bytes\//i.test(t) ? t.replace(/\s+/g, '').split(/(?=ur:bytes\/)/i) : t.split(/\s+/);
 function got(text) {                           // a text from any source: a part of a moving code, or a single code
   if (!scan_) return true;
   if (scan_.single) { const o = scan_; o.live = false; if (o.stream) o.stream.getTracks().forEach(t => t.stop()); closeScanner(); o.done(text); return true; }
@@ -1052,7 +1055,7 @@ function got(text) {                           // a text from any source: a part
   return false;
 }
 $('scRead').onclick = () => { if (!scan_) return; const t = $('scText').value; if (scan_.single) return got(t.trim());
-  scan_.rd = reader(); for (const line of t.split(/\s+/)) if (line && scan_ && got(line)) return;
+  scan_.rd = reader(); for (const line of urLines(t)) if (line && scan_ && got(line)) return;
   if (scan_) { const [g, n] = scan_.rd.progress(); scannerMsg('bad', n ? `${g} of ${n} parts: the rest are missing.` : (scan_.rd.err || 'No Favilla code in that text.')); } };
 $('scCam').onclick = async () => {
   if (!scan_) return; const box = $('scBox');
@@ -1071,7 +1074,7 @@ $('scCam').onclick = async () => {
 };
 $('scFile').onchange = async e => {
   const files = [...e.target.files]; e.target.value = ''; if (!scan_ || !files.length) return; const me = scan_, box = $('scBox');
-  if (me.rd) for (const line of $('scText').value.split(/\s+/)) if (line) me.rd.feed(line);     // parts read before are kept
+  if (me.rd) for (const line of urLines($('scText').value)) if (line) me.rd.feed(line);     // parts read before are kept
   try {
     for (const f of files) {
       if (scan_ !== me) return;

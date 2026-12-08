@@ -16,6 +16,10 @@ const { chromium } = require('playwright'); const t = require('./tlib.js'); cons
     t.ok(!bad.length, name + (bad.length ? ': ' + bad.join('; ') : `: ${r.btn.length} button(s), ${r.tile.length + r.choice.length} row(s), all in line`)); };
   try {
   await look('home'); await p.click('#addVault'); await look('scanner'); await p.reload();
+  // pasted code text with its line breaks lost, and with breaks in the middle of a part: read the same
+  for (const [how, f] of [['joined into one line', x => x.join('')], ['wrapped at 40 letters', x => x.join('\n').replace(/(.{40})/g, '$1\n')]]) {
+    await p.click('#addVault'); await t.scanText(p, f(t.multipart(C.unhex(V.fvpl_hex)))); const okk = await p.waitForSelector('#vChip', { timeout: 8000 }).then(() => true, () => false);
+    t.ok(okk, 'pasted code text, ' + how + ': the vault is read'); await p.evaluate(() => { localStorage.clear(); }); await p.reload(); }
   await t.addVault(p, V.fvpl_hex); await look('vault ready');
   t.ok(await p.evaluate(() => { const r = document.getElementById('vQr').getBoundingClientRect(); return r.bottom <= innerHeight && r.width >= 130 && Math.abs(r.width - r.height) < 2; }) && await p.isVisible('#testTag') && !(await p.textContent('main')).includes('Not reviewed yet'), 'the receive code is square and whole on the first screen; TEST is a small tag in the bar'); await p.click('#depByHand').catch(() => {}); await look('vault by hand');
   await t.depositByHand(p, '', V.funding.tx_hex); await look('vault loaded');
