@@ -1045,7 +1045,20 @@ function reader() {
 }
 /* Pasted code text, a part each: a part starts at its own UR:BYTES/, so the text is read the same with its line
    breaks lost (some apps join the lines on a paste) or with breaks added in the middle of a part (a wrapped message). */
-const urLines = t => /ur:bytes\//i.test(t) ? t.replace(/\\[nrt]/g, ' ').replace(/<br\s*\/?>/gi, ' ').replace(/[^A-Za-z0-9:\/-]+/g, '').split(/(?=ur:bytes\/)/i) : t.split(/\s+/);   // only a part's own letters are kept: an app may put marks no eye sees between the lines
+function urLines(t) {
+  const up = String(t).replace(/\\[nrt]/gi, ' ').replace(/<br\s*\/?>/gi, ' ').toUpperCase(), re = /UR:BYTES\/\d+-\d+\//g, heads = []; let m;   // a line break written out is one too
+  while ((m = re.exec(up))) heads.push([m.index, m[0]]);
+  if (!heads.length) return String(t).split(/\s+/);
+  // a part is its own header and the letters up to the next header: anything else there (line breaks, line numbers, marks no eye sees) is dropped
+  return heads.map(([at, h], i) => h + up.slice(at + h.length, i + 1 < heads.length ? heads[i + 1][0] : up.length).replace(/[^A-Z]+/g, ''));
+}
+/* what a pasted text held, for the message when it does not read: how many parts, their lengths, and the first pair of letters that is no byteword */
+function urWhy(t) {
+  const parts = urLines(t).filter(x => /^UR:BYTES\//.test(x)), lens = {}; let bad = '';
+  for (const x of parts) { const body = x.slice(x.lastIndexOf('/') + 1); lens[body.length] = (lens[body.length] || 0) + 1;
+    if (!bad) { if (body.length % 2) bad = `part ${/\/(\d+)-/.exec(x)[1]} has an odd number of letters`; else for (let i = 0; i < body.length; i += 2) { try { bwDecode(body.substr(i, 2).toLowerCase() + 'aeaeaeae'); } catch (e) { if (e.message === 'bad bytewords') { bad = `part ${/\/(\d+)-/.exec(x)[1]}, letters ${i + 1} and ${i + 2}: "${body.substr(i, 2)}"`; break; } } } } }
+  return `${String(t).length} characters, ${parts.length} parts, letters a part: ${Object.entries(lens).map(([l, c]) => l + ' x ' + c).join(', ')}` + (bad ? '; ' + bad : '');
+}
 function got(text) {                           // a text from any source: a part of a moving code, or a single code
   if (!scan_) return true;
   if (scan_.single) { const o = scan_; o.live = false; if (o.stream) o.stream.getTracks().forEach(t => t.stop()); closeScanner(); o.done(text); return true; }
@@ -1056,7 +1069,7 @@ function got(text) {                           // a text from any source: a part
 }
 $('scRead').onclick = () => { if (!scan_) return; const t = $('scText').value; if (scan_.single) return got(t.trim());
   scan_.rd = reader(); for (const line of urLines(t)) if (line && scan_ && got(line)) return;
-  if (scan_) { const [g, n] = scan_.rd.progress(); scannerMsg('bad', n ? `${g} of ${n} parts read` + (scan_.rd.err ? ` (the others: ${scan_.rd.err}).` : ': the rest are missing.') : (scan_.rd.err || 'No Favilla code in that text.')); } };
+  if (scan_) { const [g, n] = scan_.rd.progress(); scannerMsg('bad', (n ? `${g} of ${n} parts read` + (scan_.rd.err ? ` (the others: ${scan_.rd.err}).` : ': the rest are missing.') : (scan_.rd.err || 'No Favilla code in that text.')) + (/ur:bytes\//i.test(t) ? ' Pasted: ' + urWhy(t) + '.' : '')); } };
 $('scCam').onclick = async () => {
   if (!scan_) return; const box = $('scBox');
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return scannerMsg('bad', 'No camera here: pick a video or photo.');
