@@ -85,8 +85,9 @@ function pageSim(m) {
   const row = (label, opts, get, set) => { const r = el('div', 'seg'); r.style.marginTop = '8px'; r.style.gridTemplateColumns = 'repeat(' + opts.length + ',1fr)'; for (const o of opts) { const b = el('button', get() === o ? 'on' : '', label + ' ' + o); b.dataset.pick = label + o; b.onclick = () => { set(o); [...r.children].forEach(x => x.className = x === b ? 'on' : ''); }; r.append(b); } return r; };
   const num = el('select'); num.id = 'simIndex'; for (let i = 0; i < 10; i++) { const o = el('option', '', 'Vault ' + i); o.value = i; num.append(o); } num.onchange = () => { index = Number(num.value); };
   m.append(card(caps('Show a vault'), small('A number you have not used, and a level.'), help('Pick a vault number you have not used, and its level. Level 88 is 256 times the search of level 80.'), num, row('Level', SIM_LEVELS, () => level, x => { level = x; }),
-      btn('Show the vault', () => { simView = { at: 'show', index, level }; render(); }, 'simShow')),
-    btn('Sign a vault spend', () => openScanner({ title: 'The spend request', hint: 'Hold this phone\'s camera on the other phone\'s moving code (For the KEY).', done: b => simTake(b) }), 'simSign'), out,
+      ),
+    btn('Show the vault', () => { simView = { at: 'show', index, level }; render(); }, 'simShow'),
+    alt(btn('Sign a vault spend', () => openScanner({ title: 'The spend request', hint: 'Hold this phone\'s camera on the other phone\'s moving code (For the KEY).', done: b => simTake(b) }), 'simSign')), out,
     link('Show the words', () => { simView = { at: 'words' }; render(); }, 'simShowWords'),
     sure('Forget this test wallet', 'Tap again: the words and the never-twice records are deleted', () => { sim = { words: '', recs: {} }; simSave(); if (simX) { simX.sim_forget(); simX._seeded = false; } simView = { at: 'menu' }; render(); }, 'simForget'));
 }

@@ -1,0 +1,29 @@
+// Every screen of the page at a phone's width: its buttons the same size and in line, one solid button a screen.
+const { chromium } = require('playwright'); const t = require('./tlib.js'); const V = require('../vectors.json'); const C = require('./core_node.js');
+(async () => { const b = await chromium.launch(); const p = await t.page(b, { viewport: { width: 390, height: 844 } });
+  const a0 = C.segwitAddr(0, C.unhex(V.outputs[0].spk_hex).subarray(2)), a1 = C.segwitAddr(0, C.unhex(V.outputs[1].spk_hex).subarray(2));
+  // on every screen: every button the same width and left edge, the rows of a set the same height, a pair of choices the same size
+  const look = async name => { await p.waitForTimeout(500); const r = await p.evaluate(() => { const vis = e => { const r = e.getBoundingClientRect(); return r.width > 0 && !e.closest('[hidden]'); };
+      const scope = [...document.querySelectorAll('.sheet')].find(s => !s.hidden) || document.querySelector('.col');
+      const box = q => [...scope.querySelectorAll(q)].filter(vis).map(e => { const r = e.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.width), Math.round(r.height)]; });
+      return { btn: box('.btn'), tile: box('.tile'), choice: box('.choice'), solid: [...scope.querySelectorAll('.btn:not(.alt):not(:disabled)')].filter(vis).length, wide: document.documentElement.scrollWidth > innerWidth }; });
+    const same = (a, i) => new Set(a.map(x => x[i])).size <= 1, bad = [];
+    if (!same(r.btn, 0) || !same(r.btn, 1)) bad.push('buttons differ in width: ' + r.btn.map(x => x[1]).join(', '));
+    if (!same(r.tile, 2)) bad.push('rows differ in height: ' + r.tile.map(x => x[2]).join(', '));
+    if (!same(r.choice, 1) || !same(r.choice, 2)) bad.push('choices differ: ' + r.choice.map(x => x[1] + 'x' + x[2]).join(', '));
+    if (r.solid > 1) bad.push(r.solid + ' solid buttons (one a screen)');
+    if (r.wide) bad.push('the page scrolls sideways');
+    t.ok(!bad.length, name + (bad.length ? ': ' + bad.join('; ') : `: ${r.btn.length} button(s), ${r.tile.length + r.choice.length} row(s), all in line`)); };
+  try {
+  await look('home'); await p.click('#addVault'); await look('scanner'); await p.reload();
+  await t.addVault(p, V.fvpl_hex); await look('vault ready'); await p.click('#depByHand').catch(() => {}); await look('vault by hand');
+  await t.depositByHand(p, '', V.funding.tx_hex); await look('vault loaded');
+  await t.payment(p, { pay: a0, btc: '0.0006', change: a1, rate: 1 }); await look('send filled');
+  await p.click('#onComputer'); await look('remote choose'); await p.click('#viaQr'); await look('remote qr');
+  await p.click('#searchHere'); await p.waitForSelector('#reqQr img', { timeout: 200000 }); await look('request');
+  await p.click('#back'); await p.click('#pcOpen'); await look('pc');
+  await p.click('#back'); await p.click('#simOpen'); await look('sim setup'); await p.click('#simNew12'); await look('sim words'); await p.click('#simWordsDone'); await look('sim menu');
+  await p.click('#simShow'); await p.waitForSelector('#simLockQr img'); await look('sim show'); await p.click('#simShowDone');
+  await p.click('#back'); await p.click('#settingsBtn'); await look('settings');
+  } catch (e) { t.ok(false, 'the walk stopped: ' + e.message.slice(0, 160)); }
+  await b.close(); console.log(t.fails() ? t.fails() + ' FAILED' : 'UI PASSED'); process.exit(t.fails() ? 1 : 0); })();

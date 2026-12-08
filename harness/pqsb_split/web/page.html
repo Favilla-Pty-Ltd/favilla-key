@@ -186,6 +186,13 @@ input:focus,textarea:focus,select:focus{outline:0;border-color:var(--brass);box-
 .media.hit{box-shadow:0 0 0 3px var(--green);transition:box-shadow .08s}
 .media{transition:box-shadow .5s}
 footer{letter-spacing:.04em}
+/* one solid action a screen; a second action is the same size, outlined */
+.btn.alt{background:linear-gradient(180deg,rgba(255,255,255,.045),rgba(255,255,255,0) 42%),var(--card);color:var(--brass);border:1.5px solid rgba(201,164,92,.75);box-shadow:inset 0 1px 0 rgba(255,255,255,.05);padding:14.5px 16px;margin-top:4px}
+main.enter .btn.alt::after{display:none}
+.btn+.btn{margin-top:4px}
+.tile{min-height:76px}
+.card .small+select,.card .small+input,.card .help+select{margin-top:10px}
+
 /* --- the Entropy Ember (the Favilla mark): in the bar as the way home, and as the waiting mark */
 .bar .home{display:block;width:30px;height:30px;flex:none;border-radius:7px;overflow:hidden;background:#000;box-shadow:0 0 0 1px rgba(255,255,255,.08),0 0 14px -2px rgba(201,164,92,.45);transition:transform .15s,box-shadow .2s}
 .bar .home:hover{box-shadow:0 0 0 1px rgba(201,164,92,.5),0 0 18px -2px rgba(201,164,92,.7)}.bar .home:active{transform:scale(.92)}
@@ -269,7 +276,7 @@ const gpuOn = () => !!navigator.gpu && $('useGpu').checked;
 /* ---- tiny builders: every value that came from outside goes in as text */
 function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
 function card(...kids) { const c = el('div', 'card'); c.append(...kids.filter(Boolean)); return c; }
-const caps = t => el('p', 'caps', t), strong = t => el('p', 'strong', t), small = t => el('p', 'small', t), big = t => el('p', 'big', t), help = t => el('p', 'small help', t);
+const caps = t => el('p', 'caps', t), strong = t => el('p', 'strong', t), small = t => el('p', 'small', t), big = t => el('p', 'big', t), help = t => el('p', 'small help', t), alt = b => (b.classList.add('alt'), b);   // alt: a second action, outlined, the same size as the first
 function btn(text, go, id) { const b = el('button', 'btn', text); if (id) b.id = id; b.onclick = go; return b; }
 function link(text, go, id, red) { const b = el('button', 'link' + (red ? ' red' : ''), text); if (id) b.id = id; b.onclick = go; return b; }
 function sure(text, sureText, go, id) {         // a red link that asks twice
@@ -336,7 +343,7 @@ function pageHome(m) {
   }
   if (!ks.length) m.append(card(symbol('big'), strong('No vault yet'), small('On the KEY: Bitcoin > Wallets > Single-sig > Quantum vault'), help('On the KEY: Bitcoin > Wallets > Single-sig > Quantum vault > Show a vault. Pick a vault number you have never used and its level, then add it here.')));
   m.append(btn('Add a vault', () => openScanner({ title: 'Add a vault', hint: 'On the KEY: Quantum vault > Show a vault. Scan its moving code, or film it for about 10 seconds and pick the video.', done: addVault }), 'addVault'));
-  m.append(tiles([['icoChip', 'Remote searcher', 'Search for a phone on this computer', () => { screen = 'pc'; render(); }, 'pcOpen'],
+  m.append(tiles([['icoChip', 'Remote searcher', 'Let this computer search', () => { screen = 'pc'; render(); }, 'pcOpen'],
     ['icoSigner', 'Signer simulator', 'No KEY? Use a second phone', () => { screen = 'sim'; simView = { at: 'menu' }; render(); }, 'simOpen']]));
 }
 function addVault(b) {
@@ -705,7 +712,7 @@ function pagePc(m) {
     for (const it of pcInboxItems) inbox.append(it);
   }
   const jc = card(caps('The job'), el('div')); jc.children[1].id = 'pcFacts';
-  m.append(btn('Scan a phone\'s job', () => openScanner({ title: 'The phone\'s search job', hint: 'On the phone: the vault, Search on my computer. Hold its moving code to the camera.', done: b => { if (pcSetJob(b)) closeScanner(); } }), 'pcScanJob'), jc,
+  m.append(alt(btn('Scan a phone\'s job', () => openScanner({ title: 'The phone\'s search job', hint: 'On the phone: the vault, Search on my computer. Hold its moving code to the camera.', done: b => { if (pcSetJob(b)) closeScanner(); } }), 'pcScanJob')), jc,
     btn('Search', pcGo, 'pcGo'), msg('pcGpuMsg'));
   const mt = el('div', 'meter'), i = el('i'); i.id = 'pcMeter'; mt.append(i); m.append(mt, msg('pcMsg'));
   const ans = el('div', 'qr'); ans.id = 'pcAns'; ans.hidden = true; m.append(ans, link('Stop', pcStop, 'pcStop'));
