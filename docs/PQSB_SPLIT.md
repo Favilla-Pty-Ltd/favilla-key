@@ -4,6 +4,21 @@
 Nothing here should hold coins until the authors of PQSB, or another reviewer, have
 checked section 4.
 
+## Credit
+
+- **Theirs:** the lock, in both its forms, and the proof of it. Espresso Systems, "Practical
+  Quantum Safe Bitcoin", github.com/EspressoSystems/PQSB. Used here unchanged.
+- **Ours (Favilla Pty Ltd):** the split. The signer keeps the secrets and gives the phone only
+  the top part of each (the public lock, FVPL); the signer's checks before it opens (FVPS, FVPW);
+  the search handed to another computer (FVSJ, FVSR; 7 Dec 2026); the room for the nonce
+  (9 Dec 2026). Section 5 lists it line by line.
+- **First published:** 7 Dec 2026, in github.com/Favilla-Pty-Ltd/favilla-key, and raised with
+  the authors at github.com/EspressoSystems/PQSB/issues/7.
+- **If you build on the split, please link to this document:**
+  github.com/Favilla-Pty-Ltd/favilla-key/blob/main/docs/PQSB_SPLIT.md. The code is GPL-3.0;
+  the idea is free to use, and a link is all we ask. Tell us and we will link back.
+- It is unreviewed (see the status line above). Please say so too if you pass it on.
+
 ## 1. In plain words
 
 PQSB ("Practical Quantum Safe Bitcoin", github.com/EspressoSystems/PQSB, Dec 2026)

@@ -14,6 +14,14 @@ secure element.
 Builds are reproducible: `REPRODUCE.md` says how to rebuild a release and get
 the same file, `PINNING.md` lists the pinned toolchain.
 
+## The quantum vault split
+
+`docs/PQSB_SPLIT.md` describes a way to spend from a PQSB vault (the lock is Espresso Systems',
+github.com/EspressoSystems/PQSB) with a hardware signer: the signer keeps the secrets, the phone
+or another computer does the search with only the top part of each. The split is ours, first
+published here on 7 Dec 2026. It is a test and has not been reviewed. If you build on it, please
+link to that document.
+
 ## About
 
 The Favilla KEY is made by Favilla Pty Ltd, Western Australia.
