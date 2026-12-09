@@ -499,7 +499,7 @@ static uint32_t tag_arrangements(const tag_plan *P, const uint8_t ent[PQV_H_TAGS
 /* ---------------------------------------------------------------- the spend */
 typedef struct {
     uint8_t prev[32]; uint32_t vout; uint64_t amount; uint32_t seq, locktime;
-    uint8_t n_out; uint64_t value[2]; uint8_t spk[2][34]; uint8_t spk_len[2];
+    uint8_t n_out; uint64_t value[PQV_MAX_OUT]; uint8_t spk[PQV_MAX_OUT][34]; uint8_t spk_len[PQV_MAX_OUT];
     uint8_t ent[PQV_H_MAX]; int8_t e[PQV_H_MAX]; uint8_t tg[PQV_G];
 } req_t;
 
@@ -522,12 +522,15 @@ static int parse_req(const pqv_lock_t *L, const uint8_t *p, size_t n, req_t *r) 
     memcpy(r->prev, p + k, 32); k += 32; r->vout = get32le(p + k); k += 4;
     r->amount = get64le(p + k); k += 8; r->seq = get32le(p + k); k += 4; r->locktime = get32le(p + k); k += 4;
     r->n_out = p[k++];
-    if (r->n_out < 1 || r->n_out > 2) return PQV_E_OUTPUTS;
+    if (r->n_out < 1 || r->n_out > PQV_MAX_OUT) return PQV_E_OUTPUTS;
     for (int o = 0; o < r->n_out; o++) {
         NEED(9); r->value[o] = get64le(p + k); k += 8; r->spk_len[o] = p[k++];
         if (r->spk_len[o] > 34) return PQV_E_OUTPUTS;
         NEED(r->spk_len[o]); memcpy(r->spk[o], p + k, r->spk_len[o]); k += r->spk_len[o];
-        if (!standard_spk(r->spk[o], r->spk_len[o])) return PQV_E_OUTPUTS;
+        /* an OP_RETURN data output carries the KEY-first nonce (docs 13), only as the last output; anything else must
+           be a standard payment output */
+        if (r->spk_len[o] >= 1 && r->spk[o][0] == 0x6a) { if (o != r->n_out - 1) return PQV_E_OUTPUTS; }
+        else if (!standard_spk(r->spk[o], r->spk_len[o])) return PQV_E_OUTPUTS;
     }
     NEED(2 * (size_t)L->h);
     for (int i = 0; i < L->h; i++) {
@@ -541,7 +544,10 @@ static int parse_req(const pqv_lock_t *L, const uint8_t *p, size_t n, req_t *r) 
     /* audit V1: never a time-locked spend */
     if (!(r->seq & PQV_SEQ_NO_RELATIVE) || r->locktime < PQV_LT_START || r->locktime - PQV_LT_START >= PQV_LT_COUNT) return PQV_E_TIMELOCK;
     uint64_t sum = 0;
-    for (int o = 0; o < r->n_out; o++) { if (r->value[o] > r->amount - sum || r->value[o] == 0) return PQV_E_OUTPUTS; sum += r->value[o]; }
+    for (int o = 0; o < r->n_out; o++) {
+        if (r->spk_len[o] >= 1 && r->spk[o][0] == 0x6a) { if (r->value[o] != 0) return PQV_E_OUTPUTS; }  /* the nonce carries no value */
+        else { if (r->value[o] > r->amount - sum || r->value[o] == 0) return PQV_E_OUTPUTS; sum += r->value[o]; }
+    }
     return PQV_OK;
 }
 
@@ -570,7 +576,7 @@ static void digest(const pqv_lock_t *L, const req_t *r, const uint8_t hp[32], co
 }
 
 static void txid_of(const req_t *r, uint8_t out[32]) {
-    uint8_t b[4 + 1 + 36 + 1 + 4 + 1 + 2 * 43 + 4]; size_t k = 0;
+    uint8_t b[4 + 1 + 36 + 1 + 4 + 1 + PQV_MAX_OUT * 43 + 4]; size_t k = 0;
     put32le(b, 2); k = 4; b[k++] = 1;
     memcpy(b + k, r->prev, 32); k += 32; put32le(b + k, r->vout); k += 4; b[k++] = 0; put32le(b + k, r->seq); k += 4;
     b[k++] = r->n_out; k += outputs_ser(r, b + k);
@@ -594,7 +600,7 @@ int pqv_spend(const secp256k1_context *ctx, const pqv_lock_t *L, const uint8_t *
     if ((rc = parse_req(L, req, req_len, &r)) != PQV_OK) return rc;
 
     /* the digests, all from the KEY's own script and the request's transaction */
-    uint8_t ob[2 * 43], hp[32], hs[32], ho[32], b[36], z[PQV_H_MAX + 1][32];
+    uint8_t ob[PQV_MAX_OUT * 43], hp[32], hs[32], ho[32], b[36], z[PQV_H_MAX + 1][32];
     memcpy(b, r.prev, 32); put32le(b + 32, r.vout); sha256d(b, 36, hp);
     put32le(b, r.seq); sha256d(b, 4, hs);
     sha256d(ob, outputs_ser(&r, ob), ho);

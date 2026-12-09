@@ -635,3 +635,100 @@ the entries, the same each time.
 
 The apps (iPhone, Android) accept levels 80 and 88 only and will refuse a V2 vault until they are
 taught it: a V2 vault is for the vault test page and the simulator for now.
+
+## 13. The strong option: the KEY first, with change (10 Dec 2026)
+
+**Design, not built yet. Ours, unreviewed. The owner chose on 10 Dec 2026 to build this so that a
+vault spend can have change, not only one output.** It is PQSB's own answer to 4.9 (a uniform
+nonce the signer draws) put into the split, plus the room of 4.9 kept as well.
+
+### 13.1 Why
+
+The room (4.9) covers a dishonest searching computer but not a hacked phone: the phone can vary the
+payment (the fee, a change address) to make many rooms, and it knows everything before the search,
+so it can line up a theft transaction in advance. Two things close that:
+
+1. **The KEY binds the payment.** It is shown the whole payment and the owner approves it before any
+   search, so the phone cannot change it afterward. One payment, one room.
+2. **The KEY draws a random nonce for it.** A uniform 256-bit value the KEY picks after approval and
+   the phone cannot predict, carried in an `OP_RETURN` output (PQSB's own fix). Because the openings
+   each passing transaction selects now depend on that value, the phone cannot line up a theft
+   transaction in advance; it is left the few answers in the room, after the nonce is known, with no
+   time before the spend. By the rough count of 4.9 that is about 2.6 bits under the level's name,
+   the same small margin the room gives against a searching computer, now against a hacked phone too.
+
+Binding the payment is also what lets a spend carry change: once the KEY fixes and signs over every
+output, the number of outputs no longer gives a hacked phone room to search, so a recipient output
+and a change output are safe where in the room-only design they were not.
+
+### 13.2 The extra exchange
+
+Before the search, one more round with the KEY (two scans, or over a cable):
+
+**FVPN v1 (phone to KEY): the payment to approve.**
+```
+"FVPN" | 1 | level u8 | index u32 LE | program 32
+       | prev txid 32 (internal order) | vout u32 LE | amount i64 LE
+       | n_outs u8 | n_outs x ( value i64 LE | spk_len u8 | spk )     # recipient outputs only
+       | change u8:  0x00 none
+                     0x01 into a new vault:   change_amount i64 LE
+                     0x02 to an address:      change_amount i64 LE | spk_len u8 | spk
+       | u16 LE len | raw prev tx                                     # proves the amount, as FVPS v2
+```
+
+The KEY proves the amount from the prev tx (as FVPS v2, audit F1), works out the fee
+(`amount - sum(recipient outputs) - change_amount`), and shows the owner every recipient output, the
+change, the fee and the level. On ENTER it:
+
+- draws a uniform 256-bit nonce `R` from its TRNG;
+- if change is `0x01`, derives the next vault (index + 1) and builds its lock and P2WSH;
+- records, keyed by the approved payment: `R`, the change-vault index if any, and the fee, with the
+  state "approved, awaiting the answer";
+- returns FVNR.
+
+**FVNR v1 (KEY to phone): the nonce, and the change vault.**
+```
+"FVNR" | 1 | R 32 | change u8 (echo)
+       | if change == 0x01:  u16 LE len | the change vault's FVPL
+```
+
+The phone now assembles the outputs in this fixed order, which the KEY recomputes when it opens:
+
+1. the recipient outputs, in the order given;
+2. the change output, if any (the new vault's P2WSH from the FVPL, or the address given);
+3. the nonce output last: value 0, script `6a 20` then the 32 bytes of `R` (an `OP_RETURN`, +43 vB).
+
+It then searches the room over sequence and locktime as before, the outputs (so the nonce) fixed.
+
+**FVPS v3 (phone to KEY): the found spend.** The bytes of FVPS v2 (it already serialises every
+output, the change and the nonce among them) with version `3`. Version 3 tells the KEY this is a
+KEY-first vault, so besides the v2 checks it must:
+
+- find its record for this payment and see the state is "approved";
+- see the last output is `6a 20` then exactly the `R` it recorded;
+- see the recipient outputs and the change match what it approved;
+- see the nonce (sequence, locktime) is inside the room for the level (`nonce_allowed`);
+
+then open as usual, and move the record to "opened". A v3 request with no matching approved record,
+or any mismatch, is refused. A KEY-first vault refuses a v1 or v2 (search-first) open.
+
+### 13.3 Change
+
+- `0x01` into a new vault keeps the change quantum-safe: its deposit is this spend's change output,
+  and it appears in the phone as a fresh vault (READY until the spend confirms, then LOADED). This is
+  the default the owner chose.
+- `0x02` to an address is allowed with a plain warning that that change is only as safe as an
+  ordinary key, for when the owner means to move it out.
+- `0x00` is the whole-coin spend of today.
+
+The new-vault change is the only new secret-bearing step; it reuses the existing vault derivation,
+so no new key type. The KEY makes at most one change vault per spend.
+
+### 13.4 What it costs, and what is still open
+
+- Two more scans per spend (or a cable), and about 43 vB for the nonce output.
+- Firmware: the FVPN/FVNR round and the record's new "approved" state in `g0/src/pqv.c`, the ESP32's
+  amount proof extended to FVPN, and the owner-facing approve screen.
+- The apps and the vault page: the extra round, the change UI, and the room enforced (issue #124).
+- Still ours and unreviewed; the hacked-phone margin (2.6 bits) is the estimate of 4.9. PQSB's own
+  separation of search and signing, announced as their next update, should be compared when it lands.

@@ -40,6 +40,7 @@
 #define PQV_P      204         /* the phone learns s >> 204: 51 of 255 bits */
 #define PQV_CUTOFF 120         /* pins: most arrangements a spend may leave a forger: (H - K)! */
 #define PQV_OPEN_MAX 73        /* an opening: DER (r, s) and the type byte */
+#define PQV_MAX_OUT  4         /* outputs a spend may have: recipient(s), a change output, the OP_RETURN nonce (docs 13) */
 #define PQV_SCRIPT_MAX 2800
 #define PQV_LEVEL_TEST 0       /* every position 59 bytes: a spend in a few hundred tries, no security */
 
@@ -68,9 +69,9 @@ typedef struct { uint8_t used; uint8_t req[32]; } pqv_record_t;
 typedef struct {
     uint64_t amount, fee;
     uint8_t  n_out;
-    uint64_t value[2];
-    uint8_t  spk[2][34];
-    uint8_t  spk_len[2];
+    uint64_t value[PQV_MAX_OUT];
+    uint8_t  spk[PQV_MAX_OUT][34];
+    uint8_t  spk_len[PQV_MAX_OUT];
     uint8_t  txid[32];         /* internal byte order */
 } pqv_summary_t;
 
@@ -132,7 +133,7 @@ int pqv_spend(const secp256k1_context *ctx, const pqv_lock_t *L, const uint8_t *
  *
  * FVPS v1 (phone to KEY, a spend):
  *   "FVPS" | ver 1 | level | index u32 | program 32 | prev txid 32 (internal order) | prev vout u32 |
- *   amount u64 | sequence u32 | locktime u32 | n_out (1 or 2) | n_out x (value u64 | spk_len | spk) |
+ *   amount u64 | sequence u32 | locktime u32 | n_out (1 to PQV_MAX_OUT; the last may be an OP_RETURN nonce, docs 13) | n_out x (value u64 | spk_len | spk) |
  *   H x (entry | sign: 0 for +1, 1 for -1)
  *   and, for a lock with tags only, G x (the entry whose tag the group shows): 3 bytes. H is 9 with pins, 8 with tags.
  *   The transaction is version 2, one input (the lock), these outputs. sequence must have bit 31 set and

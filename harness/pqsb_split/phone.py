@@ -34,6 +34,7 @@ def varint(n): return bytes([n]) if n < 0xfd else b'\xfd' + struct.pack('<H', n)
 class PublicLock:
     def __init__(self, blob):
         if blob[:4] != b'FVPL' or blob[4] != 1: raise ValueError('not an FVPL v1 lock')
+        self.blob = bytes(blob)
         self.level, self.index = blob[5], struct.unpack('<I', blob[6:10])[0]
         self.program, self.pub = blob[10:42], blob[42:75]
         self.tagged, self.bits = bool(self.level & TAGS), self.level & 0x7f
@@ -417,10 +418,13 @@ class Spend:
                             if sol: return sol, tries
                 if limit and tries >= limit: return None, tries
 
-    def request(self, sol, prev_tx=None):
+    def request(self, sol, prev_tx=None, keyfirst=False):
         """FVPS v2 with the deposit transaction prev_tx (raw bytes, what the KEY accepts since 6 Dec 2026, audit F1);
-        without it v1, the part the KEY's ESP32 hands its G0 after proving the amount."""
-        b = b'FVPS' + bytes([1 if prev_tx is None else 2, self.lock.level]) + struct.pack('<I', self.lock.index) + self.lock.program
+        without it v1, the part the KEY's ESP32 hands its G0 after proving the amount. keyfirst makes it v3 (docs 13):
+        the same bytes, but the KEY must match it to a payment it approved and to the nonce it drew (needs prev_tx)."""
+        if keyfirst and prev_tx is None: raise ValueError('a v3 (KEY-first) request carries the deposit transaction')
+        ver = 3 if keyfirst else (1 if prev_tx is None else 2)
+        b = b'FVPS' + bytes([ver, self.lock.level]) + struct.pack('<I', self.lock.index) + self.lock.program
         b += self.prev + struct.pack('<IqII', self.vout, self.amount, self.seq, self.locktime)
         b += bytes([len(self.outputs)]) + b''.join(struct.pack('<q', v) + bytes([len(s)]) + s for v, s in self.outputs)
         b += b''.join(bytes([j, 0 if e == 1 else 1]) for j, e in sol)
@@ -442,3 +446,134 @@ class Spend:
         tx += struct.pack('<I', self.seq) + bytes([len(self.outputs)]) + self.outs()
         tx += varint(len(items)) + b''.join(varint(len(x)) + x for x in items)
         return tx + struct.pack('<I', self.locktime), items
+
+
+# ---------------------------------------------------------------- the strong option: the KEY first, with change (docs 13)
+# The KEY is shown the whole payment and the owner approves it, then the KEY draws a uniform nonce it carries in an
+# OP_RETURN output, before any search. The phone cannot change the payment or predict the nonce, so it cannot steer the
+# search or line up a theft in advance, and a spend may now carry change. The crypto of the open is unchanged: the KEY
+# reveals the openings for the transaction it is given (here the existing host signer), the request carrying every
+# output, the OP_RETURN among them. What is new on the KEY is binding the payment and the nonce (the record), built in C.
+NONCE_LEN = 32
+CHANGE_NONE, CHANGE_VAULT, CHANGE_ADDR = 0, 1, 2
+
+
+def opreturn(nonce):
+    """The nonce output: value 0, script OP_RETURN PUSH32 <nonce> (43 vB)."""
+    if len(nonce) != NONCE_LEN: raise ValueError('the nonce is 32 bytes')
+    return (0, b'\x6a\x20' + nonce)
+
+
+def keyfirst_outputs(recipients, nonce, change=None):
+    """The outputs of a KEY-first spend, in the order the KEY recomputes: the recipient outputs, then the change
+    output if any, then the nonce output last. change is None, or (value, scriptPubKey)."""
+    outs = list(recipients)
+    if change is not None: outs.append(change)
+    outs.append(opreturn(nonce))
+    return outs
+
+
+def approve_request(lock, prev_txid, vout, amount, recipients, prev_tx, change=CHANGE_NONE, change_amount=0, change_spk=None):
+    """FVPN v1 (docs 13.2): the payment the phone asks the KEY to approve, before any search. Recipient outputs only;
+    the change is named by a flag, not built yet (the KEY builds a new-vault change)."""
+    if txid_of(prev_tx) != prev_txid: raise ValueError('the deposit transaction is not the one spent')
+    b = b'FVPN' + bytes([1, lock.level]) + struct.pack('<I', lock.index) + lock.program
+    b += prev_txid + struct.pack('<Iq', vout, amount)
+    b += bytes([len(recipients)]) + b''.join(struct.pack('<q', v) + bytes([len(s)]) + s for v, s in recipients)
+    b += bytes([change])
+    if change != CHANGE_NONE:
+        b += struct.pack('<q', change_amount)
+        if change == CHANGE_ADDR: b += bytes([len(change_spk)]) + change_spk
+    return b + struct.pack('<H', len(prev_tx)) + prev_tx
+
+
+def parse_nonce_reply(blob):
+    """FVNR v1 (docs 13.2): the KEY's nonce, and the change vault's FVPL when the change goes into a new vault.
+    Returns (nonce, change_flag, change_lock_blob_or_None)."""
+    if blob[:4] != b'FVNR' or blob[4] != 1: raise ValueError('not an FVNR v1 reply')
+    nonce = blob[5:5 + NONCE_LEN]; change = blob[5 + NONCE_LEN]; k = 6 + NONCE_LEN
+    lock_blob = None
+    if change == CHANGE_VAULT:
+        ln = struct.unpack('<H', blob[k:k + 2])[0]; lock_blob = blob[k + 2:k + 2 + ln]; k += 2 + ln
+    if k != len(blob): raise ValueError('trailing bytes')
+    return nonce, change, lock_blob
+
+
+class ApprovedRecord:
+    """What the KEY keeps between the approve (FVPN) and the open (FVPS v3): the nonce it drew, the change vault it
+    made, and the payment it approved, so it opens only for exactly that. Keyed by the payment's fingerprint."""
+    __slots__ = ('nonce', 'change', 'change_index', 'fee', 'fingerprint', 'opened')
+    def __init__(self, nonce, change, change_index, fee, fingerprint):
+        self.nonce, self.change, self.change_index, self.fee = nonce, change, change_index, fee
+        self.fingerprint, self.opened = fingerprint, False
+
+
+def payment_fingerprint(lock, prev_txid, vout, amount, recipients, change, change_amount, change_spk):
+    """A hash of everything the owner approved, so the open can be matched to it and nothing else."""
+    h = hashlib.sha256()
+    h.update(lock.program + prev_txid + struct.pack('<Iq', vout, amount) + bytes([len(recipients)]))
+    for v, s in recipients: h.update(struct.pack('<q', v) + bytes([len(s)]) + s)
+    h.update(bytes([change]) + struct.pack('<q', change_amount) + (change_spk or b''))
+    return h.digest()
+
+
+class ReferenceKey:
+    """The KEY's side of the strong option, as a reference for the firmware and the apps (not the real signer: the
+    open's crypto stays with g0/src/pqv.c). It draws the nonce, makes a new-vault change, keeps the record, and
+    enforces at the open that the spend is the approved payment, with the drawn nonce, inside the room."""
+    def __init__(self, seed_hex, derive_lock, rng=None):
+        self.seed = seed_hex; self.derive_lock = derive_lock       # derive_lock(index) -> PublicLock, as the KEY would make it
+        self.records = {}                                          # fingerprint -> ApprovedRecord
+        import os as _os
+        self.rng = rng or (lambda n: _os.urandom(n))
+
+    def approve(self, fvpn, prove_amount):
+        """Handle FVPN: prove the amount, (the owner approves), draw the nonce, make the change vault, record, FVNR.
+        prove_amount(prev_tx, prev_txid, vout) -> the amount the deposit pays, as the ESP32/KEY check it."""
+        if fvpn[:4] != b'FVPN' or fvpn[4] != 1: raise ValueError('not an FVPN v1 request')
+        level, index = fvpn[5], struct.unpack('<I', fvpn[6:10])[0]; program = fvpn[10:42]
+        prev_txid = fvpn[42:74]; vout, amount = struct.unpack('<Iq', fvpn[74:86]); k = 86
+        nouts = fvpn[k]; k += 1; recipients = []
+        for _ in range(nouts):
+            v = struct.unpack('<q', fvpn[k:k + 8])[0]; ln = fvpn[k + 8]; s = fvpn[k + 9:k + 9 + ln]
+            recipients.append((v, s)); k += 9 + ln
+        change = fvpn[k]; k += 1; change_amount, change_spk = 0, None
+        if change != CHANGE_NONE:
+            change_amount = struct.unpack('<q', fvpn[k:k + 8])[0]; k += 8
+            if change == CHANGE_ADDR: ln = fvpn[k]; change_spk = fvpn[k + 1:k + 1 + ln]; k += 1 + ln
+        plen = struct.unpack('<H', fvpn[k:k + 2])[0]; prev_tx = fvpn[k + 2:k + 2 + plen]; k += 2 + plen
+        if k != len(fvpn): raise ValueError('trailing bytes in FVPN')
+        if txid_of(prev_tx) != prev_txid or prove_amount(prev_tx, prev_txid, vout) != amount:
+            raise ValueError('the deposit does not prove the amount')               # the KEY refuses before approval
+        spent = sum(v for v, _ in recipients) + (change_amount if change != CHANGE_NONE else 0)
+        if spent > amount: raise ValueError('the outputs are more than the amount')
+        fee = amount - spent
+        change_lock = None; change_index = None
+        if change == CHANGE_VAULT:
+            change_index = index + 1; change_lock = self.derive_lock(change_index); change_spk = change_lock.spk()
+        fp = payment_fingerprint(_Prog(program), prev_txid, vout, amount,
+                                 recipients, change, change_amount, change_spk)
+        nonce = self.rng(NONCE_LEN)
+        self.records[fp] = ApprovedRecord(nonce, change, change_index, fee, fp)
+        out = b'FVNR' + bytes([1]) + nonce + bytes([change])
+        if change == CHANGE_VAULT: out += struct.pack('<H', len(change_lock.blob)) + change_lock.blob
+        return out, {'recipients': recipients, 'change': change, 'change_amount': change_amount,
+                     'change_spk': change_spk, 'change_lock': change_lock, 'fee': fee, 'nonce': nonce}
+
+    def open_check(self, lock, sp, recipients, change, change_amount, change_spk):
+        """What a v3 open must satisfy beyond the v2 checks (docs 13.2): an approved record, the drawn nonce in the
+        last output, the approved outputs, and a nonce inside the room. Returns the record, or raises."""
+        fp = payment_fingerprint(lock, sp.prev, sp.vout, sp.amount, recipients, change, change_amount, change_spk)
+        rec = self.records.get(fp)
+        if rec is None: raise ValueError('no approved record for this payment')
+        if rec.opened: raise ValueError('already opened')
+        if sp.outputs[-1] != opreturn(rec.nonce): raise ValueError('the last output is not the nonce the KEY drew')
+        if not nonce_allowed(lock, sp.seq, sp.locktime): raise ValueError('the nonce is outside the room')
+        rec.opened = True
+        return rec
+
+
+class _Prog:
+    """A stand-in carrying only .program, so payment_fingerprint can be taken from an FVPN before the lock is rebuilt."""
+    __slots__ = ('program',)
+    def __init__(self, program): self.program = program
