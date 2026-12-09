@@ -217,6 +217,9 @@ within minutes as exposed.
 The phone may hand the search, and only the search, to a computer with a graphics card. Nothing
 moves but public numbers, and nothing that comes back is trusted:
 
+**9 Dec 2026: see 4.9.** A searcher that picks the nonce can lower the forgery level against an
+attacker who can also break ECDSA. Until that is settled, hand the search only to a computer you control.
+
 - **The job (FVSJ), phone to computer**, an animated UR `bytes` code of plain parts (about 2.3 KB,
   16 parts at 150 bytes):
   `"FVSJ" | 1 | lock length u16 LE | FVPL | prev txid 32 (internal order) | prev vout u32 LE | amount u64 LE | n_out u8 | n_out x (value u64 LE | script length u8 | script)`.
@@ -263,6 +266,57 @@ moves but public numbers, and nothing that comes back is trusted:
   answer for another payment are refused), `remotetest.js` (two pages: the phone shows the job, the
   computer reads it off the QR pictures and searches on WebGPU, the phone reads the answer and makes
   the request; the ESP32's deposit check, the KEY's code and Bitcoin Core take the result).
+
+### 4.9 A searcher that picks the nonce (open, 9 Dec 2026)
+
+**Not solved. Found by reading PQSB's updated paper (its remark on predictable nonces) against
+this design. Our own reading, not reviewed.**
+
+PQSB's level is the work of a forger who sees one spend and must find another transaction that
+the same openings satisfy. That assumes the signer picked the transaction's nonce in a way the
+forger could not steer. Their paper says so: with a predictable nonce and a known script, a
+chosen-message attacker searches for a pair of transactions in advance (a collision-type search),
+and on the 113-commitment lock that beats the stated bound by about 8 bits at level 80 and 4 bits
+at level 88. Their answer is a uniform 256-bit nonce in an `OP_RETURN` output, drawn by the
+signer after the message is fixed.
+
+Here the signer draws nothing. The phone, or the computer it hands the search to (4.7), picks the
+sequence number and the locktime, and may pick any of the many transactions that pass. That is a
+stronger attacker than the paper's remark covers:
+
+1. It collects transactions that pay the owner's real destination and pass (the KEY will show
+   them honestly and the owner will approve).
+2. It collects transactions that pay itself and pass.
+3. It looks for one of each that open the same entries at the same positions. A birthday search:
+   by our rough count the entries of a spend take about 2^54 values with tags (2^49 with pins),
+   so about 2^27 passing transactions of each kind are enough.
+4. It hands the KEY the first. The KEY's checks all pass. The openings it returns also satisfy
+   the second.
+
+By that count the hash work is about 2^55 at level 80 and 2^64 at level 88, for either lock,
+against the 2^80 and 2^88 of the level's name, and it can be done before the spend, with no
+deadline. These figures are an estimate of ours and may be wrong in either direction.
+
+**What still stands in the way today:** the co-signature. The second transaction needs the KEY's
+ordinary secp256k1 signature over its own digest, and the KEY signs only the first. So the attack
+needs ECDSA broken as well: a quantum attacker who also controls the phone or the searcher. That
+is exactly the attacker this vault is for, so it counts.
+
+**What it does not touch:** coins at rest (4.1, 4.8); a forger who only watches the mempool
+(4.2); an honest phone that searches for itself.
+
+**What follows for now:**
+
+- "The search can be handed to another computer safely" (4.7) is true against theft today and
+  against a searcher without a quantum computer. Against a searcher with one, the level is lower
+  than its name by the estimate above. A searcher should be a machine the owner controls.
+- The same holds for a hacked phone: the split keeps the secrets off it, and the KEY shows the
+  true destination, but it does not yet stop this.
+
+**Directions, none built:** the KEY draws a random nonce for the approved payment and fixes
+everything but a range no larger than the search needs, so that about one passing transaction
+exists and the searcher has nothing to choose between; or whatever PQSB's own separation of
+search and signing turns out to be (announced as their next update).
 
 ### 4.8 Outside review of the at-rest case (PQSB issues #7 and #21, 7 Dec 2026)
 
