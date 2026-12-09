@@ -343,6 +343,34 @@ def deposit(spk, amount, vout=0, tag=b'favilla pqv test deposit'):
     return tx + struct.pack('<I', 0)
 
 
+# ---------------------------------------------------------------- the room for the nonce
+# 9 Dec 2026, docs/PQSB_SPLIT.md 4.9: whoever runs the search must not be left a choice among the thousands of
+# millions of transactions that pass over every sequence and locktime, or it could pick one whose openings also
+# satisfy a transaction of its own. So a phone searches, and takes a searcher's answer, only inside a fixed room:
+# nonce k is sequence 1 + k // 2^29 (bit 31 set) and locktime 500,000,000 + k % 2^29, for k below ROOM times the
+# expected tries. About ROOM transactions pass in it, and a search finds one with chance 1 - e^-ROOM.
+ROOM = 6
+EXPECTED_TRIES = {False: {0: 2 ** 9, 64: 2 ** 15.79, 72: 2 ** 23.79, 80: 2 ** 31.79, 88: 2 ** 39.79},
+                  True: {0: 2 ** 3.46, 64: 2 ** 11.46, 72: 2 ** 19.46, 80: 2 ** 27.46, 88: 2 ** 35.46}}
+
+
+def nonce_room(lock):
+    """How many nonces the room holds. The test layouts (level 0) take one whole sequence."""
+    import math
+    return LOCKTIME_COUNT if lock.bits == 0 else math.ceil(ROOM * EXPECTED_TRIES[lock.tagged][lock.bits])
+
+
+def nonce_index(seq, locktime):
+    """A nonce's place in the room, or -1 for a nonce that is not of the kind the KEY signs."""
+    sq = seq & 0x7fffffff
+    if not seq & SEQ_NO_RELATIVE or sq < 1 or not LOCKTIME_START <= locktime < LOCKTIME_START + LOCKTIME_COUNT: return -1
+    return (sq - 1) * LOCKTIME_COUNT + (locktime - LOCKTIME_START)
+
+
+def nonce_allowed(lock, seq, locktime):
+    return 0 <= nonce_index(seq, locktime) < nonce_room(lock)
+
+
 # ---------------------------------------------------------------- the transaction
 class Spend:
     def __init__(self, lock, prev_txid, vout, amount, outputs):

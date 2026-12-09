@@ -386,7 +386,7 @@ const key = () => lock ? lock.level + ':' + lock.index : '';
 /* the two locks (8 Dec 2026): V2 is the lock with tags over groups, which a new vault gets; V1 the first lock, with pins */
 const lockName = L => L.tagged ? 'V2' : 'V1';
 const EXPECT2 = {0: 2 ** 3.46, 64: 2 ** 11.46, 72: 2 ** 19.46, 80: 2 ** 27.46, 88: 2 ** 35.46};
-const expectOf = L => (L.tagged ? EXPECT2 : EXPECT)[L.bits];
+const expectOf = L => expectedTries(L);
 let vtab = null;   // the tab the owner picked on a vault's page (none: Receive until it has its deposit, then Send)
 function openVault(k) { lock = parseLock(unhex(store.vaults[k])); store.active = k; save(); screen = 'vault'; vtab = null; render(); readVault(true); }
 function home() { lock = null; store.active = null; save(); screen = 'home'; render(); }
@@ -640,17 +640,18 @@ function progressFor(L) { const EX = expectOf(L);
     if (sec > 5 && sec - lastSave > 10) { lastSave = sec; if (label.gpu) rateGpu = r; else rateCpu = r; try { localStorage.setItem(label.gpu ? RATEKEY + '-gpu' : RATEKEY, String(Math.round(r))); } catch (e) {} }
     return { f, text: `${triesText(t)} tries, ${rateText(r)} a second ${label.text}. ` + (f < 1 ? dur((EX - t) / r).replace(/^a/, 'A') + ' left if it takes the usual number of tries; it can end sooner or run a few times longer.' : 'Past the usual number of tries; it can run a few times longer.') }; } };
 }
+const NO_SPEND = 'No spend in the room this page searches in (about 1 search in 400 ends so). Change the fee by a sat or two and search again.';
 function runSearch(L, fvpl, sp, useGpu, hooks) {
   let stopped = false, ws = [];
   const h = { stop() { stopped = true; ws.forEach(w => w.terminate()); ws = []; } };
   const job = { fvpl: hex(fvpl), tx: hex(sp.prev.slice().reverse()), vout: sp.vout, amount: Number(sp.amount), outs: sp.outputs.map(([v, k]) => [Number(v), hex(k)]) };
   const done = (d, label) => { if (stopped) return; h.stop(); hooks.found(d, label); };
   const cpu = () => {
-    const n = workerCount(), tries = new Array(n).fill(0), label = { text: `on ${n} processor worker${n > 1 ? 's' : ''}` };
+    const n = workerCount(), tries = new Array(n).fill(0), label = { text: `on ${n} processor worker${n > 1 ? 's' : ''}` }; let spent = 0;
     const progress = () => hooks.progress(tries.reduce((a, b) => a + b, 0), label);
     let src; try { src = new Blob([$('core').textContent + '\n' + workerCode], { type: 'text/javascript' }); } catch (e) {}
-    try { for (let i = 0; i < n; i++) { const w = new Worker(URL.createObjectURL(src)); w.onmessage = e => { if (e.data.tries !== undefined) { tries[i] = e.data.tries; progress(); } if (e.data.sol) done(e.data, label); }; w.postMessage({ ...job, start: i + 1, step: n }); ws.push(w); } }
-    catch (e) { ws = []; mainThread(L, sp, tries, progress, d => done(d, label), () => stopped); }
+    try { for (let i = 0; i < n; i++) { const w = new Worker(URL.createObjectURL(src)); w.onmessage = e => { if (e.data.tries !== undefined) { tries[i] = e.data.tries; progress(); } if (e.data.sol) done(e.data, label); if (e.data.exhausted && ++spent === n && !stopped) { h.stop(); hooks.failed(NO_SPEND); } }; w.postMessage({ ...job, part: i, parts: n }); ws.push(w); } }
+    catch (e) { ws = []; mainThread(L, sp, tries, progress, d => done(d, label), () => stopped, () => { if (!stopped) { h.stop(); hooks.failed(NO_SPEND); } }); }
   };
   const gpu = async () => {
     let g = null;
@@ -662,19 +663,20 @@ function runSearch(L, fvpl, sp, useGpu, hooks) {
     const label = { text: 'on the graphics card', gpu: true }; let r = null;
     try { r = await gpuSearch(g, s, { stopped: () => stopped, tries: t => hooks.progress(t, label) }); }
     catch (e) { g.destroy(); if (!stopped) { h.stop(); hooks.failed('The graphics card stopped (' + e.message + '). Search again, or turn the graphics card off in Settings.'); } return; }
-    g.destroy(); if (r) done({ sol: r.sol, seq: r.seq, lt: r.lt }, label);
+    g.destroy(); if (r && r.exhausted) { if (!stopped) { h.stop(); hooks.failed(NO_SPEND); } } else if (r) done({ sol: r.sol, seq: r.seq, lt: r.lt }, label);
   };
   if (useGpu) gpu(); else cpu();
   return h;
 }
 const workerCode = `onmessage = e => { const j = e.data; const L = parseLock(unhex(j.fvpl));
   const sp = makeSpend(L, unhex(j.tx).reverse(), j.vout, j.amount, j.outs.map(([v, k]) => [v, unhex(k)]));
-  const r = search(sp, { start: j.start, step: j.step, tick: t => { postMessage({ tries: t }); return true; } });
-  if (r.sol) postMessage({ sol: r.sol, seq: sp.seq, lt: sp.locktime }); };`;
-function mainThread(L, sp0, tries, progress, found, stopped) {
-  const sp = makeSpend(L, sp0.prev, sp0.vout, sp0.amount, sp0.outputs), tab = filterTable(L, Math.min(...L.D)); let sq = 1, lt = LT0; const CH = 50000;
-  const step = () => { if (stopped()) return; const r = search(sp, { start: sq, seqEnd: sq, ltStart: lt, ltCount: CH, table: tab }); tries[0] += r.tries; progress();
-    if (r.sol) return found({ sol: r.sol, seq: sp.seq, lt: sp.locktime }); lt += CH; if (lt >= LT0 + LTN) { lt = LT0; sq++; } setTimeout(step, 0); };
+  const room = nonceRoom(L), from = Math.floor(room * j.part / j.parts), to = Math.floor(room * (j.part + 1) / j.parts);   // each worker its own share of the room
+  const r = search(sp, { from, to, tick: t => { postMessage({ tries: t }); return true; } });
+  if (r.sol) postMessage({ sol: r.sol, seq: sp.seq, lt: sp.locktime }); else postMessage({ tries: r.tries, exhausted: true }); };`;
+function mainThread(L, sp0, tries, progress, found, stopped, none) {
+  const sp = makeSpend(L, sp0.prev, sp0.vout, sp0.amount, sp0.outputs), tab = filterTable(L, Math.min(...L.D)), room = nonceRoom(L); let k = 0; const CH = 50000;
+  const step = () => { if (stopped()) return; const r = search(sp, { from: k, to: k + CH, table: tab }); tries[0] += r.tries; progress();
+    if (r.sol) return found({ sol: r.sol, seq: sp.seq, lt: sp.locktime }); k += CH; if (k >= room) return none(); setTimeout(step, 0); };
   step();
 }
 let searchView = { f: 0, text: 'Starting.', note: null };
@@ -1182,6 +1184,6 @@ if (NT && (link_.pending || link_.phones.length)) listen();
 setInterval(() => { if (!sub || !pool) return; const up = [...pool.listConnectionStatus().values()].filter(Boolean).length;
   if (up < link_.relays.length) { unlisten(); listen(); } }, 20000);
 /*SIM*/
-window.__vault = { store: () => store, link: () => link_, pc: () => ({ run: !!pcRun, id: pcFrom && pcFrom.id, queue: pcQueue.length }), sim: () => ({ levels: SIM_LEVELS, state: sim }), askAgain: () => { for (const k in spentAsked) delete spentAsked[k]; } };   // for the tests
+window.__vault = { run: (fvplHex, prevHex, vout, amount, outs, gpu) => new Promise(res => { const L = parseLock(unhex(fvplHex)); runSearch(L, unhex(fvplHex), makeSpend(L, unhex(prevHex), vout, amount, outs.map(([v, k]) => [v, unhex(k)])), !!gpu, { note() {}, progress() {}, found: d => res({ found: d }), failed: t => res({ failed: t }) }); }), store: () => store, link: () => link_, pc: () => ({ run: !!pcRun, id: pcFrom && pcFrom.id, queue: pcQueue.length }), sim: () => ({ levels: SIM_LEVELS, state: sim }), askAgain: () => { for (const k in spentAsked) delete spentAsked[k]; } };   // for the tests
 }
 </script>

@@ -193,19 +193,20 @@ async function gpuSelfTest(g, sp) {
 
 /* The search: seq 1, 2, ... over every locktime, the card filtering, the processor checking what passes. Three
    batches are kept queued on the card, each sized to about a fifth of a second (Windows stops a batch that runs
-   for two). on.tries(total) now and then; resolves { sol, seq, lt } or null when stopped. */
+   for two). on.tries(total) now and then; resolves { sol, seq, lt }, null when stopped, or { exhausted: true } when the room held no spend. */
 async function gpuSearch(g, sp, on) {
   const lock = sp.lock, f = lock.D.indexOf(Math.min(...lock.D)), tab = filterTable(lock, lock.D[f]);
   g.setTable(tab);
   const DEPTH = 3; let chunk = 1 << 20, tries = 0, last = performance.now();
-  for (let sq = 1; sq <= 0x7ffffffe; sq++) {
+  const room = nonceRoom(lock), seqs = Math.ceil(room / LTN);          // the room for the nonce (core.js): nothing outside it is tried
+  for (let sq = 1; sq <= seqs; sq++) {
     sp.seq = (SEQBIT | sq) >>> 0;
     const m1 = midOf(headOf(sp, lock.codes[f], sp.seq)), m0 = midOf(headOf(sp, lock.codes[f + 1], sp.seq));
     g.setMids(m0, m1);
-    const queued = []; let lt = LT0;
-    while (lt < LT0 + LTN || queued.length) {
+    const queued = []; let lt = LT0; const ltEnd = LT0 + Math.min(LTN, room - (sq - 1) * LTN);
+    while (lt < ltEnd || queued.length) {
       if (on.stopped()) { await Promise.allSettled(queued.map(q => q.p)); return null; }
-      while (queued.length < DEPTH && lt < LT0 + LTN) { const n = Math.min(chunk, LT0 + LTN - lt); queued.push({ p: g.run(lt, n, 0), lt0: lt, n }); lt += n; }
+      while (queued.length < DEPTH && lt < ltEnd) { const n = Math.min(chunk, ltEnd - lt); queued.push({ p: g.run(lt, n, 0), lt0: lt, n }); lt += n; }
       const q = queued.shift(); let r = await q.p;
       let lts = r.lts;
       if (r.count > g.CAP) {                         // too many passed (a wide filter): this range again in small pieces
@@ -218,5 +219,5 @@ async function gpuSearch(g, sp, on) {
       if (ms < 100 && chunk < (1 << 27)) chunk *= 2; else if (ms > 250 && chunk > (1 << 16)) chunk >>= 1;
     }
   }
-  return null;
+  return { exhausted: true };
 }

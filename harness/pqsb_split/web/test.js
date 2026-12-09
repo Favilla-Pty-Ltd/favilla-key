@@ -60,6 +60,20 @@ try { C.addrToSpk('bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyv'); ok(false, 'bad 
   bad('another nonce', b => { b[13] ^= 1; });
   bad('another vault', b => { b[5] ^= 1; });
   bad('a time-locked nonce', b => { b[12] &= 0x7f; });
+  // the room for the nonce (9 Dec 2026, docs/PQSB_SPLIT.md 4.9): an answer from outside it is refused, whatever it holds
+  const room = C.nonceRoom(L);
+  ok(room === Math.ceil(C.ROOM * C.expectedTries(L)) && C.nonceIndex(V.sequence, V.locktime) < room && C.nonceAllowed(L, V.sequence, V.locktime), 'the vector nonce is inside the room (' + room.toLocaleString() + ' nonces, ' + C.ROOM + ' times the expected tries)');
+  ok(!C.nonceAllowed(L, (C.SEQBIT | 1) >>> 0, C.LT0 + room) && C.nonceAllowed(L, (C.SEQBIT | 1) >>> 0, C.LT0 + room - 1) && !C.nonceAllowed(L, (C.SEQBIT | 2) >>> 0, C.LT0) && !C.nonceAllowed(L, C.SEQBIT >>> 0, C.LT0), 'the room ends where it should: its last nonce is in, the next and any other sequence are out');
+  { // a real second spend of the same payment, found beyond the room, is a valid transaction and is still refused
+    const far = C.makeSpend(L, sp0.prev, sp0.vout, sp0.amount, sp0.outputs); let found = null;
+    for (let sq = 2; sq < 40 && !found; sq++) { far.seq = (C.SEQBIT | sq) >>> 0; for (let lt = C.LT0; lt < C.LT0 + 400000; lt++) { far.locktime = lt; const s = C.exactCheck(far); if (s) { found = s; break; } } }
+    ok(!!found, 'found another passing transaction of the same payment outside the room (sequence ' + (far.seq & 0x7fffffff) + ')');
+    let why = ''; try { C.checkSearchAnswer(sp0, C.answerBytes(far, found)); } catch (e) { why = e.message; }
+    ok(/outside the room/.test(why), 'the phone refuses it: ' + why);
+  }
+  { const part = C.makeSpend(L, sp0.prev, sp0.vout, sp0.amount, sp0.outputs), k = C.nonceIndex(V.sequence, V.locktime);
+    const r1 = C.search(part, { from: 0, to: k }), r2 = C.search(part, { from: k, to: k + 1 });
+    ok(r1.sol === null && r1.exhausted && r1.tries === k && !!r2.sol && r2.tries === 1, 'a part of the room with no spend in it ends as exhausted; the part holding the vector nonce finds it'); }
   const other = C.makeSpend(L, C.unhex(V.funding.txid_internal_hex), V.funding.vout, V.funding.amount, V.outputs.map((o, i) => [i ? o.value + 1 : o.value - 1, C.unhex(o.spk_hex)]));
   try { C.checkSearchAnswer(other, ans); ok(false, 'an answer for another payment refused'); } catch (e) { ok(true, 'an answer for another payment refused: ' + e.message); }
   try { C.readJob(job.slice(0, job.length - 1)); ok(false, 'a cut job refused'); } catch (e) { ok(true, 'a cut job refused'); }

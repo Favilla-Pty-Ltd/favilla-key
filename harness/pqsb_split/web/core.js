@@ -425,27 +425,48 @@ function top48(m, lt) {                   // top 48 bits of sha256d(head || lt |
   ST2.set(IV); compressW(ST2);
   return (ST2[0] >>> 0) * 65536 + (ST2[1] >>> 16);
 }
-/* Search seq numbers start, start+step, ... over locktimes; calls tick(tries) now and then. */
+/* The room for the nonce (9 Dec 2026, docs/PQSB_SPLIT.md 4.9, issue #123). A level is the work of a forger who must
+   find a second transaction that one spend's openings satisfy. Whoever runs the search could look instead for two
+   passing transactions that open the same entries, one for the owner and one for itself: easy when thousands of
+   millions pass, as they do over every sequence and locktime. So the nonce is kept to a fixed room, counted from
+   sequence 1, locktime 500,000,000, and only ROOM times the expected tries long: a search finds a spend in it with
+   chance 1 - e^-ROOM (99.75% at 6), and only about ROOM transactions pass in all (measured on the vectors: 3 to 4 at ROOM 4), so a searcher has next to nothing to
+   choose between. A phone takes no answer from outside the room. Nonce k is sequence 1 + floor(k / 2^29),
+   locktime 500,000,000 + k mod 2^29. */
+const TRIES = { pins: {0: 2 ** 9, 64: 2 ** 15.79, 72: 2 ** 23.79, 80: 2 ** 31.79, 88: 2 ** 39.79},
+                tags: {0: 2 ** 3.46, 64: 2 ** 11.46, 72: 2 ** 19.46, 80: 2 ** 27.46, 88: 2 ** 35.46} };
+const expectedTries = lock => TRIES[lock.tagged ? 'tags' : 'pins'][lock.bits];
+const ROOM = 6;
+const nonceRoom = lock => lock.bits === 0 ? LTN : Math.ceil(ROOM * expectedTries(lock));   // the test layouts: one whole sequence
+function nonceIndex(seq, lt) {              // the nonce's place in the room, or -1 for a nonce that is not of the kind the KEY signs
+  const sq = (seq & 0x7fffffff) >>> 0; if (!(seq & SEQBIT) || sq < 1 || lt < LT0 || lt - LT0 >= LTN) return -1;
+  return (sq - 1) * LTN + (lt - LT0);
+}
+const nonceAllowed = (lock, seq, lt) => { const k = nonceIndex(seq, lt); return k >= 0 && k < nonceRoom(lock); };
+/* Search nonces opts.from .. opts.to of the room (all of it by default); calls tick(tries) now and then.
+   { sol, tries }, and exhausted: true when the part was searched to its end with no spend in it. */
 function search(sp, opts = {}) {
   const lock = sp.lock, f = lock.D.indexOf(Math.min(...lock.D)), tab = opts.table || filterTable(lock, lock.D[f]);
-  const step = opts.step || 1, ltCount = opts.ltCount || LTN, M48 = 2 ** 48; let tries = 0;
-  const seqEnd = opts.seqEnd || 0x7ffffffe, lt0 = opts.ltStart || LT0;
-  for (let sq = opts.start || 1; sq <= seqEnd; sq += step) {
+  const room = nonceRoom(lock), M48 = 2 ** 48; let tries = 0;
+  let k = Math.max(0, opts.from || 0); const end = Math.min(room, opts.to === undefined ? room : opts.to);
+  while (k < end) {
+    const sq = 1 + Math.floor(k / LTN), off = k % LTN, n = Math.min(LTN - off, end - k);
     sp.seq = (SEQBIT | sq) >>> 0;
     const m1 = midOf(headOf(sp, lock.codes[f], sp.seq)), m0 = midOf(headOf(sp, lock.codes[f + 1], sp.seq));
-    for (let lt = lt0; lt < lt0 + ltCount; lt++) {
+    for (let lt = LT0 + off; lt < LT0 + off + n; lt++) {
       tries++;
       if ((tries & 0xffff) === 0 && opts.tick && opts.tick(tries) === false) return { sol: null, tries };
       let u = top48(m0, lt) - top48(m1, lt); if (u < 0) u += M48;
       let d = u * 2; if (d >= M48) d -= M48;
-      let lo = 0, hi = tab.lo.length - 1, k = -1;
-      while (lo <= hi) { const mid = (lo + hi) >> 1; if (tab.lo[mid] <= d) { k = mid; lo = mid + 1; } else hi = mid - 1; }
-      if (k < 0 || d > tab.hi[k]) continue;
+      let lo = 0, hi = tab.lo.length - 1, j = -1;
+      while (lo <= hi) { const mid = (lo + hi) >> 1; if (tab.lo[mid] <= d) { j = mid; lo = mid + 1; } else hi = mid - 1; }
+      if (j < 0 || d > tab.hi[j]) continue;
       sp.locktime = lt;
       const sol = exactCheck(sp); if (sol) return { sol, tries };
     }
+    k += n;
   }
-  return { sol: null, tries };
+  return { sol: null, tries, exhausted: true };
 }
 /* The deposit (audit F1, 6 Dec 2026): the KEY takes the amount only from the deposit transaction itself,
    proven by its txid (the same check as its PSBT signing). readTx: txid (internal order) and outputs. */
@@ -510,6 +531,7 @@ function checkSearchAnswer(sp, b) {
   if (!eq(b.subarray(5, 9), sp.lock.program.subarray(0, 4))) throw new Error('This answer is for another vault');
   const seq = rd32(b, 9), lt = rd32(b, 13);
   if (!(seq & SEQBIT) || lt < LT0 || lt - LT0 >= LTN) throw new Error('This answer would time-lock the spend: refused');
+  if (!nonceAllowed(sp.lock, seq, lt)) throw new Error('This answer is from outside the room this page searches in, which would leave a searcher a choice of answers: refused');
   const sol = []; for (let i = 0; i < H; i++) { const j = b[17 + 2 * i], s = b[18 + 2 * i]; if (j >= NUM || s > 1) throw new Error('Not a Favilla search answer'); sol.push([j, s ? -1 : 1]); }
   const s0 = sp.seq, l0 = sp.locktime; sp.seq = seq >>> 0; sp.locktime = lt;
   const mine = exactCheck(sp); sp.seq = s0; sp.locktime = l0;
@@ -591,4 +613,4 @@ function checkAndBuild(sp, sol, answer) {
   const vsize = Math.ceil((3 * base.length + tx.length) / 4), txid = hex(sha256d(base).reverse());
   return { tx, txid, vsize, problems };
 }
-if (typeof module !== 'undefined') module.exports = { tagSolve, tagRun, tagArrangements, TEV, readTx, urParts, UR_KEY_MAX, chooseFragments, bwEncode, crc32, cborBstr, hex, unhex, sha256, sha256d, ripemd160, hash160, segwitAddr, addrToSpk, urEncodeBytes, URCollector, bwDecode, parseLock, makeSpend, search, exactCheck, request, checkAndBuild, digests, filterTable, LT0, LTN, SEQBIT, N, jobBytes, readJob, answerBytes, checkSearchAnswer };
+if (typeof module !== 'undefined') module.exports = { expectedTries, nonceRoom, nonceIndex, nonceAllowed, ROOM, tagSolve, tagRun, tagArrangements, TEV, readTx, urParts, UR_KEY_MAX, chooseFragments, bwEncode, crc32, cborBstr, hex, unhex, sha256, sha256d, ripemd160, hash160, segwitAddr, addrToSpk, urEncodeBytes, URCollector, bwDecode, parseLock, makeSpend, search, exactCheck, request, checkAndBuild, digests, filterTable, LT0, LTN, SEQBIT, N, jobBytes, readJob, answerBytes, checkSearchAnswer };

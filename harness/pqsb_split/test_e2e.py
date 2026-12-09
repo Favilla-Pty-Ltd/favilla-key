@@ -83,6 +83,7 @@ for level in [int(x) for x in os.environ.get('PQV_LEVELS', '0 64 128 192').split
     sol, tries = sp.search()
     print(f'  search: {tries} tries in {time.time() - t0:.1f} s')
     check(sol is not None, 'the phone finds a spend on coarse values alone')
+    check(phone.nonce_allowed(lock, sp.seq, sp.locktime), f'its nonce is inside the room for the nonce ({phone.nonce_index(sp.seq, sp.locktime):,} of {phone.nonce_room(lock):,})')
     req = sp.request(sol)
     if REQV2:
         code, v1 = esp32(sp.request(sol, dep))

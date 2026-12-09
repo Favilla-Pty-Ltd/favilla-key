@@ -218,7 +218,8 @@ The phone may hand the search, and only the search, to a computer with a graphic
 moves but public numbers, and nothing that comes back is trusted:
 
 **9 Dec 2026: see 4.9.** A searcher that picks the nonce can lower the forgery level against an
-attacker who can also break ECDSA. Until that is settled, hand the search only to a computer you control.
+attacker who can also break ECDSA. The vault page now keeps the nonce to a fixed room, which takes
+that choice away from a searching computer; the apps do not yet, and a hacked phone is not covered.
 
 - **The job (FVSJ), phone to computer**, an animated UR `bytes` code of plain parts (about 2.3 KB,
   16 parts at 150 bytes):
@@ -267,9 +268,10 @@ attacker who can also break ECDSA. Until that is settled, hand the search only t
   computer reads it off the QR pictures and searches on WebGPU, the phone reads the answer and makes
   the request; the ESP32's deposit check, the KEY's code and Bitcoin Core take the result).
 
-### 4.9 A searcher that picks the nonce (open, 9 Dec 2026)
+### 4.9 A searcher that picks the nonce (9 Dec 2026)
 
-**Not solved. Found by reading PQSB's updated paper (its remark on predictable nonces) against
+**Partly solved (the room for the nonce, below): a searching computer is covered on the vault
+page, a hacked phone is not. Found by reading PQSB's updated paper (its remark on predictable nonces) against
 this design. Our own reading, not reviewed.**
 
 PQSB's level is the work of a forger who sees one spend and must find another transaction that
@@ -313,10 +315,34 @@ is exactly the attacker this vault is for, so it counts.
 - The same holds for a hacked phone: the split keeps the secrets off it, and the KEY shows the
   true destination, but it does not yet stop this.
 
-**Directions, none built:** the KEY draws a random nonce for the approved payment and fixes
-everything but a range no larger than the search needs, so that about one passing transaction
-exists and the searcher has nothing to choose between; or whatever PQSB's own separation of
-search and signing turns out to be (announced as their next update).
+**Built, 9 Dec 2026: the room for the nonce (the vault page and the reference; ours, not
+reviewed).** The search is easy to steer only because so many transactions pass: over every
+sequence and locktime, thousands of millions for one payment. So the nonce is kept to a fixed
+room. Nonce k is sequence `1 + k // 2^29` (bit 31 set) and locktime `500,000,000 + k % 2^29`, and
+only k below 6 times the level's expected tries is in the room (`nonce_room` in `phone.py`,
+`nonceRoom` in the page's `core.js`).
+
+- The page searches only inside the room, on the processor and on the graphics card, as the
+  phone and as the searching computer.
+- **The phone takes no answer from outside it** (`checkSearchAnswer`), whatever the answer holds.
+- About 6 transactions pass in the room (measured on the vectors at 4 times: 3 to 4), so a
+  dishonest searcher has about 6 sets of openings to aim a second transaction at, not thousands
+  of millions. By the same rough count as above that costs it 2^80 / 6 at level 80: about 2.6
+  bits under the level's name, not 25.
+- A search finds a spend in the room with chance 1 - e^-6: about 1 search in 400 ends with none,
+  and the owner is told to change the fee by a sat or two and search again. Each new payment
+  gives the searcher another room, so this should stay rare, and it does.
+
+What this covers: a dishonest searching computer, with an honest phone. **What it does not
+cover: a hacked phone.** It can still vary the payment itself (the fee by a sat, the change
+address) to make more rooms, and nothing but the phone enforces the room. For that the KEY has
+to bind the payment before the search: it is shown the payment, the owner approves, the KEY
+draws a random nonce for it, records it, and later opens only for that payment and nonce inside
+the room. Not built: it needs a second exchange with the KEY and firmware, and PQSB's own
+separation of search and signing (announced as their next update) should be seen first.
+
+The apps do not enforce the room yet (issue #124). Until they do, an app's remote search is
+covered only against theft today, as before.
 
 ### 4.8 Outside review of the at-rest case (PQSB issues #7 and #21, 7 Dec 2026)
 
