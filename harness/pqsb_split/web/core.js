@@ -486,14 +486,37 @@ function readTx(tx) {
 }
 /* the tags' entries of a solution of a lock with tags: found again from its entries, the same each time */
 function tagsOf(sol) { const t = tagSolve(sol.map(x => x[0])); if (!t) throw new Error('the tags of this solution cannot be met'); return t; }
-function request(sp, sol, prevTx) {         // prevTx given: FVPS v2, what the KEY accepts; else v1 (what its G0 is handed)
+function request(sp, sol, prevTx, keyfirst) {   // prevTx given: FVPS v2, what the KEY accepts; else v1 (what its G0 is handed). keyfirst: v3 (docs 13)
   const L = sp.lock;
+  if (keyfirst && !prevTx) throw new Error('a KEY-first (v3) request carries the deposit transaction');
   if (prevTx) { const t = readTx(prevTx); if (!eq(t.txid, sp.prev)) throw new Error('The deposit transaction is not the one spent'); }
-  const v1 = cat(new TextEncoder().encode('FVPS'), new Uint8Array([prevTx ? 2 : 1, L.level]), u32le(L.index), L.program, sp.prev,
+  const ver = keyfirst ? 3 : (prevTx ? 2 : 1);
+  const v1 = cat(new TextEncoder().encode('FVPS'), new Uint8Array([ver, L.level]), u32le(L.index), L.program, sp.prev,
     u32le(sp.vout), u64le(sp.amount), u32le(sp.seq), u32le(sp.locktime), new Uint8Array([sp.outputs.length]),
     ...sp.outputs.map(([v, s]) => cat(u64le(v), new Uint8Array([s.length]), s)),
     new Uint8Array(sol.flatMap(([j, e]) => [j, e === 1 ? 0 : 1])), new Uint8Array(L.tagged ? tagsOf(sol) : []));
   return prevTx ? cat(v1, new Uint8Array([prevTx.length & 255, prevTx.length >> 8]), prevTx) : v1;
+}
+/* The strong option: the KEY first, with change (docs/PQSB_SPLIT.md 13). The KEY is shown the payment and the
+   owner approves it, then the KEY draws a uniform nonce it carries in an OP_RETURN output, before any search. So
+   the phone cannot change the payment or predict the nonce, and a spend may carry change: into a new quantum-safe
+   vault (the default) or to an ordinary address (with a warning). */
+const NONCE_LEN = 32, CHANGE_NONE = 0, CHANGE_VAULT = 1, CHANGE_ADDR = 2;
+const opreturn = nonce => [0n, cat(new Uint8Array([0x6a, 0x20]), nonce)];
+const keyfirstOutputs = (recipients, nonce, change) => change ? [...recipients, change, opreturn(nonce)] : [...recipients, opreturn(nonce)];
+function approveRequest(lock, prev, vout, amount, recipients, prevTx, change, changeAmount, changeSpk) {   // FVPN v1
+  const t = readTx(prevTx); if (!eq(t.txid, prev)) throw new Error('The deposit transaction is not the one spent');
+  let b = cat(new TextEncoder().encode('FVPN'), new Uint8Array([1, lock.level]), u32le(lock.index), lock.program,
+    prev, u32le(vout), u64le(BigInt(amount)), new Uint8Array([recipients.length]),
+    ...recipients.map(([v, s]) => cat(u64le(BigInt(v)), new Uint8Array([s.length]), s)), new Uint8Array([change]));
+  if (change !== CHANGE_NONE) { b = cat(b, u64le(BigInt(changeAmount))); if (change === CHANGE_ADDR) b = cat(b, new Uint8Array([changeSpk.length]), changeSpk); }
+  return cat(b, new Uint8Array([prevTx.length & 255, prevTx.length >> 8]), prevTx);
+}
+function parseNonceReply(b) {                // FVNR v1: the nonce, and the change vault's FVPL when change goes into a new vault
+  if (new TextDecoder().decode(b.subarray(0, 4)) !== 'FVNR' || b[4] !== 1) throw new Error('not an FVNR reply');
+  const nonce = b.slice(5, 5 + NONCE_LEN), change = b[5 + NONCE_LEN]; let k = 6 + NONCE_LEN, lockBlob = null;
+  if (change === CHANGE_VAULT) { const ln = b[k] | b[k + 1] << 8; lockBlob = b.slice(k + 2, k + 2 + ln); k += 2 + ln; }
+  return { nonce, change, lockBlob };
 }
 /* Search on another computer (7 Dec 2026, docs/PQSB_SPLIT.md 4.7). The phone hands the search, and only the
    search, to a computer: FVSJ, the job, is what search() needs (the public lock and the payment); FVSR, the
@@ -613,4 +636,4 @@ function checkAndBuild(sp, sol, answer) {
   const vsize = Math.ceil((3 * base.length + tx.length) / 4), txid = hex(sha256d(base).reverse());
   return { tx, txid, vsize, problems };
 }
-if (typeof module !== 'undefined') module.exports = { expectedTries, nonceRoom, nonceIndex, nonceAllowed, ROOM, tagSolve, tagRun, tagArrangements, TEV, readTx, urParts, UR_KEY_MAX, chooseFragments, bwEncode, crc32, cborBstr, hex, unhex, sha256, sha256d, ripemd160, hash160, segwitAddr, addrToSpk, urEncodeBytes, URCollector, bwDecode, parseLock, makeSpend, search, exactCheck, request, checkAndBuild, digests, filterTable, LT0, LTN, SEQBIT, N, jobBytes, readJob, answerBytes, checkSearchAnswer };
+if (typeof module !== 'undefined') module.exports = { expectedTries, nonceRoom, nonceIndex, nonceAllowed, ROOM, tagSolve, tagRun, tagArrangements, TEV, readTx, urParts, UR_KEY_MAX, chooseFragments, bwEncode, crc32, cborBstr, hex, unhex, sha256, sha256d, ripemd160, hash160, segwitAddr, addrToSpk, urEncodeBytes, URCollector, bwDecode, parseLock, makeSpend, search, exactCheck, request, checkAndBuild, digests, filterTable, LT0, LTN, SEQBIT, N, jobBytes, readJob, answerBytes, checkSearchAnswer, opreturn, keyfirstOutputs, approveRequest, parseNonceReply, NONCE_LEN, CHANGE_NONE, CHANGE_VAULT, CHANGE_ADDR };

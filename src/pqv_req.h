@@ -37,7 +37,7 @@ static size_t pqv_req_v1_len(const uint8_t *p, size_t n) {
   size_t k = 4 + 1 + 1 + 4 + 32 + 32 + 4 + 8 + 4 + 4;   /* up to n_out: 94 */
   if (n < k + 1 || memcmp(p, "FVPS", 4)) return 0;
   const uint8_t n_out = p[k++];
-  if (n_out < 1 || n_out > 2) return 0;
+  if (n_out < 1 || n_out > 4) return 0;    /* PQV_MAX_OUT: recipient(s), change, the OP_RETURN nonce (docs 13) */
   for (int o = 0; o < n_out; o++) {
     if (n - k < 9) return 0;
     k += 8; const uint8_t sl = p[k++];
@@ -57,7 +57,7 @@ static int pqv_req_from_v2(uint8_t *p, size_t n, size_t *v1_len, uint64_t *prove
   *v1_len = 0; *proven = 0;
   if (n < 5 || memcmp(p, "FVPS", 4)) return PQVR_FORMAT;
   if (p[4] == 1) return PQVR_OLD;
-  if (p[4] != 2) return PQVR_FORMAT;
+  if (p[4] != 2 && p[4] != 3) return PQVR_FORMAT;   /* v3 (KEY-first, docs 13) proves the amount the same way */
   const size_t m = pqv_req_v1_len(p, n);
   if (!m || n - m < 2) return PQVR_FORMAT;
   const size_t tl = (size_t)p[m] | (size_t)p[m + 1] << 8;
