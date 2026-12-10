@@ -800,8 +800,9 @@ One recipient, one change, one nonce: the request for that is 231 of the 248 byt
     one coin on a vault's address the phone chooses, and that choice belongs in the count. Sequence
     and locktime are the phone's, inside the room;
   - the one-opening bound assumes no restart or recovery can allow a second, different opening.
-    **That does not hold across a restore**: the records live on the signer chip of one KEY, and
-    words restored on another KEY, or on this one after a wipe, start with no records (4.4). The
+    **That does not hold across KEYs**: the records live on the signer chip of one KEY, and words
+    restored on another KEY start with no records (4.4). On the same KEY the record page is never
+    erased by the firmware, a wipe included; a full erase of the chip by a programmer clears it. The
     check 4.4 asks of the app after a restore is not built. Until it is, a strong vault that has
     been approved or opened on one KEY must not be used from another;
   - what the phone learns from the KEY's refusals has not been analysed.
