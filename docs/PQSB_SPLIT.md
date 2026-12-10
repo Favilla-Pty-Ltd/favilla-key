@@ -655,7 +655,8 @@ so it can line up a theft transaction in advance. Two things close that:
    carried in an `OP_RETURN` output (PQSB's own fix). Because the openings each passing transaction
    selects now depend on that value, the phone cannot line up a theft transaction in advance; it is
    left the few answers in the room, after the nonce is known. By the rough count of 4.9 that is about
-   2.6 bits under the level's name, the same small margin the room gives against a searching computer,
+   2.6 bits under the level's name for one approved payment (up to 4.2 if all three approvals of a
+   vault are used, see 13.5), the same kind of margin the room gives against a searching computer,
    now against a hacked phone too.
 
 Binding the payment is also what lets a spend carry change: once the KEY fixes every output before the
@@ -754,7 +755,27 @@ One recipient, one change, one nonce: the request for that is 231 of the 248 byt
 ### 13.5 What it costs, and what is still open
 
 - Two more scans per spend, and about 43 vB for the nonce output (about 1,266 vB with change).
-- Still ours and unreviewed; the hacked-phone margin (2.6 bits) is the estimate of 4.9. PQSB's own
+- **An outside review of the split (a note on EspressoSystems/PQSB issue 7, 10 Dec 2026)** looked at
+  the code before the strong vault existed and says, for a searcher that picks among the passing
+  answers:
+  - the loss is a factor N, the number of passing answers the searcher can choose among, **whoever
+    draws the nonce** (machine-checked as an upper bound per try; whether the real locks reach it is
+    open). A nonce from the signer does not remove it. What limits it is a cap on N;
+  - with about 6 passing answers a payment, that is log2(6 M) bits for M approved payments: 2.6 bits
+    for one, **4.2 bits when all three approvals of a vault are used** (so about 2^75.8 at level 80
+    and 2^83.8 at level 88, by this rough count; 6 is a mean, a payment can hold more);
+  - the three things it lists as helping are what the strong vault now does: the KEY binds the
+    payment first, the nonce comes from the KEY, and the KEY (not only the phone) refuses an answer
+    from outside the room. What it asks for beyond that, a rule the KEY enforces on *which* passing
+    answer it opens, is not built: the G0 cannot tell the first passing answer from the fourth
+    without doing the search itself;
+  - its proof of a nonce per round is for a fresh, uniform, independent draw from 2^256 for every
+    try. Ours is one number a payment from the KEY, with the tries counted in sequence and locktime
+    inside the room. Before the approval none of the tries can be computed, but they are not
+    independent draws, so that theorem does not cover the strong vault as built. Open, and asked;
+  - for V2 the proof at rest covers a model of the KEY's derivation; the KEY's V2 spend in flight
+    is not proved (only the lock script, for keys the builder draws).
+- Still ours and unreviewed; the hacked-phone margin above is an estimate. PQSB's own
   separation of search and signing, announced as their next update, should be compared when it lands.
 - The nonce is made from a key, not drawn. Espresso's Remark 3 asks for a uniform nonce the signer
   draws; a keyed function of the payment is unpredictable to anyone without the seed, but this
