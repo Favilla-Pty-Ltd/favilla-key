@@ -14,7 +14,7 @@ let bad = 0; const ok = (c, m) => { console.log((c ? '  ok   ' : '  FAIL ') + m)
   const v1 = unhex(V.fvps_v1_hex);
   io().set(v1); n = x.sim_spend(V.lock_number, V.level, v1.length, 0);
   const s = io().slice(0, n), dv = new DataView(s.buffer);
-  ok(n === 17 + 2 * 43 && Number(dv.getBigUint64(0, true)) === V.funding.amount && s[16] === V.outputs.length && Number(dv.getBigUint64(17, true)) === V.outputs[0].value, 'check only: the summary (amount ' + Number(dv.getBigUint64(0, true)) + ', fee ' + Number(dv.getBigUint64(8, true)) + ')');
+  ok(n === 17 + 4 * 43 && Number(dv.getBigUint64(0, true)) === V.funding.amount && s[16] === V.outputs.length && Number(dv.getBigUint64(17, true)) === V.outputs[0].value, 'check only: the summary (amount ' + Number(dv.getBigUint64(0, true)) + ', fee ' + Number(dv.getBigUint64(8, true)) + ')');
   io().set(v1); n = x.sim_spend(V.lock_number, V.level, v1.length, 1);
   ok(n > 0 && hex(io().subarray(0, n)) === V.fvpw_hex, 'the openings are the vector\'s (' + n + ' bytes)');
   const b = v1.slice(); b[b.length - 1] ^= 1; io().set(b); n = x.sim_spend(V.lock_number, V.level, b.length, 1);

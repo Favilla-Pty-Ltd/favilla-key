@@ -638,8 +638,9 @@ taught it: a V2 vault is for the vault test page and the simulator for now.
 
 ## 13. The strong option: the KEY first, with change (10 Dec 2026)
 
-**Design, not built yet. Ours, unreviewed. The owner chose on 10 Dec 2026 to build this so that a
-vault spend can have change, not only one output.** It is PQSB's own answer to 4.9 (a uniform
+**Built on the vault test page and its signer simulator (10 Dec 2026); not yet in a KEY's firmware.
+Ours, unreviewed. The owner chose on 10 Dec 2026 to build this so that a vault spend can have change,
+not only one output.** It is PQSB's own answer to 4.9 (a uniform
 nonce the signer draws) put into the split, plus the room of 4.9 kept as well.
 
 ### 13.1 Why
@@ -732,3 +733,22 @@ so no new key type. The KEY makes at most one change vault per spend.
 - The apps and the vault page: the extra round, the change UI, and the room enforced (issue #124).
 - Still ours and unreviewed; the hacked-phone margin (2.6 bits) is the estimate of 4.9. PQSB's own
   separation of search and signing, announced as their next update, should be compared when it lands.
+
+### 13.5 What is built (10 Dec 2026)
+
+- **The signer and the ESP32 check** (`g0/src/pqv.c`, `src/pqv_req.h`) take up to four outputs, the last of
+  which may be the nonce (`OP_RETURN`, no value), and a version 3 request. They do not yet keep the approval:
+  that is the firmware still to write.
+- **The reference** (`harness/pqsb_split/phone.py`, `keyfirst_test.py` in `run.sh`): FVPN, FVNR, the outputs in
+  order, FVPS v3, and a model of the KEY's approval and its checks at the open. Each spend is accepted by
+  Bitcoin Core's consensus library (recipient, change into a new vault, the nonce: about 1,266 vB).
+- **The vault test page and the simulator** (`web/page.html`, `web/sim.js`, `web/strongtest.js`). On Send, the
+  switch "The KEY first (strong)", off by default. With it on: the change goes into a new vault (the next number,
+  made by the KEY) or to an address with a plain warning; "Show the payment to the KEY" shows FVPN; on the
+  simulator, "Approve a payment (KEY first)" proves the amount from the deposit, shows the payment, and on ENTER
+  draws the number and shows FVNR; the page adds the new vault to its list and the number to the payment, then
+  searches (here or on a computer) and makes a version 3 request. The simulator then opens only for the
+  approved outputs, with its number last, found inside the room, and refuses the same spend sent as version 2.
+- **A limit of three approvals a vault** on the simulator: each approval draws a new number, and so gives a
+  hacked phone another room of answers to choose from, so they are counted. The firmware should do the same.
+- A real KEY does not have the approval yet, so against a real KEY the switch must stay off.

@@ -1,7 +1,8 @@
 #!/bin/sh
 # The vault test bench page (one self-contained HTML file) from page.html, bw.js and core.js.
 # Tests: node test.js (the core against ../vectors.json), node test.js ../vectors_tags.json (the lock with tags);
-# node roomtest.js (the room for the nonce, docs/PQSB_SPLIT.md 4.9); node gputest.js (the graphics-card search on
+# node roomtest.js (the room for the nonce, docs/PQSB_SPLIT.md 4.9); node strongtest.js (the strong option, 13: the KEY
+# first, with change, against the simulator); node gputest.js (the graphics-card search on
 # WebGPU SwiftShader against the processor); node videotest.js; node e2e.js (the page in Chromium with
 # Playwright, the KEY's code ../host_pqv.bin and Bitcoin Core's rules ../verify; needs npm jsqr@1.4.0
 # qrcode-generator@1.4.4 and nostr-tools@2.26.0 in libs/; ws@8.18.0 for nettest.js).

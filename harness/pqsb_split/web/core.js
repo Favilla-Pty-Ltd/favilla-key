@@ -537,7 +537,7 @@ function readJob(b) {
   const ln = b[5] | b[6] << 8; let k = 7 + ln; if (b.length < k + 32 + 4 + 8 + 1) bad();
   const fvpl = b.slice(7, k), lock = parseLock(fvpl);
   const prev = b.slice(k, k + 32); k += 32; const vout = rd32(b, k); k += 4; const amount = rd64(b, k); k += 8;
-  const n = b[k++]; if (n < 1 || n > 2) bad(); const outs = [];
+  const n = b[k++]; if (n < 1 || n > 4) bad(); const outs = [];
   for (let i = 0; i < n; i++) { if (k + 9 > b.length) bad(); const v = rd64(b, k); k += 8; const sl = b[k++]; if (sl > 34 || k + sl > b.length) bad(); outs.push([v, b.slice(k, k + sl)]); k += sl; }
   if (k !== b.length) bad();
   let sum = 0n; for (const [v] of outs) sum += v; if (sum > amount) throw new Error('The job pays out more than the vault holds');

@@ -1,4 +1,4 @@
-/* sim.c: the KEY's vault code (g0/src/pqv.c, unchanged) built for a browser, for the KEY simulator page
+/* sim.c: the KEY's vault code (g0/src/pqv.c) built for a browser, for the KEY simulator page
  * (harness/pqsb_split/web). A TEST for throwaway amounts: a browser is not a signer. No libc: the few
  * functions the code needs are below. Build: sim/build.sh. */
 #include <stdint.h>
@@ -43,7 +43,7 @@ int EXPORT(sim_export)(uint32_t index, uint32_t level) {
     size_t n = pqv_export(&L, io, sizeof io); memset(&L, 0, sizeof L); return n ? (int)n : -101;
 }
 /* a spend request (FVPS v1) in io[0..n). reveal 0: check only; io gets the summary: amount u64 | fee u64 |
- * n_out | 2 x (value u64 | spk_len | spk 34). reveal 1: the openings (FVPW) into io, their length returned.
+ * n_out | PQV_MAX_OUT x (value u64 | spk_len | spk 34). reveal 1: the openings (FVPW) into io, their length returned.
  * The caller keeps the never-twice record (SHA-256 of the request) BEFORE it shows the openings. */
 int EXPORT(sim_spend)(uint32_t index, uint32_t level, uint32_t n, uint32_t reveal) {
     static uint8_t req[600], out[4096]; pqv_record_t rec; pqv_summary_t s; size_t ol = 0;
@@ -56,6 +56,6 @@ int EXPORT(sim_spend)(uint32_t index, uint32_t level, uint32_t n, uint32_t revea
     if (reveal) { memcpy(io, out, ol); memset(out, 0, sizeof out); return (int)ol; }
     uint8_t *p = io; for (int i = 0; i < 8; i++) *p++ = (uint8_t)(s.amount >> (8 * i)); for (int i = 0; i < 8; i++) *p++ = (uint8_t)(s.fee >> (8 * i));
     *p++ = s.n_out;
-    for (int o = 0; o < 2; o++) { for (int i = 0; i < 8; i++) *p++ = (uint8_t)(s.value[o] >> (8 * i)); *p++ = s.spk_len[o]; memcpy(p, s.spk[o], 34); p += 34; }
+    for (int o = 0; o < PQV_MAX_OUT; o++) { for (int i = 0; i < 8; i++) *p++ = (uint8_t)(s.value[o] >> (8 * i)); *p++ = s.spk_len[o]; memcpy(p, s.spk[o], 34); p += 34; }
     return (int)(p - io);
 }
