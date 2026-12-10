@@ -636,14 +636,14 @@ the entries, the same each time.
 The apps (iPhone, Android) accept levels 80 and 88 only and will refuse a V2 vault until they are
 taught it: a V2 vault is for the vault test page and the simulator for now.
 
-## 13. The strong option: the KEY first, with change (10 Dec 2026)
+## 13. The strong vault: the KEY first, with change (10 Dec 2026)
 
-**Built on the vault test page and its signer simulator (10 Dec 2026); not yet in a KEY's firmware.
-Ours, unreviewed. The owner chose on 10 Dec 2026 to build this so that a vault spend can have change,
-not only one output.** It is PQSB's own answer to 4.9 (a uniform
-nonce the signer draws) put into the split, plus the room of 4.9 kept as well.
+**Built in the KEY's firmware (G0 vault test image and ESP32), on the vault test page and in its signer
+simulator (10 Dec 2026). Ours, unreviewed, a TEST. The owner chose on 10 Dec 2026 to build this so that
+a vault spend can have change, not only one output.** It is PQSB's own answer to 4.9 (a nonce from the
+signer that the searcher cannot predict) put into the split, with the room of 4.9 kept as well.
 
-### 13.1 Why
+### 13.1 Why, and why it is a kind of vault
 
 The room (4.9) covers a dishonest searching computer but not a hacked phone: the phone can vary the
 payment (the fee, a change address) to make many rooms, and it knows everything before the search,
@@ -651,104 +651,125 @@ so it can line up a theft transaction in advance. Two things close that:
 
 1. **The KEY binds the payment.** It is shown the whole payment and the owner approves it before any
    search, so the phone cannot change it afterward. One payment, one room.
-2. **The KEY draws a random nonce for it.** A uniform 256-bit value the KEY picks after approval and
-   the phone cannot predict, carried in an `OP_RETURN` output (PQSB's own fix). Because the openings
-   each passing transaction selects now depend on that value, the phone cannot line up a theft
-   transaction in advance; it is left the few answers in the room, after the nonce is known, with no
-   time before the spend. By the rough count of 4.9 that is about 2.6 bits under the level's name,
-   the same small margin the room gives against a searching computer, now against a hacked phone too.
+2. **The KEY gives a nonce for it.** A 256-bit value the phone cannot predict before the approval,
+   carried in an `OP_RETURN` output (PQSB's own fix). Because the openings each passing transaction
+   selects now depend on that value, the phone cannot line up a theft transaction in advance; it is
+   left the few answers in the room, after the nonce is known. By the rough count of 4.9 that is about
+   2.6 bits under the level's name, the same small margin the room gives against a searching computer,
+   now against a hacked phone too.
 
-Binding the payment is also what lets a spend carry change: once the KEY fixes and signs over every
-output, the number of outputs no longer gives a hacked phone room to search, so a recipient output
-and a change output are safe where in the room-only design they were not.
+Binding the payment is also what lets a spend carry change: once the KEY fixes every output before the
+search, the number of outputs no longer gives a hacked phone room to search.
 
-### 13.2 The extra exchange
+**It cannot be a switch on a spend.** A first build (earlier on 10 Dec) had a switch on the Send page.
+A hacked phone would simply leave it off and spend the old way. So the approval is a property of the
+vault: a **strong vault** has secrets of its own, and the KEY's signer opens it only by the strong
+path. An ordinary vault (V1 or V2) is unchanged and is not made stronger by any of this.
 
-Before the search, one more round with the KEY (two scans, or over a cable):
+### 13.2 The strong vault
+
+- Its lock is the lock with tags (section 12), level 80 or 88, derived with its own label
+  (`Favilla PQSB strong v1`), so strong vault 3 and ordinary vault 3 share nothing: no secret, no
+  address. The ordinary path (G0 ops 1 and 2) can never derive it, so it can never open it.
+- Its public lock is **FVPL version 2**: the bytes of version 1 with the version byte 2. That is how a
+  phone knows it must ask the KEY first.
+- It also has a **nonce key**, 32 bytes from the same derivation, which never leaves the G0.
+- The nonce for a payment is `HMAC-SHA512(nonce key, "FVNR" | program | H)[0..32)`, where `H` is
+  SHA-256 over the approved outputs, each as `value u64 LE | spk_len u8 | spk`. No random draw: the
+  same payment always gets the same nonce (so asking twice gives a hacked phone nothing new), and a
+  payment that differs in one satoshi gets an unrelated one. Without the seed it cannot be predicted.
+
+### 13.3 The exchange before the search
+
+One more round with the KEY (two scans):
 
 **FVPN v1 (phone to KEY): the payment to approve.**
 ```
 "FVPN" | 1 | level u8 | index u32 LE | program 32
-       | prev txid 32 (internal order) | vout u32 LE | amount i64 LE
-       | n_outs u8 | n_outs x ( value i64 LE | spk_len u8 | spk )     # recipient outputs only
+       | prev txid 32 (internal order) | vout u32 LE | amount u64 LE
+       | 1 | value u64 LE | spk_len u8 | spk                          # one recipient
        | change u8:  0x00 none
-                     0x01 into a new vault:   change_amount i64 LE
-                     0x02 to an address:      change_amount i64 LE | spk_len u8 | spk
+                     0x01 into the next strong vault:  change_amount u64 LE
+                     0x02 to an address:               change_amount u64 LE | spk_len u8 | spk
        | u16 LE len | raw prev tx                                     # proves the amount, as FVPS v2
 ```
 
-The KEY proves the amount from the prev tx (as FVPS v2, audit F1), works out the fee
-(`amount - sum(recipient outputs) - change_amount`), and shows the owner every recipient output, the
-change, the fee and the level. On ENTER it:
+The ESP32 (`src/pqv_req.h`, `pqv_req_from_fvpn`) proves the amount from the deposit transaction (as
+FVPS v2, audit F1), refuses more out than in, and shows the owner the vault, the recipient, the change
+and the fee. On ENTER and the spend PIN it sends the G0 **op 3, APPROVE**
+(`program 32 | value | spk_len | spk | change | [change_amount [| spk_len | spk]]`). The G0:
 
-- draws a uniform 256-bit nonce `R` from its TRNG;
-- if change is `0x01`, derives the next vault (index + 1) and builds its lock and P2WSH;
-- records, keyed by the approved payment: `R`, the change-vault index if any, and the fee, with the
-  state "approved, awaiting the answer";
-- returns FVNR.
+- derives strong vault `index` and refuses if its program is not the one given, or if the vault has
+  already been opened;
+- if change is `0x01`, derives strong vault `index + 1`; its P2WSH is the change output;
+- hashes the outputs (recipient, then change) to `H` and writes an approval record (`PQA1`: level,
+  index, program, `H`) to its flash page, unless that exact record is already there. **At most three
+  approvals a vault** (`0xC4` after that): each approved payment is one more room of answers;
+- returns the nonce, and the change vault's FVPL when there is one.
 
 **FVNR v1 (KEY to phone): the nonce, and the change vault.**
 ```
-"FVNR" | 1 | R 32 | change u8 (echo)
-       | if change == 0x01:  u16 LE len | the change vault's FVPL
+"FVNR" | 1 | nonce 32 | change u8 (echo)
+       | if change == 0x01:  u16 LE len | the change vault's FVPL (version 2)
 ```
 
-The phone now assembles the outputs in this fixed order, which the KEY recomputes when it opens:
+The phone assembles the outputs in this fixed order:
 
-1. the recipient outputs, in the order given;
-2. the change output, if any (the new vault's P2WSH from the FVPL, or the address given);
-3. the nonce output last: value 0, script `6a 20` then the 32 bytes of `R` (an `OP_RETURN`, +43 vB).
+1. the recipient;
+2. the change, if any (the new vault's P2WSH from the FVPL, or the address given);
+3. the nonce last: value 0, script `6a 20` then the 32 bytes (an `OP_RETURN`, +43 vB).
 
 It then searches the room over sequence and locktime as before, the outputs (so the nonce) fixed.
 
-**FVPS v3 (phone to KEY): the found spend.** The bytes of FVPS v2 (it already serialises every
-output, the change and the nonce among them) with version `3`. Version 3 tells the KEY this is a
-KEY-first vault, so besides the v2 checks it must:
+**FVPS v3 (phone to KEY): the found spend.** The bytes of FVPS v2 with version `3`. The ESP32 proves
+the amount as for v2, shows the payment again, and sends the G0 **op 5, OPEN_STRONG** (the inner
+request is the v1 part, as before). The G0 derives the strong vault and, before the usual checks:
 
-- find its record for this payment and see the state is "approved";
-- see the last output is `6a 20` then exactly the `R` it recorded;
-- see the recipient outputs and the change match what it approved;
-- see the nonce (sequence, locktime) is inside the room for the level (`nonce_allowed`);
+- the last output must be `6a 20` and exactly the nonce for the other outputs (`0x8A` if not);
+- the sequence and locktime must be inside the room for the level (`0x89` if not): 6 times the
+  expected tries, 1,107,732,586 nonces at level 80 and 283,579,541,914 at level 88;
+- an approval record for exactly these outputs must exist (`0x8B` if not).
 
-then open as usual, and move the record to "opened". A v3 request with no matching approved record,
-or any mismatch, is refused. A KEY-first vault refuses a v1 or v2 (search-first) open.
+Then it opens as an ordinary vault does, with the same never-twice record. A version 2 request names
+an ordinary vault, whose derivation never gives a strong vault's program, so it is refused (`0x82`).
+**op 4, EXPORT_STRONG** is op 1 for a strong vault.
 
-### 13.3 Change
+### 13.4 Change
 
-- `0x01` into a new vault keeps the change quantum-safe: its deposit is this spend's change output,
-  and it appears in the phone as a fresh vault (READY until the spend confirms, then LOADED). This is
-  the default the owner chose.
-- `0x02` to an address is allowed with a plain warning that that change is only as safe as an
-  ordinary key, for when the owner means to move it out.
-- `0x00` is the whole-coin spend of today.
+- `0x01` into the next strong vault keeps the change behind hashes: its deposit is this spend's
+  change output, and the phone adds it as a fresh vault (READY until the spend confirms, then LOADED).
+  This is the default the owner chose. The owner should not have used that vault number for a strong
+  vault before.
+- `0x02` to an address is allowed with a plain warning, on the phone and on the KEY, that that change
+  is only as safe as an ordinary key.
+- `0x00` is the whole-coin spend.
 
-The new-vault change is the only new secret-bearing step; it reuses the existing vault derivation,
-so no new key type. The KEY makes at most one change vault per spend.
+One recipient, one change, one nonce: the request for that is 231 of the 248 bytes the G0 takes.
 
-### 13.4 What it costs, and what is still open
+### 13.5 What it costs, and what is still open
 
-- Two more scans per spend (or a cable), and about 43 vB for the nonce output.
-- Firmware: the FVPN/FVNR round and the record's new "approved" state in `g0/src/pqv.c`, the ESP32's
-  amount proof extended to FVPN, and the owner-facing approve screen.
-- The apps and the vault page: the extra round, the change UI, and the room enforced (issue #124).
+- Two more scans per spend, and about 43 vB for the nonce output (about 1,266 vB with change).
 - Still ours and unreviewed; the hacked-phone margin (2.6 bits) is the estimate of 4.9. PQSB's own
   separation of search and signing, announced as their next update, should be compared when it lands.
+- The nonce is made from a key, not drawn. Espresso's Remark 3 asks for a uniform nonce the signer
+  draws; a keyed function of the payment is unpredictable to anyone without the seed, but this
+  difference is for a reviewer to weigh.
+- An ESP32 that is itself hacked can ask the G0 for approvals (three a vault) without the owner. The
+  G0 has no screen; this is the same trust the ordinary vault already puts in the ESP32's screen.
+- The apps: issue #125.
 
-### 13.5 What is built (10 Dec 2026)
+### 13.6 What is built (10 Dec 2026)
 
-- **The signer and the ESP32 check** (`g0/src/pqv.c`, `src/pqv_req.h`) take up to four outputs, the last of
-  which may be the nonce (`OP_RETURN`, no value), and a version 3 request. They do not yet keep the approval:
-  that is the firmware still to write.
-- **The reference** (`harness/pqsb_split/phone.py`, `keyfirst_test.py` in `run.sh`): FVPN, FVNR, the outputs in
-  order, FVPS v3, and a model of the KEY's approval and its checks at the open. Each spend is accepted by
-  Bitcoin Core's consensus library (recipient, change into a new vault, the nonce: about 1,266 vB).
-- **The vault test page and the simulator** (`web/page.html`, `web/sim.js`, `web/strongtest.js`). On Send, the
-  switch "The KEY first (strong)", off by default. With it on: the change goes into a new vault (the next number,
-  made by the KEY) or to an address with a plain warning; "Show the payment to the KEY" shows FVPN; on the
-  simulator, "Approve a payment (KEY first)" proves the amount from the deposit, shows the payment, and on ENTER
-  draws the number and shows FVNR; the page adds the new vault to its list and the number to the payment, then
-  searches (here or on a computer) and makes a version 3 request. The simulator then opens only for the
-  approved outputs, with its number last, found inside the room, and refuses the same spend sent as version 2.
-- **A limit of three approvals a vault** on the simulator: each approval draws a new number, and so gives a
-  hacked phone another room of answers to choose from, so they are counted. The firmware should do the same.
-- A real KEY does not have the approval yet, so against a real KEY the switch must stay off.
+- **The G0** (`g0/src/pqv.c`: `pqv_derive_kind`, `pqv_nonce`, `pqv_strong_check`, `pqv_room`;
+  `g0/src/pqv_glue.inc`: ops 3, 4, 5 and the `PQA1` records). Vault test image only (`g0_pqv`).
+- **The ESP32** (`src/multisig_ui.inc`): Quantum vault > Show a vault > lock "Strong vault (V2)";
+  Quantum vault > Approve a payment (scans FVPN, shows FVNR); Sign a vault spend takes version 3.
+- **The tests** (`harness/pqsb_split/keyfirst_test.py` in `run.sh`): the real ESP32 check and the real
+  G0 glue on the host, every refusal above, the three approvals, and each spend accepted by Bitcoin
+  Core's consensus library.
+- **The vault test page and the simulator** (`web/page.html`, `web/sim.js`, `sim/sim.c`,
+  `web/strongtest.js`). The page has no switch: a version 2 lock is a strong vault, and its Send page
+  only offers "Show the payment to the KEY". The simulator runs the KEY's own code for the approval,
+  the nonce, the room and the open (lock "Strong").
+- Not yet tried on a KEY (bench: issue #121).
+

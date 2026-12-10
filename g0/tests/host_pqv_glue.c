@@ -79,6 +79,20 @@ static int records(void) {
 }
 
 int main(int argc, char **argv) {
+    /* host_pqv_glue op SEEDHEX PAGE.bin OP LEVEL INDEX IN.bin OUT.bin: one command as the ESP32 would send it, the
+     * record page kept in PAGE.bin between runs (missing: a blank page). Prints "result RC" (the G0's code, decimal).
+     * For the strong option's tests (harness/pqsb_split/keyfirst_test.py). */
+    if (argc == 9 && !strcmp(argv[1], "op")) {
+        for (int i = 0; i < 64; i++) { unsigned v; if (sscanf(argv[2] + 2 * i, "%2x", &v) != 1) return 2; s_seed[i] = (uint8_t)v; }
+        g_ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
+        memset(fake, 0xFF, sizeof fake); readf(argv[3], fake, sizeof fake);
+        static uint8_t in[1024], pay[PQV_OUT_MAX]; size_t il = readf(argv[7], in, sizeof in), pl = 0;
+        if (il > PQV_IN_LEN - 8) { printf("result 193\n"); return 1; }        /* too long for PQV_IN: bad input, as the ESP32 would get */
+        int rc = run((uint8_t)atoi(argv[4]), (uint8_t)atoi(argv[5]), (uint32_t)atoi(argv[6]), in, il, pay, &pl);
+        FILE *f = fopen(argv[3], "wb"); fwrite(fake, 1, sizeof fake, f); fclose(f);
+        f = fopen(argv[8], "wb"); fwrite(pay, 1, pl, f); fclose(f);
+        printf("result %d\n", rc); return rc != 0;
+    }
     if (argc != 6) { fprintf(stderr, "usage: see the top of host_pqv_glue.c\n"); return 2; }
     g_ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
     for (int i = 0; i < 64; i++) { unsigned v; sscanf(argv[1] + 2 * i, "%2x", &v); s_seed[i] = (uint8_t)v; }

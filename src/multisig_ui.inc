@@ -780,6 +780,10 @@ static const char* pqvRcText(uint8_t rc) {
     case 0x84: case 0x85: return "Spend does not match vault";
     case 0x86: return "Vault already opened";
     case 0x88: return "Spend is time-locked";
+    case 0x89: return "Found outside the room";       // the strong option (10 Dec 2026)
+    case 0x8A: return "Not the approved number";
+    case 0x8B: return "Payment not approved first";
+    case 0xC4: return "3 payments approved already";
     case 0xC2: return "Vault records full";
     case 0xC3: return "Record write failed";
     default:   return "Vault not opened";
@@ -805,25 +809,29 @@ static void btcVaultShow() {
   static const char* lvDescs[] = { "The quicker search", "256x harder to forge" };
   const int lp = msPickFrom("Vault level", lvItems, 2, lvDescs);
   if (lp < 0) return;
-  static const char* lkItems[] = { "New vault (V2)", "Made before (V1)" };
-  static const char* lkDescs[] = { "20x fewer tries", "Vaults of 6 to 8 Dec" };
-  const int lk = msPickFrom("Vault lock", lkItems, 2, lkDescs);
+  // 10 Dec 2026, the strong option (docs/PQSB_SPLIT.md 13): a strong vault has secrets of its own, and the G0 opens
+  // it only for a payment approved on this KEY before the search (Approve a payment). Its change can go into the next one.
+  static const char* lkItems[] = { "New vault (V2)", "Strong vault (V2)", "Made before (V1)" };
+  static const char* lkDescs[] = { "20x fewer tries", "Approve first, change", "Vaults of 6 to 8 Dec" };
+  const int lk = msPickFrom("Vault lock", lkItems, 3, lkDescs);
   if (lk < 0 || !pqvReady()) return;
-  const uint8_t level = (uint8_t)((lp == 1 ? 88 : 80) | (lk == 0 ? 0x80 : 0));
+  const bool strong = lk == 1;
+  const uint8_t level = (uint8_t)((lp == 1 ? 88 : 80) | (lk == 2 ? 0 : 0x80));
   uint8_t pkt[G0_SEED_IN_LEN] = {0}; uint8_t kind = 0;
   if (pqvSpendPin(pkt, &kind, "MAKING VAULT", "VAULT READY") != 1) return;
   static PS_ARRAY(uint8_t, lock, 3200);
   size_t n = 0; uint8_t rc = 0xFF; bool ok;
   emberWorkingArm(32);
-  { BgSpin _s(C_EB_BRASS); ok = g0_pqv(1, level, (uint32_t)k, nullptr, 0, pkt, kind, lock, sizeof lock, &n, &rc); }
+  { BgSpin _s(C_EB_BRASS); ok = g0_pqv(strong ? 4 : 1, level, (uint32_t)k, nullptr, 0, pkt, kind, lock, sizeof lock, &n, &rc); }
   mbedtls_platform_zeroize(pkt, sizeof pkt);
-  if (!ok || n < 42 || memcmp(lock, "FVPL", 4) || lock[5] != level || lock[6] != (uint8_t)k) {
+  if (!ok || n < 42 || memcmp(lock, "FVPL", 4) || lock[4] != (strong ? 2 : 1) || lock[5] != level || lock[6] != (uint8_t)k) {
     dispError(pqvRcText(rc)); errorPause(); return;
   }
   pinAnimSuccess();
   char addr[100]; pqvAddr(lock + 10, addr);
-  LOG_BOOT("[pqv] vault %d (level %u, lock %s): %s, public lock %u bytes\n", k, level & 0x7F, pqvLockName(level), addr, (unsigned)n);
-  char lbl[28]; snprintf(lbl, sizeof lbl, "VAULT %d  LEVEL %u %s", k, level & 0x7F, pqvLockName(level));
+  LOG_BOOT("[pqv] %svault %d (level %u, lock %s): %s, public lock %u bytes\n", strong ? "strong " : "", k, level & 0x7F, pqvLockName(level), addr, (unsigned)n);
+  char lbl[28];
+  if (strong) snprintf(lbl, sizeof lbl, "STRONG %d  LEVEL %u", k, level & 0x7F); else snprintf(lbl, sizeof lbl, "VAULT %d  LEVEL %u %s", k, level & 0x7F, pqvLockName(level));
   char tail[24]; snprintf(tail, sizeof tail, "%.8s...%.6s", addr, addr + strlen(addr) - 6);
   pqvCard(lbl, "Quantum-safe", tail, "Send it one payment only.");   // audit V3: a second coin here is stuck
   pqvShowUr(lock, n);
@@ -832,7 +840,7 @@ static void btcVaultShow() {
 // FVPS v1, read only to show it: the G0 checks every byte again against its own lock.
 // The phone sends v2 (the deposit transaction attached); src/pqv_req.h proves the amount and cuts it to v1.
 #include "pqv_req.h"
-struct pqv_req_view { bool timelocked; uint8_t level; uint32_t index; uint8_t program[32]; uint64_t amount; uint8_t n_out; uint64_t value[2]; uint8_t spk[2][34]; uint8_t spk_len[2]; };
+struct pqv_req_view { bool timelocked; uint8_t level; uint32_t index; uint8_t program[32]; uint64_t amount; uint8_t n_out; uint64_t value[4]; uint8_t spk[4][34]; uint8_t spk_len[4]; };
 static bool pqvParseReq(const uint8_t* p, size_t n, pqv_req_view* v) {
   if (n < 42 + 53 || memcmp(p, "FVPS", 4) || p[4] != 1) return false;
   v->level = p[5]; v->index = p[6] | (uint32_t)p[7] << 8 | (uint32_t)p[8] << 16 | (uint32_t)p[9] << 24;
@@ -846,7 +854,7 @@ static bool pqvParseReq(const uint8_t* p, size_t n, pqv_req_view* v) {
   }
   k += 8 + 4 + 4;
   v->n_out = p[k++];
-  if (v->n_out < 1 || v->n_out > 2) return false;
+  if (v->n_out < 1 || v->n_out > 4) return false;   // the last may be the nonce of a strong vault's payment (OP_RETURN, no value)
   uint64_t sum = 0;
   for (int o = 0; o < v->n_out; o++) {
     if (k + 9 > n) return false;
@@ -872,6 +880,7 @@ static void btcVaultSign() {
   int rl = (strcmp(type, "bytes") == 0) ? ur_extract_bytes(g_ms_scratch, (size_t)m, req, sizeof req) : -1;
   // F1 (6 Dec 2026): the amount comes from the deposit transaction, proven by its txid, never on trust.
   size_t v1 = 0; uint64_t proven = 0;
+  const bool strong = rl > 4 && req[4] == 3;          // version 3: a strong vault's spend, read before the check cuts it to v1
   const int pr = (rl > 0) ? pqv_req_from_v2(req, (size_t)rl, &v1, &proven) : PQVR_FORMAT;
   if (pr != PQVR_OK) {
     dispError(pr == PQVR_OLD ? "Update the app: no deposit" : pr == PQVR_PREV ? "Deposit does not match" :
@@ -883,7 +892,7 @@ static void btcVaultSign() {
   pqv_req_view v;
   if (!pqvParseReq(req, (size_t)rl, &v) || v.amount != proven) { dispError("Not a vault spend"); errorPause(); return; }
   if (v.timelocked) { dispError("Spend is time-locked"); errorPause(); return; }
-  if (!pqvLevelOk(v.level) || v.index > 9) { dispError("Not a vault of this KEY"); errorPause(); return; }
+  if (!pqvLevelOk(v.level) || v.index > 9 || (strong && !(v.level & 0x80))) { dispError("Not a vault of this KEY"); errorPause(); return; }
 
   // What it pays, before anything is opened.
   char vaddr[100], a[100], amt[32];
@@ -892,16 +901,20 @@ static void btcVaultSign() {
   approvalExtrasClear();
   approvalBody[0] = 0;
   formatSats(v.amount, amt);
-  { char t[220]; snprintf(t, sizeof t, "FROM VAULT %lu, LEVEL %u, %s\n%s\nHOLDS %s sats (proven)\n", (unsigned long)v.index, v.level & 0x7F, pqvLockName(v.level), vaddr, amt); strncat(approvalBody, t, APPROVAL_BODY_SZ - 1 - strlen(approvalBody)); }
+  { char t[220]; snprintf(t, sizeof t, "FROM %sVAULT %lu, LEVEL %u, %s\n%s\nHOLDS %s sats (proven)\n", strong ? "STRONG " : "", (unsigned long)v.index, v.level & 0x7F, pqvLockName(v.level), vaddr, amt); strncat(approvalBody, t, APPROVAL_BODY_SZ - 1 - strlen(approvalBody)); }
   uint64_t sum = 0;
   for (int o = 0; o < v.n_out; o++) {
+    if (v.spk_len[o] > 0 && v.spk[o][0] == 0x6a) {       // the payment's nonce: no value, not an address
+      if (!strong || o != v.n_out - 1 || v.value[o] != 0) { approvalBody[0] = 0; dispError("Outputs not accepted"); errorPause(); return; }
+      strncat(approvalBody, "\nTHE KEY'S NUMBER (no value)\n", APPROVAL_BODY_SZ - 1 - strlen(approvalBody)); continue;
+    }
     if (!psbtSpkToAddr(v.spk[o], v.spk_len[o], a)) strcpy(a, "(unknown script)");
     formatSats(v.value[o], amt); sum += v.value[o];
     char t[200]; snprintf(t, sizeof t, "\nSEND %s sats\n%s\n", amt, a);
     strncat(approvalBody, t, APPROVAL_BODY_SZ - 1 - strlen(approvalBody));
   }
   formatSats(v.amount - sum, amt);
-  { char t[160]; snprintf(t, sizeof t, "\nFEE %s sats\n\nThis vault opens once, for this transaction only.", amt); strncat(approvalBody, t, APPROVAL_BODY_SZ - 1 - strlen(approvalBody)); }
+  { char t[200]; snprintf(t, sizeof t, "\nFEE %s sats\n\nThis vault opens once, for this transaction only.%s", amt, strong ? " It must be the payment you approved." : ""); strncat(approvalBody, t, APPROVAL_BODY_SZ - 1 - strlen(approvalBody)); }
   g_approval_scroll = 0;
   dispApprovalScroll(g_approval_scroll);
   const unsigned long shownAt = millis();
@@ -925,7 +938,7 @@ static void btcVaultSign() {
   static PS_ARRAY(uint8_t, ans, 2304);
   size_t n = 0; uint8_t rc = 0xFF; bool ok;
   emberWorkingArm(32);
-  { BgSpin _s(C_EB_BRASS); ok = g0_pqv(2, v.level, v.index, req, (size_t)rl, pkt, kind, ans, sizeof ans, &n, &rc); }
+  { BgSpin _s(C_EB_BRASS); ok = g0_pqv(strong ? 5 : 2, v.level, v.index, req, (size_t)rl, pkt, kind, ans, sizeof ans, &n, &rc); }
   mbedtls_platform_zeroize(pkt, sizeof pkt);
   if (!ok || n < 7 || memcmp(ans, "FVPW", 4) || ans[4] != 1) { dispError(pqvRcText(rc)); errorPause(); return; }
   pinAnimSuccess();
@@ -936,13 +949,99 @@ static void btcVaultSign() {
   mbedtls_platform_zeroize(ans, n);
 }
 
-static const char* btcVaultItems[] = { "Show a vault", "Sign a vault spend" };
-static const char* btcVaultDescs[] = { "Its address for the app", "Scan the app's spend" };
+// APPROVE A PAYMENT (10 Dec 2026, the strong option, docs/PQSB_SPLIT.md 13). Before any search the phone shows
+// the payment of a strong vault (FVPN): the deposit proves the amount (src/pqv_req.h), the owner sees the address,
+// the change and the fee, and on ENTER and the spend PIN the G0 records the approval and gives the payment's
+// nonce, with the next strong vault's public lock when the change goes there. Shown back as FVNR:
+//   "FVNR" | 1 | nonce 32 | change | [length u16 | the change vault's FVPL]
+static void btcVaultApprove() {
+  if (!g_ceremonyBoot) { dispError("Sign in a Bitcoin life"); errorPause(); return; }
+  if (!pqvReady()) return;
+  if (!msEnsureMem()) { dispError("No memory"); errorPause(); return; }
+  static PS_ARRAY(uint8_t, pay, UR_MAX_MESSAGE);
+  char type[24];
+  int m = msScanUrOrText("APPROVE PAYMENT", "Scan the app's payment QR", g_ms_scratch, UR_MAX_MESSAGE - 1, type, 120000UL);
+  if (m < 0) { dispError("Bad QR sequence"); errorPause(); return; }
+  if (m == 0) return;
+  const int pl = (strcmp(type, "bytes") == 0) ? ur_extract_bytes(g_ms_scratch, (size_t)m, pay, sizeof pay) : -1;
+  size_t body = 0; pqv_fvpn_t f;
+  const int pr = (pl > 0) ? pqv_req_from_fvpn(pay, (size_t)pl, &body, &f) : PQVR_FORMAT;
+  if (pr != PQVR_OK) {
+    dispError(pr == PQVR_PREV ? "Deposit does not match" : pr == PQVR_NOT_VAULT ? "Deposit not to this vault" :
+              pr == PQVR_AMOUNT ? "Amount does not match" : "Not a payment to approve");
+    errorPause(); return;
+  }
+  if (!pqvLevelOk(f.level) || f.index > 8 + (f.change == 1 ? 0 : 1)) { dispError("Not a vault of this KEY"); errorPause(); return; }
+
+  char vaddr[100], a[100], amt[32];
+  pqvAddr(pay + 10, vaddr);
+  snprintf(approvalLine1, sizeof approvalLine1, "Vault %lu payment", (unsigned long)f.index);
+  approvalExtrasClear();
+  approvalBody[0] = 0;
+  formatSats(f.amount, amt);
+  { char t[220]; snprintf(t, sizeof t, "FROM STRONG VAULT %lu, LEVEL %u\n%s\nHOLDS %s sats (proven)\n", (unsigned long)f.index, f.level & 0x7F, vaddr, amt); strncat(approvalBody, t, APPROVAL_BODY_SZ - 1 - strlen(approvalBody)); }
+  if (!psbtSpkToAddr(f.pay_spk, f.pay_spk_len, a)) { approvalBody[0] = 0; dispError("Outputs not accepted"); errorPause(); return; }
+  formatSats(f.pay, amt);
+  { char t[200]; snprintf(t, sizeof t, "\nSEND %s sats\n%s\n", amt, a); strncat(approvalBody, t, APPROVAL_BODY_SZ - 1 - strlen(approvalBody)); }
+  if (f.change == 1) {
+    formatSats(f.change_amount, amt);
+    char t[160]; snprintf(t, sizeof t, "\nCHANGE %s sats\ninto strong vault %lu (made now)\n", amt, (unsigned long)f.index + 1); strncat(approvalBody, t, APPROVAL_BODY_SZ - 1 - strlen(approvalBody));
+  } else if (f.change == 2) {
+    if (!psbtSpkToAddr(f.change_spk, f.change_spk_len, a)) { approvalBody[0] = 0; dispError("Outputs not accepted"); errorPause(); return; }
+    formatSats(f.change_amount, amt);
+    char t[240]; snprintf(t, sizeof t, "\nCHANGE %s sats\n%s\nAn ordinary address: NOT quantum-safe.\n", amt, a); strncat(approvalBody, t, APPROVAL_BODY_SZ - 1 - strlen(approvalBody));
+  }
+  formatSats(f.amount - f.pay - f.change_amount, amt);
+  { char t[200]; snprintf(t, sizeof t, "\nFEE %s sats\n\nApprove before the search. The vault will open for this payment only.", amt); strncat(approvalBody, t, APPROVAL_BODY_SZ - 1 - strlen(approvalBody)); }
+  g_approval_scroll = 0;
+  dispApprovalScroll(g_approval_scroll);
+  const unsigned long shownAt = millis();
+  drainButtonsAfterTransition();
+  bool go = false;
+  while (true) {
+    esp_task_wdt_reset(); delay(20);
+    int maxScroll = g_approval_content_h - APV_VIEW_H; if (maxScroll < 0) maxScroll = 0;
+    const int STEP = APV_VIEW_H * 3 / 4;
+    if (btn3.isPressed()) { if (g_approval_scroll > 0) { g_approval_scroll -= STEP; if (g_approval_scroll < 0) g_approval_scroll = 0; dispApprovalScroll(g_approval_scroll); } continue; }
+    if (btn1.isPressed()) { if (maxScroll > 0) { g_approval_scroll += STEP; if (g_approval_scroll > maxScroll) g_approval_scroll = maxScroll; dispApprovalScroll(g_approval_scroll); } continue; }
+    if (btn2.isPressedFresh(shownAt)) { go = true; break; }
+    if (btn4.isPressed()) break;
+    g_ceremonyStart = millis();
+  }
+  approvalBody[0] = 0;
+  if (!go) { dispError("Cancelled"); delay(800); return; }
+
+  // the G0's APPROVE request: the program, then the recipient and the change exactly as the phone sent them
+  uint8_t ap[32 + 43 + 1 + 8 + 35]; size_t al = 32;
+  if (body < 87 || body - 87 > sizeof ap - 32) { dispError("Not a payment to approve"); errorPause(); return; }
+  memcpy(ap, pay + 10, 32); memcpy(ap + 32, pay + 87, body - 87); al += body - 87;
+  uint8_t pkt[G0_SEED_IN_LEN] = {0}; uint8_t kind = 0;
+  if (pqvSpendPin(pkt, &kind, "APPROVING", "APPROVED") != 1) return;
+  static PS_ARRAY(uint8_t, got, 3200);
+  static PS_ARRAY(uint8_t, reply, 3300);
+  size_t n = 0; uint8_t rc = 0xFF; bool ok;
+  emberWorkingArm(32);
+  { BgSpin _s(C_EB_BRASS); ok = g0_pqv(3, f.level, f.index, ap, al, pkt, kind, got, sizeof got, &n, &rc); }
+  mbedtls_platform_zeroize(pkt, sizeof pkt);
+  const bool withVault = f.change == 1;
+  if (!ok || rc != 0 || n < 32 || (withVault ? (n < 32 + 42 || memcmp(got + 32, "FVPL", 4) || got[36] != 2) : n != 32)) { dispError(pqvRcText(rc)); errorPause(); return; }
+  pinAnimSuccess();
+  size_t k = 0;
+  memcpy(reply, "FVNR", 4); k = 4; reply[k++] = 1; memcpy(reply + k, got, 32); k += 32; reply[k++] = f.change;
+  if (withVault) { const size_t fl = n - 32; reply[k++] = (uint8_t)fl; reply[k++] = (uint8_t)(fl >> 8); memcpy(reply + k, got + 32, fl); k += fl; }
+  LOG_BOOT("[pqv] strong vault %lu: payment approved, change %u, reply %u bytes\n", (unsigned long)f.index, f.change, (unsigned)k);
+  char lbl[28]; snprintf(lbl, sizeof lbl, "STRONG %lu  LEVEL %u", (unsigned long)f.index, f.level & 0x7F);
+  pqvCard(lbl, "Approved", "The KEY's number for it.", withVault ? "With the change vault." : "Scan it, then search.");
+  pqvShowUr(reply, k);
+}
+
+static const char* btcVaultItems[] = { "Show a vault", "Approve a payment", "Sign a vault spend" };
+static const char* btcVaultDescs[] = { "Its address for the app", "Strong vault: before search", "Scan the app's spend" };
 static void btcVaultMenu() {
   while (true) {
-    int pick = msPickFrom("Quantum vault", btcVaultItems, 2, btcVaultDescs);
+    int pick = msPickFrom("Quantum vault", btcVaultItems, 3, btcVaultDescs);
     if (pick < 0) return;
-    if (pick == 0) btcVaultShow(); else btcVaultSign();
+    if (pick == 0) btcVaultShow(); else if (pick == 1) btcVaultApprove(); else btcVaultSign();
   }
 }
 

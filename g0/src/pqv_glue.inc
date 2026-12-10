@@ -17,8 +17,15 @@
  *   op 1 EXPORT  SEED_IN/ENT_IN: the public lock FVPL (src/pqv.h)
  *   op 2 OPEN    SEED_IN/ENT_IN + the request FVPS: every check of pqv_spend, the record written,
  *                then the openings FVPW
+ *   The strong option (10 Dec 2026, docs/PQSB_SPLIT.md 13), a vault that opens only for a payment approved first:
+ *   op 4 EXPORT_STRONG  as op 1, the strong vault of that number (FVPL version 2)
+ *   op 3 APPROVE        the request is: program 32 | value u64 | spk_len | spk (the one recipient) | change 1 |
+ *                       [change amount u64 [| spk_len | spk]]  (change 0 none, 1 into the next strong vault, 2 to that
+ *                       script). SEED_IN/ENT_IN. The approval is recorded, then: nonce 32 [| the change vault's FVPL]
+ *   op 5 OPEN_STRONG    as op 2 for a strong vault: only a payment that was approved, with its nonce last,
+ *                       found inside the room
  *   rc: 0 ok | get_seed's codes (1..9, 0xE0..0xEF) | 0x80 + n for pqv error -n |
- *       0xC1 bad input | 0xC2 record page full | 0xC3 record write failed
+ *       0xC1 bad input | 0xC2 record page full | 0xC3 record write failed | 0xC4 three payments already approved
  *
  * RECORDS: one 2 KB page at 0x0801D000, below the Emberwill pages, kept clear by
  * this image's size cap (118,784 bytes). "PQVREC01" then 48-byte records:
@@ -26,6 +33,8 @@
  *   A record belongs to (level, number, program): a wallet restored from other words has other programs, so
  *   the old wallet's records do not block it (audit V4). The program is read from the request before the
  *   seed is fetched; a request naming a program that is not the derived lock's is refused by pqv_spend.
+ *   "PQA1" | level | 0 0 0 | lock number u32 LE | SHA-256 of an approved payment's outputs 32 | program, first 4:
+ *   an approval of a strong vault (three a vault at most; the same payment again uses its record).
  *   "PQR1" records (the first test image: txid, no program) match any program of their (level, number) and
  *   never a request hash (audit F1): those vaults stay refused. Never a second opening, only fewer.
  * written magic last, so a torn write is skipped; never erased once formatted.
@@ -39,7 +48,7 @@
 #define G0_REG_PQV_OUT  0x27
 #define G0_CMD_PQV      0x2B
 #define PQV_IN_LEN      256u
-#define PQV_OUT_MAX     (9u + PQV_EXPORT_MAX)
+#define PQV_OUT_MAX     (9u + 32u + PQV_EXPORT_MAX)
 #define PQV_REC_PAGE    0x0801D000u   /* must be writable under the MPU: main.c mpu_init, g_mpu_srd 0x03 in this image */
 #ifndef PQV_MAP                                  /* host tests map the page onto RAM */
 #define PQV_MAP(a)      ((const uint8_t *)(uintptr_t)(a))
@@ -82,9 +91,23 @@ static int pqv_rec_find(uint8_t level, uint32_t index, const uint8_t prog[32], u
     }
     return 0;
 }
-static int pqv_rec_write(int slot, uint8_t level, uint32_t index, const uint8_t prog[32], const uint8_t req[32]) {
+/* The approvals of a strong vault: how many, and 1 in *has if `hash` is among them. *free_slot as above. */
+static int pqv_appr_count(uint8_t level, uint32_t index, const uint8_t prog[32], const uint8_t hash[32], int *has, int *free_slot) {
+    const uint8_t *p = pqv_page() + 8; int n = 0;
+    *free_slot = -1; *has = 0;
+    for (unsigned i = 0; i < PQV_REC_SLOTS; i++, p += PQV_REC_LEN) {
+        if (pqv_blank(p, PQV_REC_LEN)) { if (*free_slot < 0) *free_slot = (int)i; continue; }
+        if (memcmp(p, "PQA1", 4)) continue;
+        uint32_t ix = p[8] | (uint32_t)p[9] << 8 | (uint32_t)p[10] << 16 | (uint32_t)p[11] << 24;
+        if (p[4] == level && ix == index && !memcmp(p + 44, prog, 4)) { n++; if (!memcmp(p + 12, hash, 32)) *has = 1; }
+    }
+    return n;
+}
+static int pqv_rec_write_as(const char *magic, int slot, uint8_t level, uint32_t index, const uint8_t prog[32], const uint8_t req[32]);
+static int pqv_rec_write(int slot, uint8_t level, uint32_t index, const uint8_t prog[32], const uint8_t req[32]) { return pqv_rec_write_as("PQR2", slot, level, index, prog, req); }
+static int pqv_rec_write_as(const char *magic, int slot, uint8_t level, uint32_t index, const uint8_t prog[32], const uint8_t req[32]) {
     uint8_t r[PQV_REC_LEN] = {0};
-    memcpy(r, "PQR2", 4); r[4] = level; memcpy(r + 44, prog, 4);
+    memcpy(r, magic, 4); r[4] = level; memcpy(r + 44, prog, 4);
     r[8] = (uint8_t)index; r[9] = (uint8_t)(index >> 8); r[10] = (uint8_t)(index >> 16); r[11] = (uint8_t)(index >> 24);
     memcpy(r + 12, req, 32);
     uint32_t a = PQV_REC_PAGE + 8u + (uint32_t)slot * PQV_REC_LEN;
@@ -100,6 +123,57 @@ static void pqv_out(uint8_t op, uint8_t rc, const uint8_t *p, size_t n) {
     g_pqv_out_len = (uint16_t)(9 + n); g_pqv_off = 0;
 }
 
+/* APPROVE (op 3): a payment of a strong vault, before any search. The recipient and the change are hashed as the
+ * spend will carry them, the approval is recorded, and the payment's nonce is returned, with the public lock of the
+ * next strong vault when the change goes there. Nothing is recorded for a vault that is already opened. */
+static int do_pqv_approve(uint8_t level, uint32_t index, size_t rl) {
+    const uint8_t op = 3, *q = g_pqv_in + 8; size_t k = 32;
+    uint8_t outs[2 * 43]; size_t on = 0, sl;
+    if (k + 9 > rl) goto bad;
+    sl = q[k + 8]; if (sl > 34 || k + 9 + sl + 1 > rl) goto bad;
+    { int zero = 1; for (int i = 0; i < 8; i++) if (q[k + i]) zero = 0; if (zero) goto bad; }
+    memcpy(outs, q + k, 9 + sl); on = 9 + sl; k += 9 + sl;
+    const uint8_t change = q[k++]; const uint8_t *camt = q + k, *cspk = NULL; size_t csl = 0;
+    if (change > 2) goto bad;
+    if (change) { if (k + 8 > rl) goto bad; k += 8; { int zero = 1; for (int i = 0; i < 8; i++) if (camt[i]) zero = 0; if (zero) goto bad; } }
+    if (change == 2) { if (k + 1 > rl) goto bad; csl = q[k++]; if (csl > 34 || k + csl > rl) goto bad; cspk = q + k; k += csl; }
+    if (k != rl) goto bad;
+    if (pqv_page_ready() != 0) { pqv_out(op, 0xC3, NULL, 0); return 0; }
+    { uint8_t rq[32]; int fs; if (pqv_rec_find(level, index, q, rq, &fs)) { pqv_out(op, (uint8_t)(0x80 - PQV_E_TWICE), NULL, 0); return 0; } }
+    pqv_stage = 2;
+    uint8_t seed[64], nkey[32], prog[32]; int step = 0; uint8_t d[8] = {0};
+    { uint8_t gr = get_seed(seed, &step, d); if (gr) { secure_wipe(seed, 64); pqv_out(op, gr, NULL, 0); return 0; } }
+    pqv_stage = 3;
+    int rc = pqv_derive_kind(g_ctx, seed, index, level, 1, &g_pqv_lock);
+    if (rc == PQV_OK && memcmp(g_pqv_lock.program, q, 32)) rc = PQV_E_LOCK;
+    size_t fl = 0;
+    if (rc == PQV_OK) {
+        memcpy(nkey, g_pqv_lock.nkey, 32); memcpy(prog, g_pqv_lock.program, 32);
+        if (change == 1) {                      /* the change vault: the next strong vault, its public lock sent back */
+            rc = pqv_derive_kind(g_ctx, seed, index + 1, level, 1, &g_pqv_lock);
+            if (rc == PQV_OK) { fl = pqv_export(&g_pqv_lock, g_pqv_out + 9 + 32, PQV_EXPORT_MAX); if (!fl) rc = PQV_E_INTERNAL; }
+            if (rc == PQV_OK) { memcpy(outs + on, camt, 8); outs[on + 8] = 34; outs[on + 9] = 0x00; outs[on + 10] = 0x20; memcpy(outs + on + 11, g_pqv_lock.program, 32); on += 43; }
+        } else if (change == 2) { memcpy(outs + on, camt, 8); outs[on + 8] = (uint8_t)csl; memcpy(outs + on + 9, cspk, csl); on += 9 + csl; }
+    }
+    secure_wipe(seed, 64);
+    if (rc != PQV_OK) { secure_wipe(&g_pqv_lock, sizeof g_pqv_lock); secure_wipe(nkey, 32); secure_wipe(g_pqv_out, sizeof g_pqv_out); pqv_out(op, (uint8_t)(0x80 - rc), NULL, 0); return 0; }
+    uint8_t oh[32]; int has = 0, slot = -1;
+    sha256(outs, on, oh);
+    const int n = pqv_appr_count(level, index, prog, oh, &has, &slot);
+    uint8_t wrc = 0;
+    if (!has) { if (n >= 3) wrc = 0xC4; else if (slot < 0) wrc = 0xC2; else if (pqv_rec_write_as("PQA1", slot, level, index, prog, oh) != 0) wrc = 0xC3; }
+    if (wrc) { secure_wipe(&g_pqv_lock, sizeof g_pqv_lock); secure_wipe(nkey, 32); secure_wipe(g_pqv_out, sizeof g_pqv_out); pqv_out(op, wrc, NULL, 0); return 0; }
+    memcpy(g_pqv_lock.nkey, nkey, 32); memcpy(g_pqv_lock.program, prog, 32);      /* the nonce is the spent vault's, not the change vault's */
+    pqv_nonce(&g_pqv_lock, oh, g_pqv_out + 9);
+    secure_wipe(&g_pqv_lock, sizeof g_pqv_lock); secure_wipe(nkey, 32);
+    pqv_stage = 21;
+    pqv_out(op, 0, g_pqv_out + 9, 32 + fl);
+    pqv_stage = 22;
+    return 0;
+bad:
+    pqv_out(op, 0xC1, NULL, 0); return 0;
+}
+
 static int do_pqv(void) {
     secure_wipe(g_pqv_out, sizeof g_pqv_out); g_pqv_out_len = 0; g_pqv_off = 0;
     pqv_stage = 1;
@@ -109,12 +183,15 @@ static int do_pqv(void) {
     const size_t rl = g_pqv_in[6] | (size_t)g_pqv_in[7] << 8;
     if (op == 0) { pqv_out(0, 0, (const uint8_t *)"PQV1", 4); return 0; }
     uint8_t D[PQV_H_MAX];
-    if ((op != 1 && op != 2) || !pqv_layout(level, D) || (level & 0x7F) == PQV_LEVEL_TEST || rl > PQV_IN_LEN - 8 || (op == 2 && rl < 42)) {
+    const int strong = op >= 3 && op <= 5;
+    if (op < 1 || op > 5 || !pqv_layout(level, D) || (level & 0x7F) == PQV_LEVEL_TEST || rl > PQV_IN_LEN - 8 || ((op == 2 || op == 5) && rl < 42)
+        || (strong && !(level & PQV_TAGS)) || (op == 3 && rl < 32 + 9 + 22 + 1)) {
         pqv_out(op, 0xC1, NULL, 0); return 0;
     }
+    if (op == 3) return do_pqv_approve(level, index, rl);
     /* OPEN: the record is checked before the seed is fetched, so a full page costs no PIN burn */
     pqv_record_t rec = {0}; int slot = -1, had = 0;
-    if (op == 2) {
+    if (op == 2 || op == 5) {
         if (pqv_page_ready() != 0) { pqv_out(op, 0xC3, NULL, 0); return 0; }
         had = pqv_rec_find(level, index, g_pqv_in + 8 + 10, rec.req, &slot);   /* the request's program */
         rec.used = (uint8_t)had;
@@ -124,10 +201,16 @@ static int do_pqv(void) {
     uint8_t seed[64]; int step = 0; uint8_t d[8] = {0};
     { uint8_t gr = get_seed(seed, &step, d); if (gr) { secure_wipe(seed, 64); pqv_out(op, gr, NULL, 0); return 0; } }
     pqv_stage = 3;
-    int rc = pqv_derive(g_ctx, seed, index, level, &g_pqv_lock);
+    int rc = pqv_derive_kind(g_ctx, seed, index, level, strong, &g_pqv_lock);
     secure_wipe(seed, 64);
     if (rc != PQV_OK) { secure_wipe(&g_pqv_lock, sizeof g_pqv_lock); pqv_out(op, (uint8_t)(0x80 - rc), NULL, 0); return 0; }
-    if (op == 1) {
+    if (op == 5) {                              /* a strong vault: only an approved payment, with its nonce, inside the room */
+        uint8_t oh[32]; int has = 0, fs = -1;
+        rc = pqv_strong_check(&g_pqv_lock, g_pqv_in + 8, rl, oh);
+        if (rc == PQV_OK) { pqv_appr_count(level, index, g_pqv_lock.program, oh, &has, &fs); if (!has) rc = PQV_E_APPROVAL; }
+        if (rc != PQV_OK) { secure_wipe(&g_pqv_lock, sizeof g_pqv_lock); pqv_out(op, (uint8_t)(0x80 - rc), NULL, 0); return 0; }
+    }
+    if (op == 1 || op == 4) {
         size_t n = pqv_export(&g_pqv_lock, g_pqv_out + 9, PQV_EXPORT_MAX);
         secure_wipe(&g_pqv_lock, sizeof g_pqv_lock);
         pqv_out(op, n ? 0 : 0xC1, g_pqv_out + 9, n);

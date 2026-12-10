@@ -382,9 +382,10 @@ function vaultState(k) {
   return ['READY', ''];
 }
 let lock = null, spend = null, screen = 'home';
-const key = () => lock ? lock.level + ':' + lock.index : '';
+const vkey = L => (L.strong ? 's' : '') + L.level + ':' + L.index;   // a strong vault and an ordinary one can share a number
+const key = () => lock ? vkey(lock) : '';
 /* the two locks (8 Dec 2026): V2 is the lock with tags over groups, which a new vault gets; V1 the first lock, with pins */
-const lockName = L => L.tagged ? 'V2' : 'V1';
+const lockName = L => L.strong ? 'strong' : L.tagged ? 'V2' : 'V1';
 const EXPECT2 = {0: 2 ** 3.46, 64: 2 ** 11.46, 72: 2 ** 19.46, 80: 2 ** 27.46, 88: 2 ** 35.46};
 const expectOf = L => expectedTries(L);
 let vtab = null;   // the tab the owner picked on a vault's page (none: Receive until it has its deposit, then Send)
@@ -430,7 +431,7 @@ function pageHome(m) {
 }
 function addVault(b) {
   let L; try { L = parseLock(b); } catch (e) { return scannerMsg('bad', e.message); }
-  const k = L.level + ':' + L.index; store.vaults[k] = hex(b); save(); closeScanner(); openVault(k);
+  const k = vkey(L); store.vaults[k] = hex(b); save(); closeScanner(); openVault(k);
 }
 /* A vault's page, as the app's wallet page (8 Dec 2026): its name and state, the balance, when the chain was last
    read, then History, Receive, Send and Coins. A search running here keeps the page on Send. */
@@ -578,8 +579,9 @@ function pageSend(m, d) {
   const chgNote = small(''); chgNote.id = 'chgNote';
   part.append(caps('Amount in BTC'), amt, el('div', '', ''), caps('The rest goes to'), chgSeg, chgField, chgNote);
   part.children[2].style.height = '10px';
-  const sw = el('label', 'switch'); sw.append(el('span', 'strong', 'The KEY first (strong)')); const stg = el('input'); stg.type = 'checkbox'; stg.id = 'strong'; stg.checked = strongOn; sw.append(stg);
-  const strongCard = card(sw, small('The KEY approves the payment before the search.'), help('The strong option: the KEY sees and approves the payment before any search and adds a random number of its own, so a hacked phone or a searching computer cannot steer the search, and the change can go into a new quantum vault. Two more scans. For now only the signer simulator does this; a real KEY\'s firmware does not have it yet.'));
+  const strongOn = !!lock.strong;             // the vault's kind decides: a strong vault's payment goes to the KEY first, and nothing on this page can switch that off
+  const strongCard = strongOn ? card(caps('Strong vault'), small('The KEY approves the payment before the search.'), help('A strong vault opens only for a payment the KEY saw and approved before any search, with a number of the KEY\'s own in it. So a hacked phone or a searching computer cannot steer the search, and the change can go into the next strong vault. Two more scans than an ordinary vault.')) : el('div');
+  strongCard.id = 'strongCard';
   const amountCard = card(wh, part);
   const seg = el('div', 'seg'); ['Next block', 'Hour', 'Today', 'Custom'].forEach((t, i) => { const b = el('button', i === feePick ? 'on' : '', t); b.dataset.fee = i; b.onclick = () => { feePick = i; [...seg.children].forEach(x => x.classList.toggle('on', x === b)); $('feeCustom').hidden = i !== 3; facts(); }; seg.append(b); });
   const fc = el('input'); fc.id = 'feeCustom'; fc.placeholder = 'sat/vB'; fc.inputMode = 'decimal'; fc.hidden = feePick !== 3; fc.style.marginTop = '8px';
@@ -587,17 +589,17 @@ function pageSend(m, d) {
   fee.children[3].id = 'feeSats'; fee.children[3].style.marginTop = '8px';
   const prob = msg('sendProblem');
   const findBox = el('div'), askBox = el('div');
-  askBox.append(btn('Show the payment to the KEY', askKey, 'askKey'), help('The KEY checks the deposit, shows you the payment and, when you approve, draws its number for it. Then this page searches.'));
+  askBox.append(btn('Show the payment to the KEY', askKey, 'askKey'), help('The KEY checks the deposit, shows you the payment and, when you approve, gives its number for it. Then this page searches.'));
   m.append(pay, amountCard, strongCard, fee, prob, askBox, findBox);
   findBox.append(
     caps('Find the spend'),
     choices([['Local', 'On this device', () => go(false), 'findSpend'], ['Remote', 'On my computer', () => go(true), 'onComputer']]),
     help('About ' + triesText(expectOf(lock)) + ' tries on average' + (lock.bits >= 88 ? ', 256 times a level 80 search: a job for a computer\'s graphics card. ' : '. ') + (lock.tagged ? '' : 'This is a V1 vault: a V2 vault of the same level takes about 20 times fewer tries. ') + 'Either way the KEY then checks the spend and you approve it there.'));
-  const showPart = () => { part.hidden = w.checked; strongOn = stg.checked; const toVault = strongOn && chgKind === 'vault';
+  const showPart = () => { part.hidden = w.checked; const toVault = strongOn && chgKind === 'vault';
     chgSeg.hidden = !strongOn; chgField.hidden = toVault; askBox.hidden = !strongOn; findBox.hidden = strongOn;
-    chgNote.textContent = !strongOn ? '' : toVault ? `New vault ${lock.index + 1}, made by the KEY when it approves. It stays quantum-safe.` : 'An ordinary address is only as safe as an ordinary key: not quantum-safe.';
+    chgNote.textContent = !strongOn ? '' : toVault ? `New strong vault ${lock.index + 1}, made by the KEY when it approves. It stays quantum-safe.` : 'An ordinary address is only as safe as an ordinary key: not quantum-safe.';
     chgNote.className = 'small' + (strongOn && !toVault ? ' bad' : ''); facts(); };
-  w.onchange = showPart; stg.onchange = showPart; [amt, fc].forEach(x => x.oninput = facts); $('payAddr').oninput = facts; $('chgAddr').oninput = facts; showPart();
+  w.onchange = showPart; [amt, fc].forEach(x => x.oninput = facts); $('payAddr').oninput = facts; $('chgAddr').oninput = facts; showPart();
   if (!feeRates) mp('/v1/fees/recommended').then(t => { feeRates = JSON.parse(t); facts(); }).catch(() => { if (feePick < 3) { feePick = 3; render(); } });
   facts();
   function askKey() {                       // the strong option: the payment goes to the KEY before any search (FVPN)
@@ -620,7 +622,7 @@ function readSpend() {
   const d = store.deps[key()]; if (!d) throw new Error('No deposit yet');
   const rate = feeRate(); if (!(rate > 0)) throw new Error(feePick === 3 ? 'Enter a fee rate' : 'Fee rates not reached: pick Custom and type one');
   const pay = addrToSpk($('payAddr').value), whole = $('whole').checked;
-  const strong = !!($('strong') && $('strong').checked), toVault = strong && !whole && chgKind === 'vault';
+  const strong = !!lock.strong, toVault = strong && !whole && chgKind === 'vault';
   const chg = whole || toVault ? null : addrToSpk($('chgAddr').value);
   const fee = Math.ceil(rate * (1061 + (whole ? 0 : toVault ? 43 : 31) + (pay.length > 22 ? 12 : 0) + (strong ? 43 : 0)));   // the KEY's number is an output of 43 bytes
   let payAmt;
@@ -637,7 +639,7 @@ function facts() {
   try { const s = readSpend(); f.textContent = sats(s.fee) + ` (${(100 * s.fee / s.amount).toFixed(1)}% of the vault)`; f.className = 'strong'; }
   catch (e) { const r = feeRate(); f.textContent = r > 0 ? r + ' sat/vB' : (feePick === 3 ? '' : 'Getting today\'s rates...'); }
 }
-let chgKind = 'vault', strongOn = false;      // the strong option (docs/PQSB_SPLIT.md 13): off until a KEY's firmware has it
+let chgKind = 'vault';                        // a strong vault's change (docs/PQSB_SPLIT.md 13): the next strong vault, or an address
 const searchJob = () => ({ fvpl: store.vaults[key()], tx: spend.tx, raw: spend.raw, vout: spend.vout, amount: spend.amount, outs: spend.outs.map(([v, k]) => [v, hex(k)]), kf: spend.kf || undefined });
 const spendOf = j => ({ tx: j.tx, raw: j.raw, vout: j.vout, amount: j.amount, outs: j.outs.map(([v, k]) => [v, unhex(k)]), kf: j.kf });
 function makeSp(s) { return makeSpend(lock, unhex(s.tx).reverse(), s.vout, s.amount, s.outs.map(([v, k]) => [v, k])); }
@@ -737,7 +739,7 @@ function pageApprove(m, a) {
     const fvpn = unhex(a.fvpn), qr = el('div', 'qr'); qr.id = 'apQr'; m.append(qr); animate(qr, fvpn, 'The payment, for the KEY', 100); m.append(copyCode(fvpn, 'apCopy'));
     const c = card(caps(`From vault ${lock.index} · level ${lock.bits} · ${lockName(lock)}`));
     for (const [v, k] of pay) { const o = el('div', 'out'); o.append(el('p', 'strong', btc(v)), el('p', 'mono', spkToAddr(k))); c.append(o); }
-    if (a.kind === CHANGE_VAULT) c.append(small(sats(a.change) + ' change into new vault ' + (lock.index + 1)));
+    if (a.kind === CHANGE_VAULT) c.append(small(sats(a.change) + ' change into new strong vault ' + (lock.index + 1)));
     if (a.kind === CHANGE_ADDR) c.append(small(sats(a.change) + ' change to'), el('p', 'mono', spkToAddr(unhex(a.chg))));
     c.append(small('Fee ' + sats(a.fee)));
     m.append(c, card(caps('On the KEY'), small('KEY: Quantum vault > Approve a payment'), help('Hold the KEY on this moving code. Check it shows this vault, the same address, amounts, change and fee as here, and press ENTER. It then shows its number for this payment.')),
@@ -745,7 +747,7 @@ function pageApprove(m, a) {
     return;
   }
   spend = spendOf(a.spend);
-  const head = card(strong('The KEY approved this payment'), small('Its number is in the payment. Now find the spend.'), help('The KEY drew a random number for this exact payment and it is now one of the outputs. The KEY will open the vault only for this payment, with that number, found inside the room.')); head.id = 'apDone';
+  const head = card(strong('The KEY approved this payment'), small('Its number is in the payment. Now find the spend.'), help('The KEY made a number of its own for this exact payment and it is now one of the outputs. The KEY will open the vault only for this payment, with that number, found inside the room.')); head.id = 'apDone';
   m.append(head, summary(spend), msg('sendProblem'), caps('Find the spend'),
     choices([['Local', 'On this device', () => startSearch(), 'findSpend'], ['Remote', 'On my computer', () => { store.jobs[key()] = { spend: searchJob() }; save(); render(); }, 'onComputer']]), again);
 }
@@ -755,8 +757,8 @@ function takeNonce(b) {
     const r = parseNonceReply(b); if (r.change !== a.kind) throw new Error('it answers another payment');
     let change = null;
     if (a.kind === CHANGE_VAULT) {
-      const L2 = parseLock(r.lockBlob); if (L2.index !== lock.index + 1 || L2.level !== lock.level) throw new Error('the change vault is not the next vault of this level');
-      const k2 = L2.level + ':' + L2.index; if (store.vaults[k2] && store.vaults[k2] !== hex(r.lockBlob)) throw new Error('vault ' + L2.index + ' is already here and is not the one the KEY sent');
+      const L2 = parseLock(r.lockBlob); if (!L2.strong || L2.index !== lock.index + 1 || L2.level !== lock.level) throw new Error('the change vault is not the next strong vault of this level');
+      const k2 = vkey(L2); if (store.vaults[k2] && store.vaults[k2] !== hex(r.lockBlob)) throw new Error('vault ' + L2.index + ' is already here and is not the one the KEY sent');
       store.vaults[k2] = hex(r.lockBlob); a.newVault = k2; change = [a.change, cat(new Uint8Array([0, 32]), L2.program)];
     } else if (a.kind === CHANGE_ADDR) change = [a.change, unhex(a.chg)];
     const outs = keyfirstOutputs(a.pay.map(([v, s]) => [v, unhex(s)]), r.nonce, change);

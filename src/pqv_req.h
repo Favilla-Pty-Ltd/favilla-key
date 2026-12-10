@@ -74,3 +74,46 @@ static int pqv_req_from_v2(uint8_t *p, size_t n, size_t *v1_len, uint64_t *prove
   *v1_len = m; *proven = value;
   return PQVR_OK;
 }
+
+/* The strong option (10 Dec 2026, docs/PQSB_SPLIT.md 13): a payment the phone asks the KEY to approve before any
+ * search (FVPN v1), checked here as a request is: the deposit transaction must prove the amount.
+ *   "FVPN" | 1 | level | index u32 | program 32 | prev txid 32 | vout u32 | amount u64 | n_outs (1) |
+ *   value u64 | spk_len | spk | change (0 none, 1 into the next strong vault, 2 to an address) |
+ *   [change amount u64 [| spk_len | spk]] | prev_tx_len u16 | prev_tx
+ * On success *body is the length up to the deposit (the G0's APPROVE request is p[10..42) then p[87..body)),
+ * *proven the amount, and the fields below are filled for the screens. Nothing is changed in p. */
+typedef struct {
+  uint8_t level; uint32_t index; uint64_t amount, pay, change_amount;
+  const uint8_t *pay_spk; uint8_t pay_spk_len;
+  uint8_t change;                       /* 0, 1 or 2 */
+  const uint8_t *change_spk; uint8_t change_spk_len;   /* change 2 only */
+} pqv_fvpn_t;
+static uint64_t pqv_req_u64(const uint8_t *p) { uint64_t v = 0; for (int i = 7; i >= 0; i--) v = v << 8 | p[i]; return v; }
+static int pqv_req_from_fvpn(const uint8_t *p, size_t n, size_t *body, pqv_fvpn_t *o) {
+  *body = 0; memset(o, 0, sizeof *o);
+  if (n < 87 || memcmp(p, "FVPN", 4) || p[4] != 1) return PQVR_FORMAT;
+  if (!(p[5] & 0x80)) return PQVR_FORMAT;                /* a strong vault is a lock with tags */
+  o->level = p[5]; o->index = (uint32_t)p[6] | (uint32_t)p[7] << 8 | (uint32_t)p[8] << 16 | (uint32_t)p[9] << 24;
+  const uint32_t vout = (uint32_t)p[74] | (uint32_t)p[75] << 8 | (uint32_t)p[76] << 16 | (uint32_t)p[77] << 24;
+  o->amount = pqv_req_u64(p + 78);
+  size_t k = 86;
+  if (p[k++] != 1) return PQVR_FORMAT;                   /* one recipient */
+  if (n - k < 9) return PQVR_FORMAT;
+  o->pay = pqv_req_u64(p + k); k += 8; o->pay_spk_len = p[k++];
+  if (!o->pay || o->pay_spk_len > 34 || n - k < (size_t)o->pay_spk_len + 1) return PQVR_FORMAT;
+  o->pay_spk = p + k; k += o->pay_spk_len;
+  o->change = p[k++];
+  if (o->change > 2) return PQVR_FORMAT;
+  if (o->change) { if (n - k < 8) return PQVR_FORMAT; o->change_amount = pqv_req_u64(p + k); k += 8; if (!o->change_amount) return PQVR_FORMAT; }
+  if (o->change == 2) { if (n - k < 1) return PQVR_FORMAT; o->change_spk_len = p[k++]; if (o->change_spk_len > 34 || n - k < o->change_spk_len) return PQVR_FORMAT; o->change_spk = p + k; k += o->change_spk_len; }
+  if (n - k < 2) return PQVR_FORMAT;
+  const size_t tl = (size_t)p[k] | (size_t)p[k + 1] << 8;
+  if (tl == 0 || n - k - 2 != tl) return PQVR_FORMAT;    /* exactly the transaction, nothing after */
+  uint64_t value = 0; uint8_t spk[PSBT_MAX_SCRIPT_LEN]; uint8_t sl = 0;
+  if (!psbt_prev_tx_check(p + k + 2, tl, p + 42, vout, &value, spk, &sl)) return PQVR_PREV;
+  if (sl != 34 || spk[0] != 0x00 || spk[1] != 0x20 || memcmp(spk + 2, p + 10, 32)) return PQVR_NOT_VAULT;
+  if (value != o->amount) return PQVR_AMOUNT;
+  if (o->pay > o->amount || o->change_amount > o->amount - o->pay) return PQVR_AMOUNT;   /* never more out than in */
+  *body = k;
+  return PQVR_OK;
+}

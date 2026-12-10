@@ -59,6 +59,8 @@ typedef struct {
     uint16_t script_len;
     uint16_t codes[PQV_H_MAX + 1]; /* where digest i's script code starts */
     uint8_t  program[32];      /* SHA256(script): the P2WSH witness program */
+    uint8_t  strong;           /* 1: a strong vault (docs/PQSB_SPLIT.md 13): opened only for a payment approved first */
+    uint8_t  nkey[32];         /* strong: the key its payments' nonces are made with */
 } pqv_lock_t;
 
 /* The never-twice record of one lock, kept by the caller in its own flash: SHA-256 of the one request
@@ -79,6 +81,9 @@ enum {
     PQV_OK = 0,
     PQV_E_ARG = -1,            /* malformed request */
     PQV_E_LOCK = -2,           /* not this lock (level, number or program) */
+    PQV_E_ROOM = -9,           /* strong: the spend was found outside the room for the nonce */
+    PQV_E_NONCE = -10,         /* strong: the last output is not the nonce of the approved payment */
+    PQV_E_APPROVAL = -11,      /* strong: this payment was not approved first */
     PQV_E_OUTPUTS = -3,        /* outputs or fee not acceptable */
     PQV_E_UNDECIDED = -4,      /* a position does not pass on the coarse values alone */
     PQV_E_PINS = -5,           /* entries repeated, pins or tags not met, or too many arrangements left */
@@ -105,6 +110,21 @@ int pqv_layout(uint8_t level, uint8_t D[PQV_H_MAX]);
 
 /* Derive lock `index` from a 64-byte BIP-39 seed. Returns PQV_OK. */
 int pqv_derive(const secp256k1_context *ctx, const uint8_t seed[64], uint32_t index, uint8_t level, pqv_lock_t *L);
+
+/* The strong option (docs/PQSB_SPLIT.md 13, 10 Dec 2026). A strong vault is a lock with tags with secrets of its
+ * own (another label), so nothing that opens an ordinary vault can open it. Its public lock is FVPL version 2.
+ * It is opened only for a payment the KEY approved before the search: the payment's outputs are hashed
+ * (pqv_outs_hash over each output as value u64 | spk_len | spk), the nonce for them is made from the vault's own
+ * nonce key (pqv_nonce: unpredictable without the seed, the same for the same payment), and the spend must carry
+ * that nonce as its last output (value 0, 6a 20 nonce) and be found inside the room for the nonce. */
+int pqv_derive_kind(const secp256k1_context *ctx, const uint8_t seed[64], uint32_t index, uint8_t level, int strong, pqv_lock_t *L);
+void pqv_nonce(const pqv_lock_t *L, const uint8_t outs_hash[32], uint8_t nonce[32]);
+/* A spend request of a strong vault: PQV_OK and the hash of its approved outputs (all but the last), or
+ * PQV_E_NONCE (the last output is not this payment's nonce) or PQV_E_ROOM (found outside the room). The caller
+ * matches the hash to its record of the approval. */
+int pqv_strong_check(const pqv_lock_t *L, const uint8_t *req, size_t req_len, uint8_t outs_hash[32]);
+/* How many nonces the room holds at a level (6 times the expected tries; the test layout: one sequence). */
+uint64_t pqv_room(uint8_t level);
 
 /* The public lock for the phone ("FVPL" v1, below). Returns its length, 0 if cap is short. */
 size_t pqv_export(const pqv_lock_t *L, uint8_t *out, size_t cap);

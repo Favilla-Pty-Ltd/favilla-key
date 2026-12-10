@@ -9,5 +9,5 @@ HERE=$(pwd)
 cc -std=c11 -Wall -Wno-unused-function -Wno-deprecated-declarations -fsanitize=address,undefined -I../../src req_v2.c -lmbedcrypto -o "$HERE/req_v2.bin"
 python3 test_e2e.py "$HERE/host_pqv.bin" "$HERE/verify/target/release/pqv_verify" "$HERE/host_pqv.bin_glue" "$HERE/req_v2.bin"
 # the strong option: the KEY first, with change (docs/PQSB_SPLIT.md 13)
-python3 keyfirst_test.py "$HERE/host_pqv.bin" "$HERE/verify/target/release/pqv_verify"
+python3 keyfirst_test.py "$HERE/host_pqv.bin" "$HERE/verify/target/release/pqv_verify" "$HERE/host_pqv.bin_glue" "$HERE/req_v2.bin"
 python3 test_prove.py

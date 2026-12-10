@@ -327,10 +327,11 @@ function tagAssign(cand) {                 // one entry a position, tags that fi
   return go(0) ? out.slice() : null;
 }
 function parseLock(b) {
-  if (b.length < 76 || String.fromCharCode(...b.subarray(0, 4)) !== 'FVPL' || b[4] !== 1) throw new Error('not a vault (FVPL v1)');
+  if (b.length < 76 || String.fromCharCode(...b.subarray(0, 4)) !== 'FVPL' || (b[4] !== 1 && b[4] !== 2)) throw new Error('not a vault (FVPL v1)');
   const level = b[5], D = LAYOUTS[level], tagged = !!(level & TAGS), n = tagged ? TNUM : NUM; if (!D) throw new Error('unknown level');
+  const strong = b[4] === 2; if (strong && !tagged) throw new Error('not a vault (a strong vault has the lock with tags)');   // version 2: a strong vault (docs 13)
   if (b.length !== 76 + n * 27 || b[75] !== n) throw new Error('not a vault (FVPL v1)');
-  const L = { level, bits: level & 0x7f, tagged, n, h: D.length, index: rd32(b, 6), program: b.slice(10, 42), pub: b.slice(42, 75), D, coms: [], coarse: [] };
+  const L = { level, bits: level & 0x7f, tagged, strong, n, h: D.length, index: rd32(b, 6), program: b.slice(10, 42), pub: b.slice(42, 75), D, coms: [], coarse: [] };
   for (let j = 0; j < n; j++) L.coms.push(b.slice(76 + 20 * j, 96 + 20 * j));
   for (let j = 0; j < n; j++) L.coarse.push(toBig(b.subarray(76 + 20 * n + 7 * j, 83 + 20 * n + 7 * j)));
   Object.assign(L, (tagged ? tagScriptOf : scriptOf)(L.coms, L.pub, D));
@@ -505,6 +506,7 @@ const NONCE_LEN = 32, CHANGE_NONE = 0, CHANGE_VAULT = 1, CHANGE_ADDR = 2;
 const opreturn = nonce => [0n, cat(new Uint8Array([0x6a, 0x20]), nonce)];
 const keyfirstOutputs = (recipients, nonce, change) => change ? [...recipients, change, opreturn(nonce)] : [...recipients, opreturn(nonce)];
 function approveRequest(lock, prev, vout, amount, recipients, prevTx, change, changeAmount, changeSpk) {   // FVPN v1
+  if (!lock.strong) throw new Error('Only a strong vault has its payment approved first'); if (recipients.length !== 1) throw new Error('One recipient');
   const t = readTx(prevTx); if (!eq(t.txid, prev)) throw new Error('The deposit transaction is not the one spent');
   let b = cat(new TextEncoder().encode('FVPN'), new Uint8Array([1, lock.level]), u32le(lock.index), lock.program,
     prev, u32le(vout), u64le(BigInt(amount)), new Uint8Array([recipients.length]),

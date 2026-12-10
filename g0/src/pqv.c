@@ -276,14 +276,22 @@ static void draw(const drbg *g, const char tag[4], uint32_t item, uint32_t ctr, 
 volatile uint8_t pqv_stage = 0;
 
 int pqv_derive(const secp256k1_context *ctx, const uint8_t seed[64], uint32_t index, uint8_t level, pqv_lock_t *L) {
-    static const char LABEL[] = "Favilla PQSB lock v1";
+    return pqv_derive_kind(ctx, seed, index, level, 0, L);
+}
+
+int pqv_derive_kind(const secp256k1_context *ctx, const uint8_t seed[64], uint32_t index, uint8_t level, int strong, pqv_lock_t *L) {
+    static const char LABEL[] = "Favilla PQSB lock v1", STRONG[] = "Favilla PQSB strong v1";
     memset(L, 0, sizeof *L);
+    if (strong && !(level & PQV_TAGS)) return PQV_E_ARG;           /* a strong vault is a lock with tags */
     const int H = pqv_layout(level, L->D);
     if (!H) return PQV_E_ARG;
     L->level = level; L->index = index; L->h = (uint8_t)H; L->n = (level & PQV_TAGS) ? PQV_N_TAGS : PQV_N_PINS;
     const int N_ = L->n;
     drbg g; g.index = index; g.level = level;
-    hmac_sha512((const uint8_t *)LABEL, sizeof LABEL - 1, seed, 64, g.root);
+    if (strong) hmac_sha512((const uint8_t *)STRONG, sizeof STRONG - 1, seed, 64, g.root);
+    else hmac_sha512((const uint8_t *)LABEL, sizeof LABEL - 1, seed, 64, g.root);
+    L->strong = strong ? 1 : 0;
+    if (strong) draw(&g, "nkey", 0, 0, L->nkey);
 
     /* Their cells: lo = L + 1, hi = (n - 1) / 2 - L, width = (hi - lo + 1) / N, spread = width - 2L - 1, with L of
      * the loosest position (59 bytes in every layout here). Each secret in a cell of its own, the cells in a
@@ -348,7 +356,7 @@ void pqv_coarse(const uint8_t s[32], uint8_t out[7]) {
 size_t pqv_export(const pqv_lock_t *L, uint8_t *out, size_t cap) {
     if (cap < (size_t)PQV_EXPORT_OF(L->n)) return 0;
     size_t k = 0;
-    memcpy(out, "FVPL", 4); k = 4; out[k++] = 1; out[k++] = L->level; put32le(out + k, L->index); k += 4;
+    memcpy(out, "FVPL", 4); k = 4; out[k++] = L->strong ? 2 : 1; out[k++] = L->level; put32le(out + k, L->index); k += 4;
     memcpy(out + k, L->program, 32); k += 32; memcpy(out + k, L->pub, 33); k += 33; out[k++] = L->n;
     for (int j = 0; j < L->n; j++) { memcpy(out + k, L->com[j], 20); k += 20; }
     for (int j = 0; j < L->n; j++) { pqv_coarse(L->s[j], out + k); k += 7; }
@@ -573,6 +581,33 @@ static void digest(const pqv_lock_t *L, const req_t *r, const uint8_t hp[32], co
     sha256_update(&c, ho, 32);
     put32le(b, r->locktime); put32le(b + 4, 1); sha256_update(&c, b, 8);
     sha256_final(&c, h); sha256(h, 32, z);
+}
+
+/* ---------------------------------------------------------------- the strong option (docs/PQSB_SPLIT.md 13) */
+uint64_t pqv_room(uint8_t level) {              /* ceil(6 * expected tries), as the phone's nonce_room */
+    if (level & PQV_TAGS) switch (level & 0x7F) { case 64: return 16903ull; case 72: return 4327081ull; case 80: return 1107732586ull; case 88: return 283579541914ull; }
+    return (uint64_t)PQV_LT_COUNT;              /* the test layout: one whole sequence */
+}
+void pqv_nonce(const pqv_lock_t *L, const uint8_t outs_hash[32], uint8_t nonce[32]) {
+    uint8_t msg[4 + 32 + 32], h[64];
+    memcpy(msg, "FVNR", 4); memcpy(msg + 4, L->program, 32); memcpy(msg + 36, outs_hash, 32);
+    hmac_sha512(L->nkey, 32, msg, sizeof msg, h);
+    memcpy(nonce, h, 32); memset(h, 0, sizeof h);
+}
+int pqv_strong_check(const pqv_lock_t *L, const uint8_t *req, size_t req_len, uint8_t outs_hash[32]) {
+    req_t r; int rc;
+    if (!L->strong) return PQV_E_ARG;
+    if ((rc = parse_req(L, req, req_len, &r)) != PQV_OK) return rc;
+    const int last = r.n_out - 1;
+    if (last < 1 || r.spk_len[last] != 34 || r.spk[last][0] != 0x6a || r.spk[last][1] != 0x20) return PQV_E_NONCE;
+    uint8_t ob[PQV_MAX_OUT * 43], nonce[32]; size_t k = 0;
+    for (int i = 0; i < last; i++) { put64le(ob + k, r.value[i]); k += 8; ob[k++] = r.spk_len[i]; memcpy(ob + k, r.spk[i], r.spk_len[i]); k += r.spk_len[i]; }
+    sha256(ob, k, outs_hash);
+    pqv_nonce(L, outs_hash, nonce);
+    if (memcmp(nonce, r.spk[last] + 2, 32)) return PQV_E_NONCE;
+    const uint64_t at = (uint64_t)((r.seq & 0x7FFFFFFFu) - 1u) * PQV_LT_COUNT + (r.locktime - PQV_LT_START);
+    if ((r.seq & 0x7FFFFFFFu) < 1u || at >= pqv_room(L->level)) return PQV_E_ROOM;
+    return PQV_OK;
 }
 
 static void txid_of(const req_t *r, uint8_t out[32]) {
