@@ -775,6 +775,17 @@ One recipient, one change, one nonce: the request for that is 231 of the 248 byt
     independent draws, so that theorem does not cover the strong vault as built. Open, and asked;
   - for V2 the proof at rest covers a model of the KEY's derivation; the KEY's V2 spend in flight
     is not proved (only the lock script, for keys the builder draws).
+- **A second outside note on the same issue (10 Dec 2026)** gives query bounds for the lock with tags
+  in the quantum random-oracle model. They are for the paper's scheme, with one signing request and
+  a fresh uniform 256-bit nonce a round, and it says a search done off the signer "requires a
+  separate argument", so they do not yet cover the split:
+  - in flight, the bound on a forger's chance reaches 1/2 at about 2^38.2 queries at level 80 and
+    2^42.2 at level 88 (they matter only once ECDSA has fallen too);
+  - at rest, for one vault before any spend, about 2^74.8 queries, under the model's own way of
+    drawing secrets (the KEY's seed words and what the phone is given change the hypotheses);
+  - 32-byte commitments: 113 entries go over the 3,600-byte standard script limit; 99 entries fit
+    (3,569 bytes, about 1,401 vB a spend) with an at-rest figure of about 2^118 in a simpler model
+    whose step to the real script is unproved. Not built: it is over the KEY's 2,800-byte limit.
 - Still ours and unreviewed; the hacked-phone margin above is an estimate. PQSB's own
   separation of search and signing, announced as their next update, should be compared when it lands.
 - The nonce is made from a key, not drawn. Espresso's Remark 3 asks for a uniform nonce the signer
