@@ -786,6 +786,25 @@ One recipient, one change, one nonce: the request for that is 231 of the 248 byt
   - 32-byte commitments: 113 entries go over the 3,600-byte standard script limit; 99 entries fit
     (3,569 bytes, about 1,401 vB a spend) with an at-rest figure of about 2^118 in a simpler model
     whose step to the real script is unproved. Not built: it is over the KEY's 2,800-byte limit.
+- **The second reviewer then read the strong vault's code (public copy 99471e6, 10 Dec 2026):**
+  - one value a payment over a range of counters is not the fresh nonce a trial of the paper's
+    Appendix F; it "calls for a separate argument", which looks possible: treat the truncated HMAC
+    as a random function (an assumption that has to count what the phone sees), use that the value
+    cannot be predicted before it is first released, and check that the transaction digests tell
+    the trials of a range apart;
+  - the 4.2 bits (18 passing answers over three approvals) is "a rough estimate, not a cap on the
+    loss". A first-passing rule would need a trusted search or proof that the earlier tries failed;
+  - a proof needs the list of what an approval fixes. As built it fixes the vault (its program) and
+    every output (values and scripts, the change included), and the transaction version is always
+    2. It does **not** fix the deposit spent (previous txid, output number, amount): with more than
+    one coin on a vault's address the phone chooses, and that choice belongs in the count. Sequence
+    and locktime are the phone's, inside the room;
+  - the one-opening bound assumes no restart or recovery can allow a second, different opening.
+    **That does not hold across a restore**: the records live on the signer chip of one KEY, and
+    words restored on another KEY, or on this one after a wipe, start with no records (4.4). The
+    check 4.4 asks of the app after a restore is not built. Until it is, a strong vault that has
+    been approved or opened on one KEY must not be used from another;
+  - what the phone learns from the KEY's refusals has not been analysed.
 - Still ours and unreviewed; the hacked-phone margin above is an estimate. PQSB's own
   separation of search and signing, announced as their next update, should be compared when it lands.
 - The nonce is made from a key, not drawn. Espresso's Remark 3 asks for a uniform nonce the signer
