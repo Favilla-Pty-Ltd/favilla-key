@@ -483,8 +483,13 @@ function readTx(tx) {
   const body1 = k;
   if (segwit) for (let i = 0; i < nin; i++) { const m = vi(); for (let j = 0; j < m; j++) { const l = vi(); need(l); k += l; } }
   need(4); if (k + 4 !== tx.length) throw new Error('Extra bytes after the deposit transaction');
-  return { txid: sha256d(cat(tx.subarray(0, 4), tx.subarray(body0, body1), tx.subarray(k, k + 4))), outs };
+  const plain = cat(tx.subarray(0, 4), tx.subarray(body0, body1), tx.subarray(k, k + 4));
+  return { txid: sha256d(plain), outs, plain };
 }
+/* The deposit transaction without its witnesses (10 Dec 2026): the same txid and outputs, which is all the KEY's check
+   uses (src/pqv_req.h: "witness or not"). A vault's change arrives in a vault spend, whose witness (the openings) is
+   some 4,000 bytes, more than the KEY reads; without it the transaction is a few hundred. */
+const slimTx = tx => readTx(tx).plain;
 /* the tags' entries of a solution of a lock with tags: found again from its entries, the same each time */
 function tagsOf(sol) { const t = tagSolve(sol.map(x => x[0])); if (!t) throw new Error('the tags of this solution cannot be met'); return t; }
 function request(sp, sol, prevTx, keyfirst) {   // prevTx given: FVPS v2, what the KEY accepts; else v1 (what its G0 is handed). keyfirst: v3 (docs 13)
@@ -638,4 +643,4 @@ function checkAndBuild(sp, sol, answer) {
   const vsize = Math.ceil((3 * base.length + tx.length) / 4), txid = hex(sha256d(base).reverse());
   return { tx, txid, vsize, problems };
 }
-if (typeof module !== 'undefined') module.exports = { expectedTries, nonceRoom, nonceIndex, nonceAllowed, ROOM, tagSolve, tagRun, tagArrangements, TEV, readTx, urParts, UR_KEY_MAX, chooseFragments, bwEncode, crc32, cborBstr, hex, unhex, sha256, sha256d, ripemd160, hash160, segwitAddr, addrToSpk, urEncodeBytes, URCollector, bwDecode, parseLock, makeSpend, search, exactCheck, request, checkAndBuild, digests, filterTable, LT0, LTN, SEQBIT, N, jobBytes, readJob, answerBytes, checkSearchAnswer, opreturn, keyfirstOutputs, approveRequest, parseNonceReply, NONCE_LEN, CHANGE_NONE, CHANGE_VAULT, CHANGE_ADDR };
+if (typeof module !== 'undefined') module.exports = { expectedTries, nonceRoom, nonceIndex, nonceAllowed, ROOM, tagSolve, tagRun, tagArrangements, TEV, readTx, slimTx, urParts, UR_KEY_MAX, chooseFragments, bwEncode, crc32, cborBstr, hex, unhex, sha256, sha256d, ripemd160, hash160, segwitAddr, addrToSpk, urEncodeBytes, URCollector, bwDecode, parseLock, makeSpend, search, exactCheck, request, checkAndBuild, digests, filterTable, LT0, LTN, SEQBIT, N, jobBytes, readJob, answerBytes, checkSearchAnswer, opreturn, keyfirstOutputs, approveRequest, parseNonceReply, NONCE_LEN, CHANGE_NONE, CHANGE_VAULT, CHANGE_ADDR };

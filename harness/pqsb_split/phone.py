@@ -336,6 +336,26 @@ def txid_of(tx):
     return sha256d(tx[:4] + tx[6:k] + tx[-4:])
 
 
+def strip_tx(tx):
+    """A transaction without its witnesses: the same txid and outputs, which is all the KEY's deposit check uses.
+    The phone sends the deposit this way (10 Dec 2026): a vault's change arrives in a vault spend, whose witness
+    (the openings) alone is more than the KEY reads."""
+    if tx[4:6] != b'\x00\x01': return tx
+    k = 6
+    def vi():
+        nonlocal k
+        v = tx[k]; k += 1
+        if v == 0xfd: v = struct.unpack('<H', tx[k:k + 2])[0]; k += 2
+        elif v == 0xfe: v = struct.unpack('<I', tx[k:k + 4])[0]; k += 4
+        elif v == 0xff: v = struct.unpack('<Q', tx[k:k + 8])[0]; k += 8
+        return v
+    for _ in range(vi()):
+        k += 36; n = vi(); k += n + 4
+    for _ in range(vi()):
+        k += 8; n = vi(); k += n
+    return tx[:4] + tx[6:k] + tx[-4:]
+
+
 def deposit(spk, amount, vout=0, tag=b'favilla pqv test deposit'):
     """A deposit for tests: one made-up input, output vout pays spk with amount, others pay elsewhere."""
     outs = [(5_000 + i, b'\x00\x14' + sha256(tag + bytes([i]))[:20]) for i in range(vout)] + [(amount, spk)]

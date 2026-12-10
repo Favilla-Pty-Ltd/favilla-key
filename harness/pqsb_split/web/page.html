@@ -422,12 +422,28 @@ function pageHome(m) {
     const L = parseLock(unhex(store.vaults[k])), [st, kind] = vaultState(k), d = store.deps[k];
     const c = card(); c.classList.add('vcard'); c.dataset.vault = k; c.onclick = () => openVault(k);
     const t = el('div', 't'); t.append(el('p', 'strong', `Vault ${L.index} · level ${L.bits} · ${lockName(L)}`), small(d && st !== 'SPENT' ? btc(d.amount) : st === 'SPENT' ? 'Spent' : 'Takes one deposit'));
-    c.append(symbol(), t, chip(st, kind)); m.append(c); if (d && st !== 'SPENT') checkSpent(k);
+    c.append(symbol(), t, chip(st, kind)); m.append(c); if (d && st !== 'SPENT') checkSpent(k); else if (!d) seekDeposit(k);
   }
   if (!ks.length) m.append(card(symbol('big'), strong('No vault yet'), small('On the KEY: Bitcoin > Wallets > Single-sig > Quantum vault'), help('On the KEY: Bitcoin > Wallets > Single-sig > Quantum vault > Show a vault. Pick a vault number you have never used and its level, then add it here.')));
   m.append(btn('Add a vault', () => openScanner({ title: 'Add a vault', hint: 'On the KEY: Quantum vault > Show a vault. Scan its moving code, or film it for about 10 seconds and pick the video.', done: addVault }), 'addVault'));
   m.append(tiles([['icoChip', 'Remote searcher', 'Let this computer search', () => { screen = 'pc'; render(); }, 'pcOpen'],
     ['icoSigner', 'Signer simulator', 'No KEY? Use a second phone', () => { screen = 'sim'; simView = { at: 'menu' }; render(); }, 'simOpen']]));
+}
+/* The home page looks for a deposit too (10 Dec 2026): the change of a strong vault's spend arrives in a vault the
+   owner has never opened, and its card must not sit at READY until it is. Checked as useDeposit checks it. */
+const depAsked = {};
+async function seekDeposit(k) {
+  if (store.deps[k] || Date.now() - (depAsked[k] || 0) < 60000) return; depAsked[k] = Date.now();
+  try {
+    const L = parseLock(unhex(store.vaults[k])), txs = JSON.parse(await mp('/address/' + L.address + '/txs'));
+    const hits = []; for (const t of txs) t.vout.forEach(o => { if (o.scriptpubkey_address === L.address) hits.push({ t, v: o.value }); });
+    if (!hits.length) return; hits.sort((x, y) => y.v - x.v); const h = hits[0];
+    const t = readTx(unhex((await mp('/tx/' + h.t.txid + '/hex')).trim())), raw = t.plain, id = hex(t.txid.slice().reverse());   // kept without witnesses
+    const outs = t.outs.map(([v, sc], i) => [i, v, sc]).filter(([, , sc]) => eq(sc, L.spk));
+    if (id !== h.t.txid || outs.length !== 1 || cborBstr(raw).length + 400 > UR_KEY_MAX || store.deps[k] || !store.vaults[k]) return;
+    store.deps[k] = { tx: id, raw: hex(raw), vout: outs[0][0], amount: Number(outs[0][1]), confirmed: !!h.t.status.confirmed, coins: hits.length, byHand: false }; save();
+    if (screen === 'home') render();
+  } catch (e) {}
 }
 function addVault(b) {
   let L; try { L = parseLock(b); } catch (e) { return scannerMsg('bad', e.message); }
@@ -547,7 +563,7 @@ async function findDeposit(quiet) {
 function useDeposit(txid, rawHex, byHand, confirmed, coins) {
   const m = $('depMsg');
   try {
-    const raw = unhex((rawHex || '').replace(/\s+/g, '').toLowerCase()), t = readTx(raw), id = hex(t.txid.slice().reverse());
+    const t = readTx(unhex((rawHex || '').replace(/\s+/g, '').toLowerCase())), raw = t.plain, id = hex(t.txid.slice().reverse());   // kept without witnesses: the same id and outputs, and a vault spend's witness is too big for the KEY
     const want = (txid || '').trim().toLowerCase(); if (want && want !== id) throw new Error('This raw transaction is not ' + want.slice(0, 8) + '...: its id is ' + id.slice(0, 8) + '...');
     const hits = t.outs.map(([v, s], i) => [i, v, s]).filter(([, , s]) => eq(s, lock.spk));
     if (!hits.length) throw new Error('This transaction pays nothing to Vault ' + lock.index);
@@ -632,7 +648,7 @@ function readSpend() {
   if (!(payAmt >= 546)) throw new Error('Too small to send after the fee');
   if (!whole && !(change >= 546)) throw new Error('The amount and the fee leave too little for the rest');
   const outs = [[payAmt, pay]]; if (chg) outs.push([change, chg]);
-  return { tx: d.tx, raw: d.raw, vout: d.vout, amount: d.amount, outs, fee, toVault, change };
+  return { tx: d.tx, raw: hex(slimTx(unhex(d.raw))), vout: d.vout, amount: d.amount, outs, fee, toVault, change };
 }
 function facts() {
   const f = $('feeSats'); if (!f) return;

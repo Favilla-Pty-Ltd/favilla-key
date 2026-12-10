@@ -86,7 +86,20 @@ const shot = async (pg, name) => { if (SHOTS) await pg.waitForTimeout(900); if (
   // the KEY, after opening: no more approvals for this vault
   await S.click('#simAnsDone'); await S.click('#simApprove'); await t.scanText(S, payParts.join('\n')); await S.waitForTimeout(800);
   ok((await S.textContent('#scMsg')).includes('already opened'), 'after the vault is opened the KEY approves nothing more for it');
-  await W.click('#back'); await shot(W, 'strong-8-home');
-  ok((await W.textContent('main')).includes('Vault 8 · level 64 · strong'), 'the home page lists the new strong vault 8, ready for its change');
+  // the chain now holds the spend: the home page finds the change in vault 8 without the vault being opened
+  const sid = C.hex(C.readTx(C.unhex(txh)).txid.slice().reverse());
+  await W.route('https://mempool.space/api/address/' + L8.address + '/txs', r => r.fulfill({ contentType: 'application/json', body: JSON.stringify([{ txid: sid, status: { confirmed: true }, vout: [{ scriptpubkey_address: a0, value: 60000 }, { scriptpubkey_address: L8.address, value: 1 }, { value: 0 }] }]) }));
+  await W.route('https://mempool.space/api/tx/' + sid + '/hex', r => r.fulfill({ body: txh }));
+  await W.click('#back'); await W.waitForFunction(() => !!__vault.store().deps['s192:8'], null, { timeout: 15000 });
+  const d8 = await W.evaluate(() => __vault.store().deps['s192:8']); await shot(W, 'strong-8-home');
+  ok(d8.tx === sid && d8.vout === 1 && d8.amount > 30000 && d8.amount < 40000, 'the home page finds the change in strong vault 8 by itself: this spend, output 1, ' + d8.amount + ' sats');
+  ok(/Vault 8 · level 64 · strong0\.000/.test((await W.textContent('main')).replace(/\s+/g, '')) || (await W.textContent('[data-vault="s192:8"]')).includes('0.000'), 'its card shows the amount, not "Takes one deposit"');
+  // the change can be spent on: its deposit is the vault spend, which goes to the KEY without its witnesses
+  await W.click('[data-vault="s192:8"]'); await W.waitForSelector('#payAddr'); await W.fill('#payAddr', a1); await W.click('[data-fee="3"]'); await W.fill('#feeCustom', '1');
+  await W.click('#askKey'); await W.waitForSelector('#apQr img');
+  const f8 = t.decode(await t.grab(W, '#apQr'));
+  ok(f8.length < 600 && txh.length / 2 > 1000, 'vault 8\'s payment for the KEY carries its deposit without witnesses: ' + f8.length + ' bytes, the spend itself is ' + txh.length / 2);
+  await S.fill('#scText', t.multipart(f8).join('\n')); await S.click('#scRead'); await S.waitForSelector('#simEnter1');
+  ok((await S.textContent('main')).includes('FROM STRONG VAULT 8') && (await S.textContent('main')).includes('HOLDS ' + d8.amount.toLocaleString('en-US') + ' sats'), 'the KEY proves vault 8\'s amount from it and shows the payment to approve');
   await b.close(); console.log(t.fails() ? t.fails() + ' FAILED' : 'STRONG PASSED'); process.exit(t.fails() ? 1 : 0);
 })();

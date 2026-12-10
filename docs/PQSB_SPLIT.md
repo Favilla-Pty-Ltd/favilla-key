@@ -740,6 +740,11 @@ an ordinary vault, whose derivation never gives a strong vault's program, so it 
   change output, and the phone adds it as a fresh vault (READY until the spend confirms, then LOADED).
   This is the default the owner chose. The owner should not have used that vault number for a strong
   vault before.
+- **The change vault's deposit is a vault spend**, about 4,500 bytes with its witness (the openings),
+  which is more than the KEY reads in one request. So the phone sends every deposit transaction
+  **without its witnesses** (found 10 Dec 2026 on the first change test): the txid and the outputs are
+  the same, and those are all the KEY's check uses (`src/pqv_req.h` takes either form). Without them a
+  vault spend is a few hundred bytes. `phone.py` `strip_tx`, `core.js` `slimTx`.
 - `0x02` to an address is allowed with a plain warning, on the phone and on the KEY, that that change
   is only as safe as an ordinary key.
 - `0x00` is the whole-coin spend.
