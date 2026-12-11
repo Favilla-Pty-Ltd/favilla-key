@@ -866,7 +866,8 @@ function pageComputer(m, job) {
       const head = el('div', 'head'), sp_ = el('span', 'emberw'); sp_.innerHTML = EMBER; sp_.id = 'netSpin'; const ti = el('p', 'title', 'Sending the job'); ti.id = 'netTitle'; head.append(sp_, ti);
       const eta = el('p', 'eta'); eta.id = 'netEta'; const mt = el('div', 'meter'), mi = el('i'); mi.id = 'netMeter'; mt.append(mi);
       const de = el('p', 'detail'); de.id = 'netDetail';
-      s.append(head, eta, mt, de, nm, el('p', 'detail', 'To ' + shortNpub(link_.pc) + ' over Nostr · keep this page open'));
+      const again = btn('Send it again', () => sendJob(jb), 'netAgain'); again.hidden = true;
+      s.append(head, eta, mt, de, again, nm, el('p', 'detail', 'To ' + shortNpub(link_.pc) + ' over Nostr · keep this page open'));
       m.append(s); paintNet(); const tk = setInterval(() => { if (!$('netCard')) return clearInterval(tk); paintNet(); }, 1000);
       m.append(summary(spend), link('Send it again', () => sendJob(jb), 'netSend'), link('Send it by QR code instead', () => via('qr'), 'toQr'),
         link('Scan the computer\'s answer', () => openScanner({ title: 'The computer\'s answer', hint: 'Hold the camera on the small code the computer shows.', done: b => takeAnswer(b) }), 'scanPcAnswer'), here, away);
@@ -1088,6 +1089,7 @@ function pcPaint() {
 }
 function pcGo() {
   if (!pcJob || pcRun) return; const L = pcJob.lock, pr = progressFor(L), keep = pcView || {};
+  if (keep.back && !pcFrom) { pcFrom = { ...keep.back, sent: 0 }; pcStatus({ state: 'accepted', expected: expectOf(L), text: 'The computer is searching again.' }, true); }   // stopped here, started again here: the same phone's job
   pcView = { phase: 'searching', text: '', f: 0, ans: null, note: null, t0: pr.t0, tries: 0, rate: 0, gpu: null, nostr: keep.nostr || null, acceptedUntil: keep.nostr ? Date.now() + 1800 : 0 };
   if (pcView.acceptedUntil) setTimeout(pcPaint, 1850);
   const h = runSearch(L, pcJob.fvpl, pcJob.sp, gpuOn(), {
@@ -1100,7 +1102,9 @@ function pcGo() {
     failed: t => { pcRun = null; pcView.phase = 'failed'; pcView.text = t; pcView.cls = 'bad'; pcLog('failed'); pcPaint(); pcStopped(t); } });
   pcRun = { stop: () => h.stop() }; pcPaint();
 }
-function pcStop() { if (pcRun) pcRun.stop(); pcRun = null; if (pcView) { pcView.phase = 'stopped'; pcView.text = 'Stopped on this computer.'; pcView.cls = ''; pcLog('stopped'); pcView.nostr = null; } pcPaint(); pcStopped('The search was stopped on the computer.'); }
+function pcStop() { if (pcRun) pcRun.stop(); pcRun = null; const back = pcFrom ? { from: pcFrom.from, id: pcFrom.id } : null;
+  if (pcView) { pcView.phase = 'stopped'; pcView.text = back ? 'Stopped on this computer. Search again here, or send it again from the phone.' : 'Stopped on this computer.'; pcView.cls = ''; pcLog('stopped'); pcView.back = back; }   // back: whose job it was, so Search again answers that phone
+  pcPaint(); pcStopped('The search was stopped on the computer.'); }
 
 /* ---- the Nostr link: each page its own random key (in this browser). Rumor kind 8333, sealed and gift-wrapped
    to the other page (NIP-59, NIP-44): {type: job | status | answer | error, v: 1, id, ...}. The phone listens only
@@ -1156,7 +1160,7 @@ function phoneGot(m, from) {
   spend = spendOf(job.spend); const out = $('netMsg');
   if (m.type === 'status') { const n = x => typeof x === 'number' && isFinite(x) && x >= 0 ? x : 0;
     pd.status = { state: m.state === 'accepted' ? 'accepted' : 'searching', tries: n(m.tries), rate: n(m.rate), expected: n(m.expected), engine: m.engine === 'gpu' || m.engine === 'cpu' ? m.engine : '', text: typeof m.text === 'string' ? m.text.slice(0, 240) : '', got: now() };
-    pd.sent = pd.sent || 1; delete pd.sendError; saveLink(); return paintNet(); }
+    pd.sent = pd.sent || 1; delete pd.sendError; if (m.state === 'accepted') delete pd.error; saveLink(); return paintNet(); }
   if (m.type === 'error' && typeof m.text === 'string') { pd.error = m.text.slice(0, 240); saveLink(); return paintNet(); }
   if (m.type === 'answer' && typeof m.ans === 'string') takeAnswer(unhex(m.ans), true);
 }
@@ -1180,7 +1184,7 @@ function paintNet() {
   }
   T.textContent = title; $('netSpin').hidden = !spin; $('netEta').textContent = eta; $('netEta').hidden = !eta;
   $('netMeter').style.width = (100 * f) + '%'; $('netMeter').parentNode.hidden = !st || !!cls; $('netDetail').textContent = detail;
-  $('netCard').className = 'card status' + (cls ? ' ' + cls : '');
+  $('netCard').className = 'card status' + (cls ? ' ' + cls : ''); if ($('netAgain')) $('netAgain').hidden = !cls;   // stopped, not sent, or no word: the way on is a button, not a small link
 }
 const pcInboxItems = [];
 /* A job is searched once: stopped, answered, ignored, cancelled by the phone or replaced by its newer job for the

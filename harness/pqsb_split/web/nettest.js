@@ -112,5 +112,15 @@ function vault(n) { execFileSync(HB, ['export', SEED, String(n), '64', T + '/v.f
   await pc.waitForFunction(() => { const s = __vault.pc(); return !s.run && !s.id; }, null, { timeout: 15000 });
   ok((await pc.textContent('#pcMsg')).includes('cancelled'), 'thrown away on the phone: the computer stops (' + (await pc.textContent('#pcMsg')) + ')');
   await reopen(); ok(await idle(), 'opened again: none of those jobs runs');
+  // 7. stopped on the computer, then started again there: the same phone gets the answer; and the phone has a button to send again
+  const v4 = vault(4);
+  await phone.click('#back'); await t.addVault(phone, v4.fvpl); await t.depositByHand(phone, '', v4.dep); await t.payment(phone, { pay: a0, btc: '0.0006', change: a1, rate: 1 });
+  await phone.click('#onComputer'); await phone.click('#viaNostr'); await running();
+  await pc.click('#pcStop');
+  await phone.waitForFunction(() => document.getElementById('netTitle').textContent === 'The computer stopped', null, { timeout: 15000 });
+  ok(await phone.isVisible('#netAgain') && (await pc.textContent('#pcGo')) === 'Search again', 'stopped: the phone shows a Send it again button, the computer Search again');
+  await pc.click('#pcGo');
+  await phone.waitForSelector('#reqQr img', { timeout: 300000 });
+  ok(!!(await phone.evaluate(() => JSON.parse(localStorage.getItem('favilla-vault-test-v1')).spends['64:4'])), 'searched again on the computer: its answer goes back to the same phone, which takes it');
   await b.close(); wss.close(); web.close(); console.log(t.fails() ? t.fails() + ' FAILED' : 'NOSTR LINK PASSED'); process.exit(t.fails() ? 1 : 0);
 })();
