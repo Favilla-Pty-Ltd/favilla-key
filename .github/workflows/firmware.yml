@@ -159,6 +159,17 @@ jobs:
             g0/.pio/build/g0/firmware.bin
             g0/.pio/build/g0/SHA256SUMS
           retention-days: 30
+      # The vault TEST image (env g0_pqv): hashed and kept too, so a build on the bench can be compared with this one.
+      - name: Checksums, vault test image
+        run: sha256sum g0/.pio/build/g0_pqv/firmware.elf g0/.pio/build/g0_pqv/firmware.bin | tee g0/.pio/build/g0_pqv/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: g0-signer-vault-test
+          path: |
+            g0/.pio/build/g0_pqv/firmware.elf
+            g0/.pio/build/g0_pqv/firmware.bin
+            g0/.pio/build/g0_pqv/SHA256SUMS
+          retention-days: 30
 
   u3:
     # The signer for the next board (STM32U375KGU6, issue #112): the same g0/src
