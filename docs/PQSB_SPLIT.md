@@ -1,6 +1,7 @@
 # Quantum-safe vault spends with the search on the phone (design study)
 
-6 Dec 2026. Status: **proposal, not reviewed; a host test build exists (section 9).**
+6 Dec 2026. Status: **proposal; outside reviewers have commented on parts of it (4.8, 13.5), which
+is not a full review; a host test build exists (section 9).**
 Nothing here should hold coins until the authors of PQSB, or another reviewer, have
 checked section 4.
 
@@ -17,7 +18,18 @@ checked section 4.
 - **If you build on the split, please link to this document:**
   github.com/Favilla-Pty-Ltd/favilla-key/blob/main/docs/PQSB_SPLIT.md. The code is GPL-3.0;
   the idea is free to use, and a link is all we ask. Tell us and we will link back.
-- It is unreviewed (see the status line above). Please say so too if you pass it on.
+- **Reviewers, with thanks.** Two people have reviewed parts of the split in public on
+  github.com/EspressoSystems/PQSB/issues/7, and what is right in sections 4.8 and 13.5 is largely
+  their work:
+  - **Axel Bouchaud-Roche** wrote the KEY's at-rest case into the Lean development of PQSB
+    (machine-checked, 4.8), corrected our reading of the paper, and answered our six questions on
+    the split and the strong vault in a written note (10 Dec 2026, 13.5).
+  - **aster2024** (GitHub) gave the query bounds in the quantum random-oracle model, read the
+    strong vault's code, and set out what a proof of it would need (10 Dec 2026, 13.5).
+
+  Their comments are their own and are reported here with their conditions. Naming them is our
+  thanks, not their endorsement: neither has approved the split, and the mistakes are ours.
+- It has not had a full review (see the status line above). Please say so too if you pass it on.
 
 ## 1. In plain words
 
@@ -361,7 +373,7 @@ covered only against theft today, as before.
 
 ### 4.8 Outside review of the at-rest case (PQSB issues #7 and #21, 7 Dec 2026)
 
-A reviewer on the PQSB repository wrote the KEY's case into the Lean development there
+A reviewer on the PQSB repository, Axel Bouchaud-Roche, wrote the KEY's case into the Lean development there
 (`PQSB.favilla_at_rest`, `PQSB.favilla_at_rest_distinct`; machine-checked). What follows is
 that reviewer's result with its conditions, not a claim of ours.
 
@@ -755,7 +767,7 @@ One recipient, one change, one nonce: the request for that is 231 of the 248 byt
 ### 13.5 What it costs, and what is still open
 
 - Two more scans per spend, and about 43 vB for the nonce output (about 1,266 vB with change).
-- **An outside review of the split (a note on EspressoSystems/PQSB issue 7, 10 Dec 2026)** looked at
+- **An outside review of the split (Axel Bouchaud-Roche's note on EspressoSystems/PQSB issue 7, 10 Dec 2026)** looked at
   the code before the strong vault existed and says, for a searcher that picks among the passing
   answers:
   - the loss is a factor N, the number of passing answers the searcher can choose among, **whoever
@@ -775,7 +787,7 @@ One recipient, one change, one nonce: the request for that is 231 of the 248 byt
     independent draws, so that theorem does not cover the strong vault as built. Open, and asked;
   - for V2 the proof at rest covers a model of the KEY's derivation; the KEY's V2 spend in flight
     is not proved (only the lock script, for keys the builder draws).
-- **A second outside note on the same issue (10 Dec 2026)** gives query bounds for the lock with tags
+- **A second outside note on the same issue (10 Dec 2026), by aster2024,** gives query bounds for the lock with tags
   in the quantum random-oracle model. They are for the paper's scheme, with one signing request and
   a fresh uniform 256-bit nonce a round, and it says a search done off the signer "requires a
   separate argument", so they do not yet cover the split:
