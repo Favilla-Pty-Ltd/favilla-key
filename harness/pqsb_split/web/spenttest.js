@@ -31,5 +31,17 @@ const { chromium } = require('playwright'); const V = require('../vectors.json')
   await p.click('#removeVault'); await p.click('#removeVault'); await p.waitForSelector('#addVault');
   ok(!(await p.$('[data-vault]')), 'a loaded vault is removed from the list');
   await t.addVault(p, V.fvpl_hex); ok((await p.textContent('#vChip')) === 'READY' || (await p.textContent('#vChip')) === 'LOADED', 'and added again from the KEY: ' + await p.textContent('#vChip'));
+  // a second coin on the vault's address: listed, and warned about on the vault's page and on its card
+  let extra = [];
+  await p.route('https://mempool.space/api/address/*/utxo', r => r.fulfill({ contentType: 'application/json', body: JSON.stringify(extra) }));
+  await p.click('#back'); await p.click('[data-vault]'); await t.depositByHand(p, '', V.funding.tx_hex); await p.waitForTimeout(600);
+  ok(!(await p.$('#strayCard')), 'one coin on the address: no warning');
+  extra = [{ txid: 'cd'.repeat(32), vout: 1, value: 4321, status: { confirmed: true } }];
+  await p.click('#vRead'); await p.waitForSelector('#strayCard', { timeout: 8000 });
+  ok((await p.textContent('#strayCard')).includes('2 coins on this vault') && (await p.textContent('#strayCard')).includes('4,321 sats') && (await p.textContent('#strayCard')).includes('never be spent through the KEY'), 'a second coin: the vault page warns, with the amount that is stuck');
+  await p.click('#strayCoins'); await p.waitForSelector('#stray0');
+  ok((await p.textContent('#stray0')).includes('STUCK') && !!(await p.$('#coin0')), 'the Coins tab lists the vault\'s coin and the stuck one');
+  await p.click('#back'); await p.waitForSelector('[data-vault]');
+  ok((await p.textContent('[data-vault]')).includes('2 coins: only one can be spent'), 'and the card on the home page says so');
   await b.close(); console.log(t.fails() ? t.fails() + ' FAILED' : 'SPENT PASSED'); process.exit(t.fails() ? 1 : 0);
 })();
