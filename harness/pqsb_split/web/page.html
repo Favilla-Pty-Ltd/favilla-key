@@ -272,6 +272,38 @@ footer a{color:var(--brass);text-decoration:none}
 .full .cap{position:fixed;bottom:16px;left:0;right:0;text-align:center;color:#555;font-size:13px}
 footer{color:#6f685e;font-size:12px;margin-top:24px;text-align:center}
 @media(prefers-reduced-motion:reduce){.meter i,.switch input,.switch input::after{transition:none}}
+
+/* the computer's page (11 Dec 2026): the link as a pill, one stage for the job, a history */
+.linkrow{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:8px 0 12px}
+.linkrow .small{margin:0;font-size:13px}
+.linkpill{display:inline-flex;align-items:center;gap:9px;background:rgba(255,255,255,.03);color:var(--ink);border:1px solid var(--line);border-radius:999px;padding:9px 14px 9px 13px;font:500 14px Archivo,sans-serif;cursor:pointer;transition:border-color .2s,background .2s}
+.linkpill i{width:8px;height:8px;border-radius:50%;background:var(--grey);flex:none}
+.linkpill b{font-weight:300;color:var(--brass);font-size:18px;line-height:1;transition:transform .2s}
+.linkpill[aria-expanded=true] b{transform:rotate(90deg)}
+.linkpill.on{border-color:rgba(127,183,126,.5);background:rgba(120,200,140,.08)}
+.linkpill.on i{background:var(--green);box-shadow:0 0 8px rgba(127,183,126,.8);animation:blink 2.4s ease-in-out infinite}
+.linkpill.off{color:var(--grey)}
+#pcLinkPanel{animation:rise .25s both}
+.linktop{display:flex;gap:14px;align-items:flex-start;margin-bottom:12px}
+.linktop .qr.mini{margin:0;flex:none;width:118px}
+.linktop .small{margin-top:0}.linktop .mono{font-size:11.5px;margin:6px 0 0;color:var(--grey)}
+.pcstage{padding:20px 16px 12px}
+.pcstage .pcart{min-height:104px;display:grid;place-items:center}
+.pcstage .symw,.pcstage .sym.atom.big{width:96px;height:96px;margin:0}
+.pcstage .tick{margin:0;width:52px;height:52px}.pcstage[data-phase=found]{padding-top:16px}.pcstage[data-phase=found] .pcart{min-height:0}.pcstage[data-phase=found] .pctitle{margin-top:6px}
+.pctitle{font:700 19px Archivo,sans-serif;letter-spacing:.2em;text-transform:uppercase;margin:10px 0 6px;color:var(--grey);animation:pop .45s cubic-bezier(.2,.8,.2,1) both}
+.pctitle.accepted,.pctitle.found{color:var(--green)}.pctitle.searching,.pctitle.ready{color:var(--brass)}.pctitle.failed{color:var(--red)}
+.pctitle.accepted{animation:accept .7s cubic-bezier(.2,.8,.2,1) both}
+@keyframes accept{0%{opacity:0;transform:scale(.8);letter-spacing:.5em}60%{opacity:1;transform:scale(1.06)}100%{transform:none;letter-spacing:.2em}}
+.pcstage .strong{font-size:15px}
+.pcstage .qr{max-width:min(260px,max(170px,calc(100dvh - 500px)));margin:12px auto 4px;padding:10px}
+.pcstage .pcfacts{text-align:left;border-top:1px solid var(--line);margin-top:12px;padding-top:6px}
+.pcstage .links{margin:6px 0 0}.pcstage .links .link{margin:0 9px}
+.pcstats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:10px}
+.pcstats div{background:var(--card);border:1px solid rgba(255,255,255,.055);border-radius:14px;padding:12px 8px;text-align:center}
+.pcstats b{display:block;font-weight:600;font-size:17px;font-variant-numeric:tabular-nums}
+.pcstats span{font-size:11.5px;color:var(--grey);letter-spacing:.04em}
+@media(prefers-reduced-motion:reduce){.pctitle,.pctitle.accepted,#pcLinkPanel,.linkpill.on i{animation:none}}
 </style>
 
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><linearGradient id="atomG" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#F0D9A2"/><stop offset=".5" stop-color="#C9A45C"/><stop offset="1" stop-color="#8A6C36"/></linearGradient><linearGradient id="atomS" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2A2217"/><stop offset="1" stop-color="#14110D"/></linearGradient><radialGradient id="atomE"><stop offset="0" stop-color="#FFF6DC"/><stop offset=".45" stop-color="#F0D9A2" stop-opacity=".55"/><stop offset="1" stop-color="#C9A45C" stop-opacity="0"/></radialGradient><clipPath id="atomC"><path d="M0.3 7.5 L0.3 7.6 L0.2 7.6 L0.1 7.7 L0.1 7.8 L0 7.8 L0 7.9 L0 8 L0 27 L0 27.5 L0 27.9 L0 28.4 L0.1 28.8 L0.1 29.3 L0.1 29.7 L0.2 30.1 L0.2 30.6 L0.3 31 L0.3 31.4 L0.3 31.5 L0.4 31.9 L0.5 32.3 L0.5 32.7 L0.6 33.2 L0.7 33.6 L0.8 34 L0.9 34.4 L1 34.8 L1.1 35.2 L1.3 35.6 L1.4 36 L1.5 36.4 L1.6 36.8 L1.7 36.8 L1.8 37.2 L1.9 37.6 L2.1 38 L2.3 38.4 L2.4 38.7 L2.6 39.1 L2.8 39.5 L2.9 39.9 L3 39.9 L3.1 40.2 L3.3 40.6 L3.5 41 L3.7 41.3 L3.9 41.7 L4.1 42 L4.3 42.4 L4.6 42.7 L4.8 43 L4.8 43.1 L5 43.4 L5.2 43.7 L5.5 44.1 L5.7 44.4 L6 44.7 L6.2 45 L6.5 45.4 L6.7 45.7 L7 46 L7.3 46.3 L7.5 46.6 L7.8 46.9 L8.1 47.2 L8.4 47.5 L8.7 47.8 L9 48.1 L9.3 48.4 L9.6 48.7 L9.9 49 L10.2 49.3 L10.5 49.6 L10.8 49.8 L11.1 50.1 L11.4 50.4 L11.8 50.6 L12.1 50.9 L12.4 51.2 L12.8 51.4 L13.1 51.7 L13.4 51.9 L13.4 52 L13.8 52.2 L14.1 52.4 L14.5 52.7 L14.8 52.9 L15.2 53.2 L15.6 53.4 L15.9 53.6 L16.3 53.9 L16.6 54.1 L16.7 54.1 L17 54.3 L17.4 54.5 L17.8 54.7 L18.2 55 L18.5 55.2 L18.9 55.4 L19.3 55.6 L19.7 55.8 L20.1 56 L20.5 56.2 L20.9 56.4 L21.3 56.6 L21.7 56.7 L22.1 56.9 L22.5 57.1 L22.9 57.3 L23.3 57.5 L23.4 57.5 L23.5 57.5 L23.6 57.5 L23.7 57.5 L24.1 57.3 L24.5 57.1 L24.9 56.9 L25.3 56.7 L25.7 56.6 L26.1 56.4 L26.5 56.2 L26.9 56 L27.3 55.8 L27.7 55.6 L28.1 55.4 L28.5 55.2 L28.8 55 L29.2 54.7 L29.6 54.5 L30 54.3 L30.3 54.1 L30.4 54.1 L30.7 53.9 L31.1 53.6 L31.4 53.4 L31.8 53.2 L32.2 52.9 L32.5 52.7 L32.9 52.4 L33.2 52.2 L33.6 52 L33.6 51.9 L33.9 51.7 L34.2 51.4 L34.6 51.2 L34.9 50.9 L35.2 50.6 L35.6 50.4 L35.9 50.1 L36.2 49.8 L36.5 49.6 L36.8 49.3 L37.1 49 L37.4 48.7 L37.7 48.4 L38 48.1 L38.3 47.8 L38.6 47.5 L38.9 47.2 L39.2 46.9 L39.5 46.6 L39.7 46.3 L40 46 L40.3 45.7 L40.5 45.4 L40.8 45 L41 44.7 L41.3 44.4 L41.5 44.1 L41.8 43.7 L42 43.4 L42.2 43.1 L42.2 43 L42.4 42.7 L42.7 42.4 L42.9 42 L43.1 41.7 L43.3 41.3 L43.5 41 L43.7 40.6 L43.9 40.2 L44 39.9 L44.1 39.9 L44.2 39.5 L44.4 39.1 L44.6 38.7 L44.7 38.4 L44.9 38 L45 37.6 L45.1 37.6 L45.2 37.2 L45.3 36.8 L45.4 36.8 L45.5 36.4 L45.6 36 L45.7 35.6 L45.9 35.2 L46 34.8 L46.1 34.4 L46.2 34 L46.3 33.6 L46.4 33.2 L46.5 32.7 L46.5 32.3 L46.6 31.9 L46.7 31.5 L46.7 31.4 L46.7 31 L46.8 30.6 L46.8 30.1 L46.9 29.7 L46.9 29.3 L47 28.8 L47 28.4 L47 27.9 L47 27.5 L47 27 L47 8 L47 7.9 L47 7.8 L46.9 7.8 L46.9 7.7 L46.8 7.6 L46.7 7.6 L46.7 7.5 L23.7 0 L23.6 0 L23.5 0 L23.4 0 L23.3 0 Z"/></clipPath></defs><symbol id="vaultSym" viewBox="0 0 32 32"><path fill="currentColor" fill-rule="evenodd" d="M10.79 6.98 L9.95 6.79 L9.13 6.64 L8.42 6.54 L7.74 6.48 L7.09 6.46 L6.47 6.48 L5.88 6.53 L5.32 6.62 L4.80 6.75 L4.37 6.91 L3.92 7.13 L3.55 7.37 L3.19 7.67 L2.91 7.98 L2.67 8.33 L2.49 8.71 L2.38 9.05 L2.31 9.42 L2.28 9.84 L2.29 10.23 L2.34 10.66 L2.43 11.06 L2.56 11.51 L2.74 11.98 L2.95 12.44 L3.21 12.92 L3.50 13.40 L3.87 13.95 L4.23 14.44 L4.63 14.94 L5.06 15.44 L5.58 16.00 L4.93 16.70 L4.40 17.34 L3.87 18.04 L3.45 18.67 L3.09 19.29 L2.79 19.90 L2.56 20.50 L2.39 21.07 L2.31 21.53 L2.28 22.02 L2.29 22.45 L2.36 22.87 L2.47 23.22 L2.59 23.51 L2.77 23.82 L2.98 24.10 L2.96 24.28 L2.98 24.53 L3.03 24.77 L3.09 24.93 L3.26 25.22 L3.43 25.41 L3.69 25.62 L3.99 25.77 L4.32 25.84 L4.57 25.86 L4.90 25.81 L5.14 25.72 L5.36 25.60 L5.58 25.43 L6.10 25.50 L6.70 25.53 L7.25 25.54 L7.91 25.50 L8.59 25.44 L9.31 25.33 L10.04 25.19 L10.79 25.02 L11.00 25.71 L11.25 26.42 L11.51 27.09 L11.79 27.72 L12.09 28.31 L12.37 28.79 L12.70 29.29 L13.01 29.70 L13.38 30.11 L13.71 30.43 L14.07 30.71 L14.43 30.94 L14.82 31.13 L15.22 31.27 L15.59 31.35 L15.99 31.37 L16.37 31.35 L16.78 31.27 L17.17 31.14 L17.55 30.95 L17.93 30.72 L18.29 30.43 L18.62 30.11 L18.99 29.70 L19.30 29.29 L19.63 28.79 L19.91 28.31 L20.21 27.72 L20.49 27.09 L20.75 26.42 L21.00 25.71 L21.21 25.02 L21.91 25.18 L22.65 25.33 L23.36 25.43 L24.05 25.50 L24.71 25.54 L25.34 25.53 L25.87 25.50 L26.42 25.43 L26.64 25.60 L26.86 25.72 L27.10 25.81 L27.43 25.86 L27.77 25.83 L28.01 25.77 L28.31 25.62 L28.57 25.41 L28.74 25.22 L28.91 24.93 L28.99 24.69 L29.02 24.53 L29.04 24.28 L29.02 24.10 L29.22 23.83 L29.40 23.52 L29.54 23.21 L29.64 22.86 L29.71 22.44 L29.72 21.99 L29.69 21.55 L29.60 21.05 L29.43 20.46 L29.19 19.86 L28.89 19.26 L28.53 18.64 L28.10 18.01 L27.57 17.31 L27.03 16.67 L26.42 16.00 L26.97 15.40 L27.51 14.77 L28.00 14.13 L28.39 13.57 L28.77 12.95 L29.07 12.41 L29.33 11.81 L29.51 11.28 L29.64 10.76 L29.71 10.25 L29.72 9.75 L29.67 9.28 L29.56 8.85 L29.38 8.42 L29.16 8.07 L28.88 7.73 L28.62 7.50 L28.33 7.28 L28.01 7.09 L27.65 6.92 L27.29 6.78 L26.85 6.66 L26.43 6.57 L25.93 6.51 L25.42 6.47 L24.95 6.46 L24.38 6.48 L23.79 6.52 L23.18 6.59 L22.55 6.69 L21.91 6.82 L21.21 6.98 L21.01 6.33 L20.80 5.71 L20.60 5.20 L20.37 4.63 L20.15 4.16 L19.89 3.66 L19.65 3.24 L19.37 2.81 L19.43 2.61 L19.46 2.45 L19.46 2.20 L19.44 2.03 L19.41 1.87 L19.32 1.63 L19.15 1.34 L18.98 1.16 L18.71 0.95 L18.49 0.84 L18.25 0.77 L18.00 0.73 L17.75 0.74 L17.50 0.79 L17.23 0.89 L16.97 0.79 L16.69 0.71 L16.40 0.65 L16.14 0.63 L15.74 0.64 L15.37 0.69 L14.96 0.81 L14.57 0.98 L14.20 1.20 L13.84 1.47 L13.49 1.77 L13.13 2.17 L12.82 2.56 L12.51 2.99 L12.19 3.51 L11.92 4.02 L11.60 4.71 L11.33 5.37 L11.05 6.15 Z M14.38 8.14 L13.28 7.73 L12.28 7.39 L12.52 6.65 L12.90 5.62 L13.31 4.72 L13.51 4.34 L13.75 3.94 L13.99 3.58 L14.23 3.26 L14.48 2.98 L14.72 2.75 L14.95 2.56 L15.22 2.39 L15.46 2.28 L15.70 2.21 L15.93 2.18 L16.16 2.18 L16.37 2.22 L16.37 2.45 L16.40 2.61 L16.51 2.93 L16.68 3.22 L16.91 3.46 L17.19 3.65 L17.50 3.77 L17.83 3.83 L18.17 3.81 L18.49 4.34 L18.82 4.98 L19.13 5.70 L19.40 6.40 L19.72 7.39 L18.67 7.74 L17.62 8.14 L18.03 8.46 L18.48 8.77 L18.85 8.99 L19.24 9.19 L20.10 8.90 L20.24 9.57 L20.74 9.68 L21.00 9.71 L21.44 9.74 L21.62 9.76 L21.86 9.83 L21.59 8.48 L22.74 8.23 L23.32 8.14 L23.87 8.07 L24.82 8.01 L25.28 8.02 L25.72 8.04 L26.23 8.11 L26.72 8.23 L27.13 8.38 L27.49 8.59 L27.77 8.81 L27.96 9.06 L28.04 9.21 L28.10 9.38 L28.17 9.72 L28.17 9.97 L28.16 10.21 L28.11 10.51 L28.04 10.79 L27.94 11.09 L27.82 11.40 L27.49 12.07 L27.06 12.78 L26.56 13.47 L25.99 14.18 L25.31 14.92 L24.40 14.11 L23.42 13.32 L23.42 15.31 L24.20 16.00 L23.42 16.69 L23.42 17.32 L23.40 17.81 L23.34 18.31 L23.26 18.80 L24.32 17.95 L25.31 17.08 L26.10 17.95 L26.75 18.79 L27.29 19.58 L27.53 19.99 L27.72 20.38 L27.89 20.76 L28.01 21.11 L28.10 21.45 L28.16 21.79 L28.18 22.11 L28.15 22.38 L28.10 22.62 L28.01 22.85 L27.71 22.77 L27.38 22.76 L27.05 22.82 L26.74 22.95 L26.46 23.14 L26.24 23.39 L26.07 23.68 L25.99 23.93 L25.28 23.98 L24.53 23.98 L23.71 23.91 L22.82 23.78 L22.23 23.67 L21.59 23.52 L21.77 22.65 L21.93 21.77 L21.62 22.16 L21.31 22.48 L20.96 22.82 L20.58 23.16 L20.18 23.46 L19.73 23.77 L19.30 24.03 L18.80 24.30 L19.72 24.61 L19.50 25.31 L19.27 25.96 L19.03 26.56 L18.77 27.12 L18.48 27.69 L18.13 28.25 L17.82 28.67 L17.47 29.07 L17.13 29.38 L16.80 29.60 L16.46 29.75 L16.28 29.80 L16.11 29.82 L15.94 29.82 L15.77 29.81 L15.60 29.77 L15.42 29.70 L15.07 29.52 L14.73 29.26 L14.39 28.92 L14.04 28.49 L13.69 27.98 L13.39 27.44 L13.07 26.78 L12.79 26.11 L12.53 25.40 L12.28 24.61 L13.20 24.30 L12.73 24.04 L12.25 23.75 L11.79 23.43 L11.40 23.13 L11.01 22.80 L10.66 22.46 L10.36 22.13 L10.07 21.77 L10.23 22.65 L10.41 23.52 L9.73 23.68 L9.05 23.80 L8.48 23.89 L7.87 23.95 L7.36 23.98 L6.88 23.99 L6.43 23.97 L6.01 23.93 L5.93 23.68 L5.76 23.39 L5.54 23.14 L5.26 22.95 L4.95 22.82 L4.62 22.76 L4.29 22.77 L3.99 22.85 L3.89 22.58 L3.83 22.26 L3.83 22.01 L3.84 21.77 L3.89 21.51 L3.95 21.24 L4.05 20.94 L4.17 20.63 L4.49 19.96 L4.92 19.25 L5.41 18.56 L5.99 17.86 L6.69 17.08 L7.64 17.92 L8.74 18.80 L8.65 18.29 L8.60 17.79 L8.58 17.35 L8.58 16.69 L7.80 16.00 L8.58 15.31 L8.58 13.32 L7.64 14.08 L6.69 14.92 L5.88 14.01 L5.51 13.56 L5.18 13.12 L4.88 12.69 L4.62 12.27 L4.40 11.87 L4.19 11.42 L4.05 11.06 L3.93 10.67 L3.85 10.31 L3.83 9.99 L3.84 9.70 L3.89 9.42 L3.98 9.17 L4.11 8.96 L4.25 8.80 L4.38 8.68 L4.58 8.54 L4.78 8.43 L5.00 8.33 L5.26 8.24 L5.80 8.11 L6.43 8.03 L7.15 8.01 L7.94 8.05 L8.72 8.14 L9.56 8.29 L10.41 8.48 L10.14 9.83 L10.53 9.74 L11.24 9.69 L11.76 9.57 L11.90 8.90 L12.76 9.19 L13.17 8.97 L13.59 8.72 L13.99 8.45 Z M16.01 20.99 L16.03 20.98 L16.07 20.84 L16.37 19.66 L16.94 19.74 L17.35 19.77 L17.72 19.75 L18.05 19.70 L18.33 19.61 L18.59 19.47 L18.86 19.23 L19.03 19.00 L19.21 18.63 L19.34 18.20 L19.37 17.94 L19.36 17.66 L19.35 17.56 L19.26 17.30 L19.15 17.12 L19.07 17.01 L18.80 16.77 L18.50 16.58 L18.78 16.48 L18.97 16.37 L19.13 16.24 L19.27 16.08 L19.38 15.90 L19.48 15.62 L19.52 15.43 L19.54 15.12 L19.53 14.89 L19.45 14.64 L19.33 14.41 L19.14 14.20 L18.98 14.05 L18.73 13.88 L18.35 13.69 L17.92 13.51 L17.90 13.49 L18.23 12.19 L18.02 12.12 L17.43 11.98 L17.10 13.26 L17.04 13.26 L16.59 13.15 L16.49 13.12 L16.45 13.09 L16.76 11.82 L15.97 11.61 L15.95 11.65 L15.62 12.93 L15.32 12.87 L14.03 12.55 L14.00 12.54 L13.99 12.56 L13.77 13.40 L14.32 13.54 L14.52 13.61 L14.58 13.65 L14.68 13.76 L14.73 13.91 L14.69 14.18 L14.36 15.52 L14.39 15.57 L14.35 15.60 L13.80 17.74 L13.70 17.85 L13.57 17.90 L13.37 17.87 L12.86 17.74 L12.46 18.66 L14.01 19.06 L14.09 19.09 L13.79 20.31 L13.77 20.43 L13.78 20.44 L14.52 20.63 L14.57 20.61 L14.90 19.30 L15.54 19.47 L15.23 20.78 L15.27 20.81 Z M16.66 18.59 L16.37 18.58 L16.05 18.53 L15.17 18.32 L15.61 16.53 L16.40 16.71 L16.73 16.82 L17.01 16.94 L17.19 17.04 L17.38 17.18 L17.52 17.31 L17.64 17.49 L17.69 17.68 L17.69 17.91 L17.64 18.11 L17.54 18.28 L17.39 18.41 L17.20 18.51 L16.96 18.57 Z M17.32 15.90 L16.86 15.92 L16.52 15.87 L15.82 15.70 L16.22 14.08 L16.45 14.12 L16.90 14.24 L17.11 14.31 L17.34 14.41 L17.55 14.52 L17.71 14.65 L17.83 14.78 L17.89 14.89 L17.95 15.09 L17.94 15.31 L17.88 15.51 L17.80 15.64 L17.66 15.77 L17.53 15.84 Z M22.87 11.90 L22.85 11.70 L22.80 11.49 L22.73 11.30 L22.63 11.10 L22.52 10.93 L22.38 10.77 L22.22 10.63 L22.04 10.51 L21.79 10.38 L21.52 10.30 L21.32 10.28 L20.79 10.24 L20.27 10.15 L19.82 10.02 L19.36 9.84 L18.79 9.58 L18.19 9.23 L17.71 8.91 L17.09 8.41 L16.87 8.27 L16.57 8.14 L16.39 8.09 L16.19 8.06 L15.93 8.05 L15.67 8.08 L15.42 8.14 L15.18 8.24 L14.96 8.38 L14.36 8.85 L13.79 9.24 L13.18 9.59 L12.56 9.87 L12.05 10.06 L11.56 10.19 L11.19 10.25 L10.68 10.28 L10.41 10.32 L10.07 10.45 L9.78 10.63 L9.52 10.88 L9.33 11.17 L9.19 11.50 L9.13 11.84 L9.13 17.18 L9.15 17.75 L9.21 18.28 L9.30 18.80 L9.43 19.30 L9.59 19.77 L9.78 20.23 L10.01 20.67 L10.26 21.08 L10.57 21.51 L11.01 22.03 L11.54 22.53 L12.11 22.99 L12.72 23.40 L13.42 23.79 L14.21 24.17 L15.21 24.57 L15.57 24.69 L15.78 24.74 L16.13 24.75 L16.48 24.69 L17.15 24.45 L17.83 24.16 L18.50 23.84 L19.08 23.52 L19.64 23.16 L20.13 22.81 L20.59 22.42 L21.01 22.00 L21.41 21.55 L21.73 21.11 L22.02 20.63 L22.27 20.13 L22.47 19.60 L22.64 19.05 L22.74 18.62 L22.80 18.24 L22.85 17.79 L22.87 17.39 Z M11.03 12.17 L11.74 12.09 L12.34 11.95 L12.95 11.76 L13.60 11.50 L14.24 11.18 L14.86 10.82 L15.45 10.42 L16.00 9.98 L16.58 10.44 L17.18 10.84 L17.85 11.23 L18.49 11.54 L19.15 11.80 L19.76 11.98 L20.36 12.10 L20.97 12.17 L20.97 17.27 L20.94 17.76 L20.88 18.21 L20.80 18.58 L20.68 18.99 L20.55 19.32 L20.38 19.67 L20.18 20.01 L19.95 20.33 L19.70 20.63 L19.38 20.95 L19.08 21.22 L18.71 21.50 L18.35 21.74 L17.93 21.99 L17.53 22.20 L17.06 22.43 L16.57 22.63 L16.01 22.84 L15.41 22.61 L14.87 22.38 L14.35 22.13 L13.86 21.87 L13.40 21.57 L13.02 21.29 L12.67 21.00 L12.35 20.68 L12.10 20.38 L11.89 20.11 L11.68 19.78 L11.52 19.47 L11.37 19.11 L11.25 18.76 L11.16 18.40 L11.09 18.02 L11.05 17.61 L11.03 17.24 Z"/></symbol>
@@ -927,11 +959,29 @@ function pageSpentElsewhere(m, d) {
   m.append(removeLink());
 }
 
-/* ---- this computer, searching for a phone */
-let pcJob = null, pcRun = null, pcFrom = null, pcQueue = [], pcView = null;
+/* ---- this computer, searching for a phone (11 Dec 2026: one stage that says where the job is, the link behind a
+   pill, a history of jobs; nothing to scroll for) */
+let pcJob = null, pcRun = null, pcFrom = null, pcQueue = [], pcView = null, pcTab = 0, pcLinkOpen = null;
+const PC_TITLE = { idle: 'No jobs active', ready: 'Job ready', accepted: 'Job accepted', searching: 'Searching', found: 'Found', stopped: 'Stopped', failed: 'Search failed' };
+function pcPhase() {
+  if (!pcJob || !pcView) return 'idle';
+  if (pcRun) return pcView.acceptedUntil && Date.now() < pcView.acceptedUntil ? 'accepted' : 'searching';
+  return pcView.ans ? 'found' : pcView.phase || 'ready';
+}
+function pcClear() { if (pcRun) return; pcJob = null; pcView = null; pcPaint(); }
+/* a finished job goes into the history kept in this browser: the vault, how it ended, how long, how many tries */
+function pcLog(state) {
+  if (!pcJob || !pcView || pcView.logged) return; pcView.logged = true; const L = pcJob.lock;
+  link_.hist = [{ at: Date.now(), vault: Number(L.index), bits: Number(L.bits), kind: lockName(L), amount: Number(pcJob.sp.amount), state, secs: pcView.t0 ? Math.round((performance.now() - pcView.t0) / 1000) : 0,
+    tries: Math.round(pcView.tries || 0), rate: Math.round(pcView.rate || 0), engine: pcView.gpu == null ? '' : pcView.gpu ? 'gpu' : 'cpu', nostr: !!pcView.nostr }, ...(link_.hist || [])].slice(0, 60);
+  saveLink(); const t = $('pcTabs'); if (t) t.children[1].textContent = 'History · ' + link_.hist.length;
+}
 function pagePc(m) {
-  m.append(el('h1', '', 'Search for a phone'), el('p', 'sub', 'This computer searches for a phone.'), help('This computer searches on its graphics card for a phone\'s vault spend. The phone keeps the vault; this only searches, and the phone checks its answer.'));
+  m.append(el('h1', '', 'Search for a phone'), help('This computer searches on its graphics card for a phone\'s vault spend. The phone keeps the vault; this only searches, and the phone checks its answer.'));
   if (NT) {
+    const n = link_.phones.length, open = pcLinkOpen == null ? !n : pcLinkOpen;
+    const pill = el('button', 'linkpill ' + (n ? 'on' : 'off')); pill.id = 'pcLinkPill'; pill.type = 'button'; pill.setAttribute('aria-expanded', String(open));
+    pill.append(el('i'), el('span', '', n ? 'Linked · ' + n + ' phone' + (n > 1 ? 's' : '') : 'No phone linked'), el('b', '', '›'));
     const pub = myPub(), q = qrcode(0, 'M'); q.addData('nostr:' + npubOf(pub)); q.make();
     const qr = el('div', 'qr mini'); qr.id = 'pcLinkQr'; qr.innerHTML = q.createImgTag(3, 6);
     const np = el('p', 'mono', npubOf(pub)); np.id = 'pcNpub';
@@ -940,46 +990,100 @@ function pagePc(m) {
     ani.onchange = () => { link_.anyone = ani.checked; saveLink(); if (ani.checked && link_.auto !== false) for (const b of pcInboxItems.slice()) b._go(true); }; an.append(ani); an.style.marginTop = '8px';
     const phones = el('div'); phones.id = 'pcPhones';
     for (const ph of link_.phones) { const r = el('p', 'small good', 'Linked phone ' + shortNpub(ph) + ' '); r.append(link('Remove', () => { link_.phones = link_.phones.filter(x => x !== ph); saveLink(); render(); })); phones.append(r); }
-    const c = card(caps('Link code'), small('Scan this once from your phone.'), help('A phone scans this once (its vault, Search on my computer, Over Nostr). Then it sends its jobs here over Nostr and gets the answers back.'), qr, np,
-      link('Copy', () => copy(npubOf(pub), 'Copied'), 'pcCopyNpub'), sure('New link code', 'Tap again: phones must link again', () => { link_.sk = null; link_.phones = []; saveLink(); render(); }, 'pcNewKey'), au, an, phones, msg('pcNetMsg'));
-    const inbox = el('div'); inbox.id = 'pcInbox';
-    m.append(c, inbox); listen(); setMsg($('pcNetMsg'), '', 'Listening on ' + link_.relays.length + ' relay' + (link_.relays.length > 1 ? 's' : '') + '.');
-    for (const it of pcInboxItems) inbox.append(it);
+    const top = el('div', 'linktop'), side = el('div'); side.append(small(n ? 'To link another phone, scan this once from it.' : 'Scan this once from your phone.'), np,
+      link('Copy', () => copy(npubOf(pub), 'Copied'), 'pcCopyNpub'), sure('New link code', 'Tap again: phones must link again', () => { link_.sk = null; link_.phones = []; saveLink(); render(); }, 'pcNewKey'));
+    top.append(qr, side);
+    const c = card(caps('Link code'), help('A phone scans this once (its vault, Search on my computer, Over Nostr). Then it sends its jobs here over Nostr and gets the answers back.'), top, au, an, phones);
+    c.id = 'pcLinkPanel'; c.hidden = !open;
+    pill.onclick = () => { pcLinkOpen = c.hidden; c.hidden = !pcLinkOpen; pill.setAttribute('aria-expanded', String(pcLinkOpen)); };
+    const row = el('div', 'linkrow'); row.append(pill, msg('pcRelays'));
+    m.append(row, c); listen(); setMsg($('pcRelays'), '', 'Listening · ' + link_.relays.length + ' relay' + (link_.relays.length > 1 ? 's' : ''));
   }
-  const jc = card(caps('The job'), el('div')); jc.children[1].id = 'pcFacts';
-  m.append(alt(btn('Scan a phone\'s job', () => openScanner({ title: 'The phone\'s search job', hint: 'On the phone: the vault, Search on my computer. Hold its moving code to the camera.', done: b => { if (pcSetJob(b)) closeScanner(); } }), 'pcScanJob')), jc,
-    btn('Search', pcGo, 'pcGo'), msg('pcGpuMsg'));
-  const mt = el('div', 'meter'), i = el('i'); i.id = 'pcMeter'; mt.append(i); m.append(mt, msg('pcMsg'));
-  const ans = el('div', 'qr'); ans.id = 'pcAns'; ans.hidden = true; m.append(ans, link('Stop', pcStop, 'pcStop'));
+  const hist = link_.hist || [], seg = el('div', 'seg'); seg.id = 'pcTabs'; seg.style.gridTemplateColumns = '1fr 1fr'; seg.style.margin = '0 0 10px';
+  ['Now', 'History · ' + hist.length].forEach((t, i) => { const b = el('button', pcTab === i ? 'on' : '', t); b.onclick = () => { pcTab = i; render(); }; seg.append(b); });
+  m.append(seg);
+  const inbox = el('div'); inbox.id = 'pcInbox'; for (const it of pcInboxItems) inbox.append(it);
+  const now_ = el('div'); now_.hidden = pcTab !== 0; m.append(now_);
+  // the stage: one card that always says where the job is
+  const st = el('div', 'card status pcstage'); st.id = 'pcStage';
+  const art = el('div', 'pcart'); art.id = 'pcArt';
+  const title = el('p', 'pctitle'); title.id = 'pcTitle';
+  const line = el('p', 'strong'); line.id = 'pcLine';
+  const eta = el('p', 'eta'); eta.id = 'pcEta';
+  const mt = el('div', 'meter'), mi = el('i'); mi.id = 'pcMeter'; mt.append(mi); mt.id = 'pcMeterBox';
+  const ans = el('div', 'qr'); ans.id = 'pcAns'; ans.hidden = true;
+  const facts = el('div', 'pcfacts'); facts.id = 'pcFacts'; facts.hidden = true;
+  const more = link('Payment details', () => { facts.hidden = !facts.hidden; }, 'pcMore');
+  const foot = el('div', 'links'); foot.append(more, link('Stop', pcStop, 'pcStop'), link('Clear', pcClear, 'pcClear'));
+  st.append(art, title, line, eta, mt, msg('pcMsg'), ans, msg('pcNetMsg'), msg('pcGpuMsg'), facts, btn('Search', pcGo, 'pcGo'),
+    alt(btn('Scan a phone\'s job', () => openScanner({ title: 'The phone\'s search job', hint: 'On the phone: the vault, Search on my computer. Hold its moving code to the camera.', done: b => { if (pcSetJob(b)) closeScanner(); } }), 'pcScanJob')), foot);
+  now_.append(inbox, st);
+  if (pcTab === 1) {
+    const found = hist.filter(h => h.state === 'found'), avg = found.length ? found.reduce((a, h) => a + h.secs, 0) / found.length : 0, best = Math.max(0, ...hist.map(h => h.rate || 0));
+    if (!hist.length) m.append(card(strong('No jobs yet'), small('Each job this computer finishes is listed here with its time and its tries.')));
+    else {
+      const sm = el('div', 'pcstats'); for (const [v, k] of [[String(found.length), 'found'], [avg ? took(avg) : '-', 'average time'], [best ? rateText(best) : '-', 'best tries a second']]) { const d = el('div'); d.append(el('b', '', v), el('span', '', k)); sm.append(d); }
+      m.append(sm);
+      const list = card(); list.id = 'pcHist';
+      for (const h of hist) { const r = el('div', 'out txrow'), top = el('div', 'top'); top.append(strong(`Vault ${h.vault} · level ${h.bits} · ${h.kind}`), chip(h.state === 'found' ? 'FOUND' : h.state === 'cancelled' ? 'CANCELLED' : h.state === 'failed' ? 'FAILED' : 'STOPPED', h.state === 'found' ? 'ok' : h.state === 'failed' ? 'bad' : ''));
+        r.append(top, small([new Date(h.at).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }), h.secs ? took(h.secs) : '', h.tries ? triesText(h.tries) + ' tries' : '', h.engine === 'gpu' ? 'graphics card' : h.engine === 'cpu' ? 'processor' : '', h.nostr ? 'over Nostr' : 'by QR code'].filter(Boolean).join(' · ')));
+        list.append(r); }
+      m.append(list, sure('Clear the history', 'Tap again to clear it', () => { link_.hist = []; saveLink(); render(); }, 'pcHistClear'));
+    }
+  }
   pcPaint();
 }
 function pcSetJob(b) {
-  try { pcJob = readJob(b); } catch (e) { pcJob = null; scannerMsg('bad', e.message); pcPaint(); return false; }
-  pcView = { text: 'Ready to search.', f: 0, ans: null, note: null }; pcPaint(); return true;
+  if (pcRun) { scannerMsg('bad', 'A search is running. Stop it first.'); return false; }
+  try { pcJob = readJob(b); } catch (e) { pcJob = null; pcView = null; scannerMsg('bad', e.message); pcPaint(); return false; }
+  pcView = { phase: 'ready', text: '', f: 0, ans: null, note: null }; pcTab = 0; pcPaint(); return true;
 }
 function pcPaint() {
   if (screen !== 'pc') return;
-  const f = $('pcFacts'); if (!f) return; f.innerHTML = '';
-  if (pcJob) { const L = pcJob.lock, sp = pcJob.sp; f.append(el('p', 'strong', `Vault ${L.index} · level ${L.bits} · ${lockName(L)}`), small('Holds ' + sats(sp.amount)));
-    for (const [v, k] of sp.outputs) f.append(small(sats(v) + ' to ' + spkToAddr(k))); f.append(small('About ' + triesText(expectOf(L)) + ' tries on average.')); }
-  else f.append(small('Scan the job the phone shows, or link the phone so it sends it here.'));
-  $('pcGo').disabled = !pcJob || !!pcRun; $('pcStop').hidden = !pcRun;
-  if (pcView) { $('pcMeter').style.width = Math.min(100, 100 * pcView.f) + '%'; setMsg($('pcMsg'), pcView.cls || '', pcView.text); if (pcView.note) setMsg($('pcGpuMsg'), pcView.note[0], pcView.note[1]);
-    const a = $('pcAns'); a.hidden = !pcView.ans; if (pcView.ans && !a.dataset.on) { a.dataset.on = '1'; animate(a, pcView.ans, 'Search answer for Vault ' + pcJob.lock.index); } }
+  const S = $('pcStage'); if (!S) return; const ph = pcPhase(), L = pcJob && pcJob.lock, sp = pcJob && pcJob.sp, v = pcView || {};
+  if (S.dataset.phase !== ph) {       // a new stage: its mark, and the title comes in
+    S.dataset.phase = ph; const art = $('pcArt'); art.innerHTML = '';
+    if (ph === 'found') art.innerHTML = '<svg class="tick" viewBox="0 0 64 64"><circle cx="32" cy="32" r="25"/><path d="M21 33l8 8 15-17"/></svg>';
+    else { const busy = ph === 'accepted' || ph === 'searching', sw = el('div', 'symw ' + (busy ? 'busy' : ph === 'ready' ? 'loaded' : 'spent')); sw.append(symbol('big', busy ? 2.4 : 1)); art.append(sw); }
+    const T = $('pcTitle'); T.textContent = PC_TITLE[ph]; T.className = 'pctitle ' + ph; T.style.animation = 'none'; void T.offsetWidth; T.style.animation = '';
+    const a = $('pcAns'); if (ph !== 'found') { delete a.dataset.on; a.innerHTML = ''; }
+    $('pcFacts').hidden = true;
+  }
+  $('pcLine').textContent = L ? `Vault ${L.index} · level ${L.bits} · ${lockName(L)} · ${sats(sp.amount)}` : link_.phones.length || !NT ? 'A linked phone\'s job starts here by itself.' : 'Link a phone, or scan its job.';
+  $('pcLine').className = L ? 'strong' : 'small';
+  const f = $('pcFacts'); f.innerHTML = '';
+  if (L) { f.append(small(`Vault ${L.index} · level ${L.bits} · ${lockName(L)}`), small('Holds ' + sats(sp.amount))); for (const [val, k] of sp.outputs) f.append(small(sats(val) + ' to ' + spkToAddr(k))); f.append(small('About ' + triesText(expectOf(L)) + ' tries on average.')); }
+  const run = ph === 'accepted' || ph === 'searching';
+  let eta = '', det = v.text || '';
+  if (ph === 'accepted') { eta = 'Starting the search'; det = v.nostr ? 'From ' + shortNpub(v.nostr) + ' over Nostr' : ''; }
+  else if (ph === 'searching') { const EX = expectOf(L);
+    eta = !v.rate ? 'Starting the search' : v.tries < EX ? dur((EX - v.tries) / v.rate).replace(/^about/, 'About') + ' left' : 'Past the usual number of tries';
+    det = v.rate ? [triesText(v.tries) + ' tries', rateText(v.rate) + ' a second', v.gpu ? 'graphics card' : 'processor'].join(' · ') : ''; }
+  else if (ph === 'ready') det = 'About ' + triesText(expectOf(L)) + ' tries on average.';
+  $('pcEta').textContent = eta; $('pcEta').hidden = !eta;
+  $('pcMeterBox').hidden = !run; $('pcMeter').style.width = Math.min(100, 100 * (v.f || 0)) + '%';
+  setMsg($('pcMsg'), ph === 'found' ? 'good' : v.cls || '', det); $('pcMsg').hidden = !det;
+  if (v.note) setMsg($('pcGpuMsg'), v.note[0], v.note[1]); else setMsg($('pcGpuMsg'), '', ''); $('pcGpuMsg').hidden = !v.note || (ph !== 'ready' && v.note[0] !== 'bad' && ph !== 'searching');
+  if (v.net) setMsg($('pcNetMsg'), v.net[0], v.net[1]); else setMsg($('pcNetMsg'), '', ''); $('pcNetMsg').hidden = !v.net;
+  const a = $('pcAns'); a.hidden = !v.ans; if (v.ans && !a.dataset.on) { a.dataset.on = '1'; animate(a, v.ans, 'Search answer for Vault ' + L.index); }
+  const go = $('pcGo'); go.disabled = !pcJob || !!pcRun; go.hidden = !(ph === 'ready' || ph === 'stopped' || ph === 'failed'); go.textContent = ph === 'ready' ? 'Search' : 'Search again';
+  $('pcScanJob').hidden = ph !== 'idle'; $('pcStop').hidden = !pcRun; $('pcMore').hidden = !L; $('pcClear').hidden = ph === 'idle' || run; $('pcClear').textContent = ph === 'found' ? 'Done' : 'Clear';
 }
 function pcGo() {
-  if (!pcJob || pcRun) return; const L = pcJob.lock, pr = progressFor(L);
-  pcView = { text: 'Starting.', f: 0, ans: null, note: null }; if ($('pcAns')) delete $('pcAns').dataset.on;
+  if (!pcJob || pcRun) return; const L = pcJob.lock, pr = progressFor(L), keep = pcView || {};
+  pcView = { phase: 'searching', text: '', f: 0, ans: null, note: null, t0: pr.t0, tries: 0, rate: 0, gpu: null, nostr: keep.nostr || null, acceptedUntil: keep.nostr ? Date.now() + 1800 : 0 };
+  if (pcView.acceptedUntil) setTimeout(pcPaint, 1850);
   const h = runSearch(L, pcJob.fvpl, pcJob.sp, gpuOn(), {
     note: (c, t) => { pcView.note = [c, t]; pcPaint(); },
-    progress: (t, label) => { const l = pr.line(t, label); pcView.f = l.f; pcView.text = l.text; pcPaint();
+    progress: (t, label) => { const l = pr.line(t, label); pcView.f = l.f; pcView.tries = t; pcView.gpu = !!label.gpu; pcView.rate = t / Math.max((performance.now() - pr.t0) / 1000, 0.001); pcPaint();
       if (performance.now() - pr.t0 > 3000) pcStatus({ state: 'searching', tries: t, rate: Math.round(t / ((performance.now() - pr.t0) / 1000)), expected: expectOf(L), engine: label.gpu ? 'gpu' : 'cpu', text: l.text }); },
     found: (d, label) => { pcRun = null; const sp = pcJob.sp; sp.seq = d.seq; sp.locktime = d.lt; const ans = answerBytes(sp, d.sol);
-      pcView.ans = ans; pcView.cls = 'good'; pcView.text = 'Found ' + label.text + ' after ' + took((performance.now() - pr.t0) / 1000) + '. The phone scans this answer' + (pcFrom ? ', and it is sent over Nostr too.' : '.'); pcPaint(); pcAnswered(ans); },
-    failed: t => { pcRun = null; pcView.text = t; pcView.cls = 'bad'; pcPaint(); pcStopped(t); } });
+      if (pcView.gpu == null) pcView.gpu = !!label.gpu;
+      pcView.ans = ans; pcView.cls = 'good'; pcView.text = 'Found ' + label.text + ' after ' + took((performance.now() - pr.t0) / 1000) + '.' + (pcFrom ? '' : ' The phone scans this answer.'); pcLog('found'); pcPaint(); pcAnswered(ans); },
+    failed: t => { pcRun = null; pcView.phase = 'failed'; pcView.text = t; pcView.cls = 'bad'; pcLog('failed'); pcPaint(); pcStopped(t); } });
   pcRun = { stop: () => h.stop() }; pcPaint();
 }
-function pcStop() { if (pcRun) pcRun.stop(); pcRun = null; if (pcView) { pcView.text = 'Stopped.'; pcView.cls = ''; } pcPaint(); pcStopped('The search was stopped on the computer.'); }
+function pcStop() { if (pcRun) pcRun.stop(); pcRun = null; if (pcView) { pcView.phase = 'stopped'; pcView.text = 'Stopped on this computer.'; pcView.cls = ''; pcLog('stopped'); pcView.nostr = null; } pcPaint(); pcStopped('The search was stopped on the computer.'); }
 
 /* ---- the Nostr link: each page its own random key (in this browser). Rumor kind 8333, sealed and gift-wrapped
    to the other page (NIP-59, NIP-44): {type: job | status | answer | error, v: 1, id, ...}. The phone listens only
@@ -1069,7 +1173,7 @@ function pcDrop(id, why) {
   markDone(id);
   for (let i = pcQueue.length - 1; i >= 0; i--) if (pcQueue[i].m.id === id) pcQueue.splice(i, 1);
   const bi = pcInboxItems.findIndex(b => b.dataset.job === id); if (bi >= 0) { pcInboxItems[bi].remove(); pcInboxItems.splice(bi, 1); }
-  if (pcFrom && pcFrom.id === id) { if (pcRun) pcRun.stop(); pcRun = null; pcFrom = null; pcView = { text: why, f: 0, ans: null, note: null, cls: '' }; pcPaint(); setTimeout(pcNext, 500); }
+  if (pcFrom && pcFrom.id === id) { if (pcRun) pcRun.stop(); pcRun = null; pcFrom = null; pcView = { ...(pcView || {}), phase: 'stopped', text: why, f: 0, ans: null, cls: '' }; pcLog('cancelled'); pcView.nostr = null; pcPaint(); setTimeout(pcNext, 500); }
 }
 function pcCancel(id, from) {
   const mine = (pcFrom && pcFrom.id === id && pcFrom.from === from) || pcQueue.some(q => q.m.id === id && q.from === from) || pcInboxItems.some(b => b.dataset.job === id && b._from === from);
@@ -1092,20 +1196,20 @@ function pcGotJob(m, from, at) {
   const go = trust => { const i = pcInboxItems.indexOf(box); if (i < 0) return; pcInboxItems.splice(i, 1); if (trust && !link_.phones.includes(from)) { link_.phones.push(from); saveLink(); } pcQueue.push({ m, from }); if (screen === 'pc') render(); pcNext(); };
   box._go = go;
   box.append(btn('Search it and link this phone', () => go(true), 'pcTrust'), link('Search it once', () => go(false)), link('Ignore', () => { markDone(m.id); const i = pcInboxItems.indexOf(box); if (i >= 0) pcInboxItems.splice(i, 1); box.remove(); }));
-  pcInboxItems.push(box); if (screen !== 'pc') { screen = 'pc'; render(); } else $('pcInbox').append(box);
+  pcInboxItems.push(box); if (screen !== 'pc' || pcTab) { screen = 'pc'; pcTab = 0; render(); } else $('pcInbox').append(box);
 }
 function pcNext() {
   if (pcRun || pcFrom || !pcQueue.length) return; const { m, from } = pcQueue.shift(); if (link_.done.includes(m.id)) return pcNext();
-  if (screen !== 'pc') { screen = 'pc'; render(); }
+  if (screen !== 'pc' || pcTab) { screen = 'pc'; pcTab = 0; render(); }
   try { pcJob = readJob(unhex(m.job)); } catch (e) { return pcNext(); }
-  pcFrom = { from, id: m.id, sent: 0 }; pcView = { text: 'Job from ' + shortNpub(from) + ' arrived over Nostr.', f: 0, ans: null, note: null }; pcPaint();
+  pcFrom = { from, id: m.id, sent: 0 }; pcTab = 0; pcView = { phase: 'ready', nostr: from, text: '', f: 0, ans: null, note: null };
   pcStatus({ state: 'accepted', expected: expectOf(pcJob.lock), text: 'Job accepted. Starting the search.' }, true); pcGo();
 }
 /* to the phone: accepted at once, then where the search is every 30 seconds (tries, speed, the usual number of tries; text for older builds) */
 function pcStatus(s, now_) { if (!pcFrom) return; const t = Date.now(); if (!now_ && t - pcFrom.sent < 30000) return; pcFrom.sent = t; sendTo(pcFrom.from, { type: 'status', v: 1, id: pcFrom.id, ...s }).catch(() => {}); }
 function pcAnswered(ans) {
   if (!pcFrom) return; const f = pcFrom; pcFrom = null; markDone(f.id);
-  sendTo(f.from, { type: 'answer', v: 1, id: f.id, ans: hex(ans) }).then(n => setMsg($('pcNetMsg'), 'good', 'Answer sent to ' + shortNpub(f.from) + ' over Nostr.')).catch(e => setMsg($('pcNetMsg'), 'bad', 'The answer could not be sent (' + e.message + '): the phone can scan it.'));
+  const vw = pcView; sendTo(f.from, { type: 'answer', v: 1, id: f.id, ans: hex(ans) }).then(n => { vw.net = ['good', 'Answer sent to ' + shortNpub(f.from) + ' over Nostr.']; pcPaint(); }).catch(e => { vw.net = ['bad', 'The answer could not be sent (' + e.message + '): the phone can scan it.']; pcPaint(); });
   setTimeout(pcNext, 500);
 }
 function pcStopped(text) { if (!pcFrom) return; const f = pcFrom; pcFrom = null; markDone(f.id); sendTo(f.from, { type: 'error', v: 1, id: f.id, text }).catch(() => {}); setTimeout(pcNext, 500); }
@@ -1272,6 +1376,6 @@ if (NT && (link_.pending || link_.phones.length)) listen();
 setInterval(() => { if (!sub || !pool) return; const up = [...pool.listConnectionStatus().values()].filter(Boolean).length;
   if (up < link_.relays.length) { unlisten(); listen(); } }, 20000);
 /*SIM*/
-window.__vault = { run: (fvplHex, prevHex, vout, amount, outs, gpu) => new Promise(res => { const L = parseLock(unhex(fvplHex)); runSearch(L, unhex(fvplHex), makeSpend(L, unhex(prevHex), vout, amount, outs.map(([v, k]) => [v, unhex(k)])), !!gpu, { note() {}, progress() {}, found: d => res({ found: d }), failed: t => res({ failed: t }) }); }), store: () => store, link: () => link_, pc: () => ({ run: !!pcRun, id: pcFrom && pcFrom.id, queue: pcQueue.length }), sim: () => ({ levels: SIM_LEVELS, state: sim }), askAgain: () => { for (const k in spentAsked) delete spentAsked[k]; } };   // for the tests
+window.__vault = { run: (fvplHex, prevHex, vout, amount, outs, gpu) => new Promise(res => { const L = parseLock(unhex(fvplHex)); runSearch(L, unhex(fvplHex), makeSpend(L, unhex(prevHex), vout, amount, outs.map(([v, k]) => [v, unhex(k)])), !!gpu, { note() {}, progress() {}, found: d => res({ found: d }), failed: t => res({ failed: t }) }); }), store: () => store, link: () => link_, pc: () => ({ run: !!pcRun, id: pcFrom && pcFrom.id, queue: pcQueue.length }), pcDemo: (v, run) => { pcView = Object.assign(pcView || {}, v); pcRun = run ? { stop() {} } : null; pcPaint(); },   /* for screenshots of the computer's stage */ sim: () => ({ levels: SIM_LEVELS, state: sim }), askAgain: () => { for (const k in spentAsked) delete spentAsked[k]; } };   // for the tests
 }
 </script>

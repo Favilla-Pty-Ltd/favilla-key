@@ -31,10 +31,11 @@ function vault(n) { execFileSync(HB, ['export', SEED, String(n), '64', T + '/v.f
   const web = require('http').createServer((q, r) => { r.setHeader('content-type', 'text/html; charset=utf-8'); r.end(fs.readFileSync(__dirname + '/vault-test-bench.html')); });
   await new Promise(r => web.listen(0, '127.0.0.1', r)); const URL_ = 'http://127.0.0.1:' + web.address().port + '/';
   const phone = await t.page(b, { relay: RELAY, url: URL_, viewport: { width: 400, height: 860 } }), pc = await t.page(b, { relay: RELAY, url: URL_ });
+  const sw = async id => { if (!(await pc.isVisible(id))) await pc.click('#pcLinkPill'); await pc.click(id); };   // the switches are behind the link pill
   const a0 = C.segwitAddr(0, C.unhex(V.outputs[0].spk_hex).subarray(2)), a1 = C.segwitAddr(0, C.unhex(V.outputs[1].spk_hex).subarray(2));
   await pc.click('#pcOpen'); await pc.waitForSelector('#pcNpub');
   ok(await pc.isChecked('#pcAnyone') && await pc.isChecked('#pcAuto'), 'both search switches are on to start with');
-  await pc.click('#pcAnyone');                                       // off for now: an unknown phone must wait
+  await sw('#pcAnyone');                                       // off for now: an unknown phone must wait
   const pcNpub = await pc.textContent('#pcNpub');
   ok(!!(await pc.$('#pcLinkQr img')) && pcNpub.startsWith('npub1'), 'the computer shows its link code');
   await phone.click('#settingsBtn');
@@ -52,7 +53,7 @@ function vault(n) { execFileSync(HB, ['export', SEED, String(n), '64', T + '/v.f
   const inbox = await pc.textContent('#pcInbox');
   ok(inbox.includes(phoneId) && inbox.includes('Vault 7, level 64') && inbox.includes('not linked yet'), 'an unknown phone: its job is shown (the phone, the vault, the amount) and nothing runs');
   ok(await pc.isDisabled('#pcGo') && !(await pc.$('#pcAns img')), 'no search started on its own');
-  await pc.click('#pcAnyone');                                       // on again: the waiting job starts with no click
+  await sw('#pcAnyone');                                       // on again: the waiting job starts with no click
   ok(await pc.isChecked('#pcAnyone'), 'turning on Search jobs from any phone');
   const titles = new Set(); for (let i = 0; i < 300 && !(await phone.$('#reqQr img')); i++) { const x = await phone.evaluate(() => (document.getElementById('netTitle') || {}).textContent); if (x) titles.add(x); await phone.waitForTimeout(50); }
   ok(titles.has('Job accepted') || titles.has('Searching'), 'the phone shows the computer\'s word as it comes: ' + [...titles].join(' > '));
@@ -76,7 +77,7 @@ function vault(n) { execFileSync(HB, ['export', SEED, String(n), '64', T + '/v.f
   await phone.waitForSelector('#reqQr img', { timeout: 300000 });
   ok(!!(await phone.evaluate(() => JSON.parse(localStorage.getItem('favilla-vault-test-v1')).spends['64:8'])) && (await pc.$$('[data-job]')).length === 0, 'a linked phone: its next job (vault 8) is searched with no click and comes back as a request');
   // 5. answers that must not be taken
-  await pc.click('#pcAuto');
+  await sw('#pcAuto');
   const v9 = vault(9);
   await phone.click('#back'); await t.addVault(phone, v9.fvpl); await t.depositByHand(phone, '', v9.dep); await t.payment(phone, { pay: a0, btc: '0.0006', change: a1, rate: 1 });
   await phone.click('#onComputer'); await phone.click('#viaNostr'); await phone.waitForFunction(() => document.getElementById('netTitle').textContent === 'Sent' || /Job accepted|Searching/.test(document.getElementById('netTitle').textContent), null, { timeout: 15000 });
@@ -92,7 +93,7 @@ function vault(n) { execFileSync(HB, ['export', SEED, String(n), '64', T + '/v.f
   ok(!(await phone.$('#reqQr')) && (await phone.textContent('#netMsg')).includes('Refused'), "the linked computer's wrong answer is refused: " + (await phone.textContent('#netMsg')).slice(0, 70));
   await send(pcSk, good); await phone.waitForSelector('#reqQr img', { timeout: 15000 }); ok(true, 'and its right one is taken');
   // 6. stopped, sent again, thrown away: a job is never searched twice, even when the computer's page is opened again
-  await pc.click('text=Ignore'); await pc.click('#pcAuto');
+  await pc.click('text=Ignore'); await sw('#pcAuto');
   const running = () => pc.waitForFunction(() => { const s = __vault.pc(); return s.run && !!s.id; }, null, { timeout: 30000 }).catch(async e => { console.log('STATE', JSON.stringify(await pc.evaluate(() => [__vault.pc(), document.getElementById('pcMsg') && document.getElementById('pcMsg').textContent])), await phone.textContent('#netTitle'), await phone.textContent('#netDetail')); throw e; });
   const reopen = () => pc.reload();
   const idle = async () => { await pc.waitForTimeout(4000); return pc.evaluate(() => { const s = __vault.pc(); return __vault.link().phones.length === 1 && !s.run && !s.id; }); };
