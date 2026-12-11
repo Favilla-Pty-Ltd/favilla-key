@@ -21,9 +21,10 @@ checked section 4.
 - **Reviewers, with thanks.** Two people have reviewed parts of the split in public on
   github.com/EspressoSystems/PQSB/issues/7, and what is right in sections 4.8 and 13.5 is largely
   their work:
-  - **Axel Bouchaud-Roche** wrote the KEY's at-rest case into the Lean development of PQSB
-    (machine-checked, 4.8), corrected our reading of the paper, and answered our six questions on
-    the split and the strong vault in a written note (10 Dec 2026, 13.5).
+  - **Axel Bouchaud-Roche** (GitHub AxelBcr) wrote the KEY's at-rest case into the Lean development
+    of PQSB (machine-checked, 4.8), corrected our reading of the paper, checked a Lean model of
+    `pqv.c` against the compiled code, and answered our questions on the split and the searcher
+    that picks in two written notes (13.5).
   - **aster2024** (GitHub) gave the query bounds in the quantum random-oracle model, read the
     strong vault's code, and set out what a proof of it would need (10 Dec 2026, 13.5).
 
