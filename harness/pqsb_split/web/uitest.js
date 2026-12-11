@@ -41,6 +41,12 @@ const { chromium } = require('playwright'); const t = require('./tlib.js'); cons
   await sp.waitForSelector('#pcStage', { timeout: 8000 }); await sp.waitForFunction(() => (document.getElementById('pcGpuReady') || {}).textContent, null, { timeout: 8000 });
   const gl = await sp.textContent('#pcGpuReady');
   t.ok(/graphics card|Software graphics|No graphics card/i.test(gl), '#searcher opens Remote searcher with no click, and says what graphics card the page was offered: ' + gl.slice(0, 70));
+  // the speed test: no phone, no KEY, no job; it reports tries a second and the level 88 V2 average
+  { const sp_ = await b.newPage(); await sp_.goto('file://' + __dirname + '/vault-test-bench.html#searcher'); await sp_.waitForSelector('#spGo', { timeout: 8000 });
+    await sp_.evaluate(() => { document.getElementById('useGpu').checked = false; }); await sp_.click('#spGo');
+    const r = await sp_.waitForFunction(() => /tries a second/.test(document.getElementById('spMsg').textContent) && document.getElementById('spMsg').textContent, null, { timeout: 90000 }).then(h => h.jsonValue(), () => sp_.textContent('#spMsg'));
+    t.ok(/^Processor: [\d.,]+ (thousand|million|billion) tries a second\. A level 88 V2 search takes about [\d.]+ billion tries/.test(r) && !(await sp_.isHidden('#spCopy')), 'the speed test runs on its own and gives a speed and the level 88 average: ' + r.slice(0, 110));
+    await sp_.close(); }
   // a browser that never answers about its graphics card (a virtual display): the page says so, it does not sit silent
   const st = await b.newPage(); await st.addInitScript(() => { Object.defineProperty(navigator, 'gpu', { value: { requestAdapter: () => new Promise(() => {}) }, configurable: true }); });
   await st.goto('file://' + __dirname + '/vault-test-bench.html#searcher'); await st.waitForSelector('#pcStage', { timeout: 8000 });

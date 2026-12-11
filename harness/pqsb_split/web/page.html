@@ -1105,6 +1105,12 @@ function pagePc(m) {
   st.append(art, title, line, eta, mt, msg('pcMsg'), ans, msg('pcNetMsg'), msg('pcGpuMsg'), facts, btn('Search', pcGo, 'pcGo'),
     alt(btn('Scan a phone\'s job', () => openScanner({ title: 'The phone\'s search job', hint: 'On the phone: the vault, Search on my computer. Hold its moving code to the camera.', done: b => { if (pcSetJob(b)) closeScanner(); } }), 'pcScanJob')), foot);
   now_.append(inbox, st);
+  if (pcTab === 0) {   // a speed test needs no phone, no KEY and no job (11 Dec 2026): for anyone offering a computer
+    const c = card(caps('Speed test'), small('20 seconds of the real search on a made-up level 88 V2 vault. No phone, no KEY, nothing is spent.'), msg('spMsg'));
+    const mt2 = el('div', 'meter'), mi2 = el('i'); mi2.id = 'spMeter'; mt2.append(mi2); mt2.id = 'spMeterBox'; mt2.hidden = !speedRun;
+    c.id = 'speedCard'; c.append(mt2, btn(speedRun ? 'Testing' : 'Run the speed test', speedTest, 'spGo'), link('Copy the result', () => copy(speedRes || '', 'Copied the speed test result'), 'spCopy'));
+    now_.append(c); speedPaint();
+  }
   if (pcTab === 1) {
     const found = hist.filter(h => h.state === 'found'), avg = found.length ? found.reduce((a, h) => a + h.secs, 0) / found.length : 0, best = Math.max(0, ...hist.map(h => h.rate || 0));
     if (!hist.length) m.append(card(strong('No jobs yet'), small('Each job this computer finishes is listed here with its time and its tries.')));
@@ -1156,7 +1162,53 @@ function pcPaint() {
   const go = $('pcGo'); go.disabled = !pcJob || !!pcRun; go.hidden = !(ph === 'ready' || ph === 'stopped' || ph === 'failed'); go.textContent = ph === 'ready' ? 'Search' : 'Search again';
   $('pcScanJob').hidden = ph !== 'idle'; $('pcStop').hidden = !pcRun; $('pcMore').hidden = !L; $('pcClear').hidden = ph === 'idle' || run; $('pcClear').textContent = ph === 'found' ? 'Done' : 'Clear';
 }
+/* The speed test: the page's own search (graphics card first, checked against the processor, as for a job) on a vault
+   made from the public BIP-39 test words, for 20 seconds. Tries a second are counted from the first progress report,
+   so opening the card and its self-test are not in the figure. */
+const SPEED_WORDS = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about', SPEED_SECS = 20;
+let speedRun = null, speedRes = '', speedView = { cls: '', text: '', f: 0 };
+function speedPaint() {
+  const go = $('spGo'); if (!go) return;
+  go.disabled = !!speedRun || !!pcRun; go.textContent = speedRun ? 'Testing' : speedRes ? 'Run it again' : 'Run the speed test';
+  $('spMeterBox').hidden = !speedRun; $('spMeter').style.width = Math.round(speedView.f * 100) + '%';
+  $('spCopy').hidden = !speedRes || !!speedRun; setMsg($('spMsg'), speedView.cls, speedView.text);
+}
+async function speedTest() {
+  if (speedRun || pcRun) return;
+  speedRes = ''; speedView = { cls: '', text: 'Making the test vault.', f: 0 }; speedRun = { stop() {} }; speedPaint();
+  let L, fvpl;
+  try {
+    const x = (await WebAssembly.instantiate(Uint8Array.from(atob(SIM_WASM), c => c.charCodeAt(0)), {})).instance.exports;
+    const w = new TextEncoder().encode(SPEED_WORDS); new Uint8Array(x.memory.buffer, x.sim_io(), 8192).set(w); x.sim_seed(w.length);
+    const n = x.sim_export(0, 88 | 0x80); if (n < 0) throw new Error('code ' + n);
+    fvpl = new Uint8Array(x.memory.buffer, x.sim_io(), n).slice(); L = parseLock(fvpl);
+  } catch (e) { speedRun = null; speedView = { cls: 'bad', text: 'The test vault could not be made (' + e.message + ').', f: 0 }; speedPaint(); return; }
+  const prev = new Uint8Array(32).fill(0x5a), out = cat(Uint8Array.of(0x00, 0x14), new Uint8Array(20).fill(0x11));
+  const sp = makeSpend(L, prev, 0, 100000, [[99000, out]]);
+  const EX = expectOf(L); let first = null, last = null, eng = null, note = '', ended = false, timer = 0, h = null;
+  const finish = why => {
+    if (ended) return; ended = true; clearTimeout(timer); if (h) h.stop(); speedRun = null;
+    const r = first && last && last.at > first.at ? (last.t - first.t) / ((last.at - first.at) / 1000) : 0;
+    if (!r) { speedView = { cls: 'bad', text: why || 'The search did not report its speed. Try again.', f: 0 }; speedPaint(); return; }
+    const where = eng === 'gpu' ? 'Graphics card' : 'Processor', card_ = (gpuState && gpuState[1]) || '';
+    speedView = { cls: 'good', f: 1, text: `${where}: ${rateText(r)} tries a second. A level 88 V2 search takes about ${triesText(EX)} tries on average: ${took(EX / r)} on this computer, give or take luck.` };
+    speedRes = [`Favilla vault speed test, ${new Date().toLocaleString()}`, `${where}: ${rateText(r)} tries a second (${Math.round(r)})`, `Level 88 V2, average ${took(EX / r)}`,
+      card_, note, navigator.userAgent].filter(Boolean).join('\n');
+    lg('speed test: ' + speedRes.split('\n').slice(1, 3).join(', ')); speedPaint();
+  };
+  h = runSearch(L, fvpl, sp, gpuOn(), {
+    note: (c, t) => { note = t; },
+    progress: (t, label) => { const now = performance.now(); eng = label.gpu ? 'gpu' : 'cpu';
+      if (!first) first = { t, at: now }; last = { t, at: now };
+      const s = (now - first.at) / 1000; speedView = { cls: '', text: `${label.gpu ? 'Graphics card' : 'Processor'}: ${triesText(t)} tries so far.`, f: Math.min(1, s / SPEED_SECS) }; speedPaint();
+      if (s >= SPEED_SECS) finish(); },
+    found: () => finish('A spend was found before the speed could be measured. Run it again.'),   // the speed up to the find still counts
+    failed: t => finish(t) });
+  if (!ended) speedRun = h; timer = setTimeout(() => finish(), (SPEED_SECS + 25) * 1000);   // a search that never reports
+  speedPaint();
+}
 function pcGo() {
+  if (speedRun) { speedRun.stop(); speedRun = null; speedView = { cls: '', text: 'Stopped for a job.', f: 0 }; }
   if (!pcJob || pcRun) return; const L = pcJob.lock, pr = progressFor(L), keep = pcView || {};
   if (keep.back && !pcFrom) { pcFrom = { ...keep.back, sent: 0 }; pcStatus({ state: 'accepted', expected: expectOf(L), text: 'The computer is searching again.' }, true); }   // stopped here, started again here: the same phone's job
   pcView = { phase: 'searching', text: '', f: 0, ans: null, note: null, t0: pr.t0, tries: 0, rate: 0, gpu: null, nostr: keep.nostr || null, acceptedUntil: keep.nostr ? Date.now() + 1800 : 0 };
