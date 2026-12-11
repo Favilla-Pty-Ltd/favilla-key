@@ -1152,13 +1152,18 @@ function listen() {
     lg(`got ${m.type}${m.state ? ' (' + m.state + ')' : ''} ${m.id} from ${shortNpub(r.pubkey)}, made ${Math.max(0, now() - r.created_at)} s ago`);
     if (m.type === 'job') pcGotJob(m, r.pubkey, r.created_at); else if (m.type === 'cancel') pcCancel(m.id, r.pubkey); else phoneGot(m, r.pubkey); } });
 }
+/* A link left open for hours can go quiet without closing (a relay drops the subscription, the pool reconnects
+   without it). So the subscription is made again every 10 minutes and whenever the phone sends a job; what the relays
+   hand over again is known by its id (seen) and starts nothing. */
+function relisten(why) { if (!NT || !link_.sk) return; lg('listening again (' + why + ')'); unlisten(); listen(); }
+setInterval(() => { if (sub) relisten('10 minute refresh'); }, 600000);
 /* The computer is told to drop a job the phone no longer wants (thrown away, sent again, or answered by QR). */
 function cancelPending() { const pd = link_.pending; link_.pending = null; saveLink();
   if (pd && pd.pc && (pd.sent || pd.status)) sendTo(pd.pc, { type: 'cancel', v: 1, id: pd.id }).catch(() => {}); }
 async function sendJob(jb) {
   if (link_.pending && link_.pending.vault === key()) cancelPending();
   const id = hex(crypto.getRandomValues(new Uint8Array(8)));
-  lg('sending job ' + id + ' for vault ' + key() + ' to ' + shortNpub(link_.pc)); link_.pending = { id, at: now(), vault: key(), pc: link_.pc }; saveLink(); listen(); setMsg($('netMsg'), '', ''); paintNet();
+  lg('sending job ' + id + ' for vault ' + key() + ' to ' + shortNpub(link_.pc)); link_.pending = { id, at: now(), vault: key(), pc: link_.pc }; saveLink(); if (sub) relisten('a job is being sent'); else listen(); setMsg($('netMsg'), '', ''); paintNet();
   try { const n = await sendTo(link_.pc, { type: 'job', v: 1, id, job: hex(jb), t: Date.now() }); if (link_.pending && link_.pending.id === id) { link_.pending.sent = n; link_.pending.at = now(); saveLink(); } }
   catch (e) { lg('  job ' + id + ' NOT sent: ' + e.message); if (link_.pending && link_.pending.id === id) { link_.pending.sendError = 'Not sent: ' + e.message + '. Send it again, or by QR code.'; saveLink(); } }
   paintNet();
