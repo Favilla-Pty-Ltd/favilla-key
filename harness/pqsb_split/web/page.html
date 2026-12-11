@@ -189,6 +189,7 @@ footer{letter-spacing:.04em}
 /* --- finer (8 Dec 2026, third pass): the brand's weights (FAVILLA 700, the rest lighter), thinner lines, the atom */
 h1{font-weight:700;letter-spacing:-.025em}
 .bar .word{font-weight:700!important}.bar .word span{font-weight:300;letter-spacing:.2em}
+@media(max-width:440px){.bar{gap:7px}.bar .word{font-size:11px!important;letter-spacing:.12em!important}.bar .word span{letter-spacing:.1em}}
 .bar .back{font-weight:500}
 .btn{font-weight:600;font-size:14px;letter-spacing:.18em}
 .btn.alt{border-width:1px}
@@ -415,17 +416,28 @@ function render() {
   const view = viewSig(m);
   if (view !== lastView) { lastView = view; m.classList.remove('enter'); void m.offsetWidth; m.classList.add('enter'); countUp(m); }
 }
+let homeTab = 0;                              // 0 Active, 1 Spent
 function pageHome(m) {
   m.append(el('h1', '', 'Quantum vaults'), el('p', 'sub', 'Bitcoin locked by hashes. Your KEY keeps the secrets.'), help('Bitcoin locked by hashes, not by a public key. Your Favilla KEY keeps the secrets; this page searches, then checks the KEY\'s answer.'));
-  const ks = Object.keys(store.vaults);
-  for (const k of ks) {
+  // Two tabs once a vault has been spent (11 Dec 2026, the owner): Active holds every vault that can still take or
+  // hold a coin or needs attention (READY, ARRIVING, LOADED, OPEN, NOT SENT); Spent holds the rest, out of the way.
+  const ks = Object.keys(store.vaults), spent = ks.filter(k => vaultState(k)[0] === 'SPENT'), live = ks.filter(k => !spent.includes(k));
+  if (!spent.length) homeTab = 0;
+  if (spent.length) {
+    const seg = el('div', 'seg'); seg.id = 'homeTabs'; seg.style.gridTemplateColumns = '1fr 1fr'; seg.style.marginBottom = '10px';
+    [['Active', live.length], ['Spent', spent.length]].forEach(([t, n], i) => { const x = el('button', i === homeTab ? 'on' : '', `${t} · ${n}`); x.dataset.tab = t; x.onclick = () => { homeTab = i; render(); }; seg.append(x); });
+    m.append(seg);
+  }
+  for (const k of (homeTab ? spent : live)) {
     const L = parseLock(unhex(store.vaults[k])), [st, kind] = vaultState(k), d = store.deps[k];
     const c = card(); c.classList.add('vcard'); c.dataset.vault = k; c.onclick = () => openVault(k);
     const t = el('div', 't'); t.append(el('p', 'strong', `Vault ${L.index} · level ${L.bits} · ${lockName(L)}`), small(d && st !== 'SPENT' ? btc(d.amount) : st === 'SPENT' ? 'Spent' : 'Takes one deposit'));
-    c.append(symbol(), t, chip(st, kind)); m.append(c); if (d && st !== 'SPENT') checkSpent(k); else if (!d) seekDeposit(k);
+    c.append(symbol(), t, chip(st, kind)); m.append(c);
   }
+  for (const k of live) { const d = store.deps[k]; if (d) checkSpent(k); else seekDeposit(k); }   // every live vault is watched, whichever tab shows
   if (!ks.length) m.append(card(symbol('big'), strong('No vault yet'), small('On the KEY: Bitcoin > Wallets > Single-sig > Quantum vault'), help('On the KEY: Bitcoin > Wallets > Single-sig > Quantum vault > Show a vault. Pick a vault number you have never used and its level, then add it here.')));
-  m.append(btn('Add a vault', () => openScanner({ title: 'Add a vault', hint: 'On the KEY: Quantum vault > Show a vault. Scan its moving code, or film it for about 10 seconds and pick the video.', done: addVault }), 'addVault'));
+  else if (!homeTab && !live.length) m.append(card(strong('No vault in use'), small('Every vault here has been spent. Add a new one from the KEY.')));
+  if (!homeTab) m.append(btn('Add a vault', () => openScanner({ title: 'Add a vault', hint: 'On the KEY: Quantum vault > Show a vault. Scan its moving code, or film it for about 10 seconds and pick the video.', done: addVault }), 'addVault'));
   m.append(tiles([['icoChip', 'Remote searcher', 'Let this computer search', () => { screen = 'pc'; render(); }, 'pcOpen'],
     ['icoSigner', 'Signer simulator', 'No KEY? Use a second phone', () => { screen = 'sim'; simView = { at: 'menu' }; render(); }, 'simOpen']]));
 }

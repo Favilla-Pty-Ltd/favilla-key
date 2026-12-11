@@ -794,8 +794,8 @@ static const char* pqvRcText(uint8_t rc) {
 static bool pqvReady() {
   if (!g_btc_xpub_valid) { dispError("Open the Bitcoin door first"); errorPause(); return false; }
   uint8_t o[8]; size_t n = 0; uint8_t rc = 0xFF;
-  bool ok;
-  { BgSpin _s(C_EB_BRASS); ok = g0_pqv(0, 0, 0, nullptr, 0, nullptr, 0, o, sizeof o, &n, &rc); }
+  // No spinner here (11 Dec 2026): the answer takes a few milliseconds, and an unarmed BgSpin drew the old ring over the menu.
+  const bool ok = g0_pqv(0, 0, 0, nullptr, 0, nullptr, 0, o, sizeof o, &n, &rc);
   if (!ok || n != 4 || memcmp(o, "PQV1", 4)) { dispError(rc == 0xFE ? "Flash the vault test G0" : "Signer did not answer"); errorPause(); return false; }
   return true;
 }

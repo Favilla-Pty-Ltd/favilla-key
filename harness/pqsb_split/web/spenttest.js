@@ -9,7 +9,11 @@ const { chromium } = require('playwright'); const V = require('../vectors.json')
   await p.waitForTimeout(800);
   ok(asked >= 1 && (await p.textContent('#vChip')) === 'LOADED' && await p.isVisible('#payAddr'), 'not spent: LOADED, with the payment form');
   spent = true; await p.evaluate(() => __vault.askAgain());
-  await p.click('#back'); await p.waitForFunction(() => /SPENT/.test(document.querySelector('[data-vault]').textContent), null, { timeout: 5000 });
+  await p.click('#back'); await p.waitForSelector('#homeTabs', { timeout: 5000 });
+  const tabs = await p.textContent('#homeTabs');
+  ok(tabs.includes('Active · 0') && tabs.includes('Spent · 1') && !(await p.$('[data-vault]')) && (await p.textContent('main')).includes('No vault in use') && await p.isVisible('#addVault'), 'spent from another device: the home page gains two tabs, the vault leaves Active (0) for Spent (1), and Active still offers Add a vault');
+  await p.click('[data-tab="Spent"]'); await p.waitForSelector('[data-vault]');
+  ok(!(await p.$('#addVault')), 'the Spent tab lists it and has no Add a vault button');
   ok((await p.textContent('[data-vault]')).includes('Spent'), 'spent from another device: the card on the home page turns SPENT, with no balance');
   await p.click('[data-vault]');
   ok((await p.textContent('#vChip')) === 'SPENT' && !(await p.$('#payAddr')) && (await p.textContent('#sentId')) === by && (await p.textContent('main')).includes('another device'), 'its page says Spent, from another device, with the spending transaction and no payment form');
