@@ -181,5 +181,22 @@ wrong = bytearray(phone.approve_request(L3, prev3, 0, amount, recipients, dep3))
 check(esp32_fvpn(bytes(wrong))[0] == 0 and glue('p3.bin', 3, 4, esp32_fvpn(bytes(wrong))[1])[0] == 0x80 + 2, 'a payment naming another vault number: the G0 refuses (not that vault\'s program)')
 check(glue('p3.bin', 3, 3, b'\x00' * 20)[0] == 0xC1 and glue('p3.bin', 4, 3, b'', level=80)[0] == 0xC1, 'a malformed approval, and a strong vault asked of the first lock: bad input')
 
+# ---- room on the record page (11 Dec 2026): 42 records, and an approved vault's opening keeps one
+def page_with(name, blank):
+    recs = b''.join(b'PQR2' + bytes([1, 0, 0, 0]) + struct.pack('<I', 200 + i) + bytes(36) for i in range(42 - blank))
+    write(name, b'PQVREC01' + recs + b'\xff' * (2040 - len(recs)))
+host('export', SEED, 5, LEVEL, P('strong5.bin')); L5 = phone.PublicLock(open(P('strong5.bin'), 'rb').read())
+dep5 = phone.deposit(L5.spk(), amount, 0, b'favilla strong test 5'); prev5 = phone.txid_of(dep5)
+pay5 = lambda v: phone.approve_request(L5, prev5, 0, amount, [(v, payee(b'alice'))], dep5)
+check(glue('none.bin', 6, 0, b'') == (0, bytes([42, 42, 0])), 'ROOM on a KEY never used: 42 records, all blank')
+page_with('r1.bin', 1)
+check(approve('r1.bin', L5, pay5(98_800))[0] == 0xC2 and records('r1.bin', b'PQA1') == 0, 'one record left: an approval is refused (its opening would have nowhere to go), nothing written')
+page_with('r2.bin', 2)
+check(approve('r2.bin', L5, pay5(98_800))[0] == 0 and glue('r2.bin', 6, 0, b'') == (0, bytes([42, 1, 1])), 'two left: approved, and the one left is kept for its opening')
+check(approve('r2.bin', L5, pay5(98_700))[0] == 0xC2 and approve('r2.bin', L5, pay5(98_800))[0] == 0, 'another payment of that vault would take the kept record: refused; the approved one is still answered')
+page_with('r3.bin', 3)
+check(approve('r3.bin', L5, pay5(98_800))[0] == 0 and approve('r3.bin', L5, pay5(98_700))[0] == 0 and approve('r3.bin', L5, pay5(98_600))[0] == 0xC2 and glue('r3.bin', 6, 0, b'') == (0, bytes([42, 1, 1])),
+      'three left: two approvals of one vault, the third refused, one record kept')
+
 print(f'\n{fails} FAILED' if fails else '\nKEYFIRST PASSED')
 sys.exit(1 if fails else 0)

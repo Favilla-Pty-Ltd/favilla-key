@@ -38,6 +38,9 @@
  *   "PQR1" records (the first test image: txid, no program) match any program of their (level, number) and
  *   never a request hash (audit F1): those vaults stay refused. Never a second opening, only fewer.
  * written magic last, so a torn write is skipped; never erased once formatted.
+ * ROOM (11 Dec 2026): 42 records. A plain opening takes one; a strong vault takes one for each approval and one for
+ * its opening, and the opening's record is kept for it from its first approval (pqv_page_room). Op 6 reports the page:
+ * records in all, blank, kept. A strong payment approved once therefore costs two: 21 in the page's life.
  * ========================================================================== */
 #if defined(FAV_U3)
 #error "the vault test glue is for the G0 image only"
@@ -103,6 +106,27 @@ static int pqv_appr_count(uint8_t level, uint32_t index, const uint8_t prog[32],
     }
     return n;
 }
+/* The page's room (11 Dec 2026): blank records, and the openings still owed. A strong vault with an approval and no
+ * opening yet needs one more record to be opened, and that record is kept for it: nothing else may take it, or the
+ * vault could be approved and then never opened on this KEY. A page not formatted yet counts as all blank. */
+static int pqv_rec_same(const uint8_t *a, const uint8_t *b) { return a[4] == b[4] && !memcmp(a + 8, b + 8, 4) && !memcmp(a + 44, b + 44, 4); }
+static void pqv_page_room(int *blank, int *owed) {
+    const uint8_t *base = pqv_page() + 8; *blank = 0; *owed = 0;
+    if (memcmp(pqv_page(), PQV_PAGE_MAGIC, 8)) { *blank = (int)PQV_REC_SLOTS; return; }
+    for (unsigned i = 0; i < PQV_REC_SLOTS; i++) {
+        const uint8_t *p = base + i * PQV_REC_LEN;
+        if (pqv_blank(p, PQV_REC_LEN)) { (*blank)++; continue; }
+        if (memcmp(p, "PQA1", 4)) continue;
+        int first = 1, opened = 0;
+        for (unsigned j = 0; j < PQV_REC_SLOTS; j++) {
+            const uint8_t *r = base + j * PQV_REC_LEN;
+            if (j < i && !memcmp(r, "PQA1", 4) && pqv_rec_same(r, p)) first = 0;
+            if (!memcmp(r, "PQR2", 4) && pqv_rec_same(r, p)) opened = 1;
+            if (!memcmp(r, "PQR1", 4) && r[4] == p[4] && !memcmp(r + 8, p + 8, 4)) opened = 1;
+        }
+        if (first && !opened) (*owed)++;
+    }
+}
 static int pqv_rec_write_as(const char *magic, int slot, uint8_t level, uint32_t index, const uint8_t prog[32], const uint8_t req[32]);
 static int pqv_rec_write(int slot, uint8_t level, uint32_t index, const uint8_t prog[32], const uint8_t req[32]) { return pqv_rec_write_as("PQR2", slot, level, index, prog, req); }
 static int pqv_rec_write_as(const char *magic, int slot, uint8_t level, uint32_t index, const uint8_t prog[32], const uint8_t req[32]) {
@@ -161,7 +185,10 @@ static int do_pqv_approve(uint8_t level, uint32_t index, size_t rl) {
     sha256(outs, on, oh);
     const int n = pqv_appr_count(level, index, prog, oh, &has, &slot);
     uint8_t wrc = 0;
-    if (!has) { if (n >= 3) wrc = 0xC4; else if (slot < 0) wrc = 0xC2; else if (pqv_rec_write_as("PQA1", slot, level, index, prog, oh) != 0) wrc = 0xC3; }
+    int blank = 0, owed = 0; pqv_page_room(&blank, &owed);
+    /* a first approval needs two records beyond those kept for other vaults (this one, and the opening to come);
+     * another approval of the same vault needs one (its opening is already kept) */
+    if (!has) { if (n >= 3) wrc = 0xC4; else if (slot < 0 || blank - owed < (n ? 1 : 2)) wrc = 0xC2; else if (pqv_rec_write_as("PQA1", slot, level, index, prog, oh) != 0) wrc = 0xC3; }
     if (wrc) { secure_wipe(&g_pqv_lock, sizeof g_pqv_lock); secure_wipe(nkey, 32); secure_wipe(g_pqv_out, sizeof g_pqv_out); pqv_out(op, wrc, NULL, 0); return 0; }
     memcpy(g_pqv_lock.nkey, nkey, 32); memcpy(g_pqv_lock.program, prog, 32);      /* the nonce is the spent vault's, not the change vault's */
     pqv_nonce(&g_pqv_lock, oh, g_pqv_out + 9);
@@ -182,6 +209,11 @@ static int do_pqv(void) {
     const uint32_t index = g_pqv_in[2] | (uint32_t)g_pqv_in[3] << 8 | (uint32_t)g_pqv_in[4] << 16 | (uint32_t)g_pqv_in[5] << 24;
     const size_t rl = g_pqv_in[6] | (size_t)g_pqv_in[7] << 8;
     if (op == 0) { pqv_out(0, 0, (const uint8_t *)"PQV1", 4); return 0; }
+    if (op == 6) {                              /* ROOM: the records in all, blank, and kept for approved vaults. No seed, nothing secret. */
+        int blank = 0, owed = 0; pqv_page_room(&blank, &owed);
+        const uint8_t r[3] = { (uint8_t)PQV_REC_SLOTS, (uint8_t)blank, (uint8_t)owed };
+        pqv_out(6, 0, r, 3); return 0;
+    }
     uint8_t D[PQV_H_MAX];
     const int strong = op >= 3 && op <= 5;
     if (op < 1 || op > 5 || !pqv_layout(level, D) || (level & 0x7F) == PQV_LEVEL_TEST || rl > PQV_IN_LEN - 8 || ((op == 2 || op == 5) && rl < 42)
@@ -195,7 +227,9 @@ static int do_pqv(void) {
         if (pqv_page_ready() != 0) { pqv_out(op, 0xC3, NULL, 0); return 0; }
         had = pqv_rec_find(level, index, g_pqv_in + 8 + 10, rec.req, &slot);   /* the request's program */
         rec.used = (uint8_t)had;
-        if (!had && slot < 0) { pqv_out(op, 0xC2, NULL, 0); return 0; }
+        int blank = 0, owed = 0; pqv_page_room(&blank, &owed);
+        /* a plain vault's opening may not take a record kept for an approved strong vault; a strong vault's uses its own */
+        if (!had && (slot < 0 || (op == 2 && blank - owed < 1))) { pqv_out(op, 0xC2, NULL, 0); return 0; }
     }
     pqv_stage = 2;
     uint8_t seed[64]; int step = 0; uint8_t d[8] = {0};

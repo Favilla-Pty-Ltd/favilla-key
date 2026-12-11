@@ -814,6 +814,18 @@ One recipient, one change, one nonce: the request for that is 231 of the 248 byt
 - An ESP32 that is itself hacked can ask the G0 for approvals (three a vault) without the owner. The
   G0 has no screen; this is the same trust the ordinary vault already puts in the ESP32's screen.
 - The apps: issue #125.
+- **Record room (11 Dec 2026).** The G0 keeps 42 records in one page for the life of the KEY, and the
+  page is never erased. A plain opening takes one record. A strong vault takes one for each approval
+  and one for its opening, so a strong payment approved once costs two: 21 in the page's life, or 10
+  if every payment is changed twice. From its first approval a strong vault's opening has a record
+  kept for it (`pqv_page_room`): an approval is refused unless that record and its own are free, and
+  a plain opening may not take a kept record. Before this, the last record could go to an approval
+  and leave that vault with nowhere to record its opening on this KEY. Op 6 (ROOM) gives the page
+  (records in all, blank, kept) with no seed; the KEY shows it under Quantum vault > Room left.
+  More room: the vault test image is 111,492 bytes of its 118,784 cap, so two more pages fit under
+  the record page, and Emberwill's three pages are unused in this image (252 records, 126 strong
+  payments). An image with both Emberwill and the vault is not expected to fit the G0's 128 KB at
+  all; the U375 board (issue #112, 1 MB) is where the vault gets real room. Not built.
 
 ### 13.6 What is built (10 Dec 2026)
 

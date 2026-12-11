@@ -1059,13 +1059,32 @@ static void btcVaultScan() {
   btcVaultTake(code, g_ms_scratch, (size_t)m);
 }
 
-static const char* btcVaultItems[] = { "Show a vault", "Scan a vault code" };
-static const char* btcVaultDescs[] = { "Its address for the app", "Approve or sign: it knows" };
+// ROOM LEFT (11 Dec 2026): the G0 keeps 42 vault records for the life of the KEY (g0/src/pqv_glue.inc). A strong
+// payment takes two (its approval and its opening), and an approved vault's opening has one kept for it. The G0's
+// op 6 gives the page: records in all, blank, kept.
+static void btcVaultRoom() {
+  if (!pqvReady()) return;
+  uint8_t o[8]; size_t n = 0; uint8_t rc = 0xFF;
+  const bool ok = g0_pqv(6, 0, 0, nullptr, 0, nullptr, 0, o, sizeof o, &n, &rc);
+  if (!ok || n != 3) { dispError("Flash the newer vault G0"); errorPause(); return; }
+  const int total = o[0], blank = o[1], kept = o[2], spare = blank > kept ? blank - kept : 0;
+  char big[16], a[40], b[40];
+  snprintf(big, sizeof big, "%d left", spare / 2);
+  snprintf(a, sizeof a, "%d of %d records blank", blank, total);
+  if (kept) snprintf(b, sizeof b, "%d kept for approved vaults", kept); else snprintf(b, sizeof b, "A strong payment uses 2");
+  pqvCard("STRONG PAYMENTS", big, a, b);
+  drainButtonsAfterTransition();
+  const unsigned long t0 = millis();
+  while (millis() - t0 < 20000UL) { esp_task_wdt_reset(); delay(20); if (btn2.isPressed() || btn4.isPressed()) break; g_ceremonyStart = millis(); }
+}
+
+static const char* btcVaultItems[] = { "Show a vault", "Scan a vault code", "Room left" };
+static const char* btcVaultDescs[] = { "Its address for the app", "Approve or sign: it knows", "Payments this KEY can do" };
 static void btcVaultMenu() {
   while (true) {
-    int pick = msPickFrom("Quantum vault", btcVaultItems, 2, btcVaultDescs);
+    int pick = msPickFrom("Quantum vault", btcVaultItems, 3, btcVaultDescs);
     if (pick < 0) return;
-    if (pick == 0) btcVaultShow(); else btcVaultScan();
+    if (pick == 0) btcVaultShow(); else if (pick == 1) btcVaultScan(); else btcVaultRoom();
   }
 }
 

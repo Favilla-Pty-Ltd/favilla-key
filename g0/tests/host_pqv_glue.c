@@ -168,6 +168,24 @@ int main(int argc, char **argv) {
     rc = run(2, 64, 7, ra, al_, pay, &pl);
     CHECK(rc == 0xC2 && s_seed_calls == calls, "record page full: refused before the seed is fetched");
 
+    /* ROOM (op 6): the page's records, and the record kept for an approved strong vault's opening */
+    memset(fake, 0xFF, sizeof fake);
+    rc = run(6, 0, 0, NULL, 0, pay, &pl);
+    CHECK(rc == 0 && pl == 3 && pay[0] == PQV_REC_SLOTS && pay[1] == PQV_REC_SLOTS && pay[2] == 0 && pqv_blank(fake, sizeof fake), "ROOM on a page never used: all 42 blank, and nothing written");
+    memcpy(fake, "PQVREC01", 8);
+    for (unsigned i = 0; i < PQV_REC_SLOTS - 1; i++) { uint8_t *p = fake + 8 + i * PQV_REC_LEN; memset(p, 0, PQV_REC_LEN); memcpy(p, "PQR2", 4); p[4] = 64; p[8] = (uint8_t)(100 + i); }
+    { uint8_t *p = fake + 8; memcpy(p, "PQA1", 4); p[4] = 0xD0; p[8] = 3; memset(p + 44, 0x77, 4); }      /* a strong vault approved, not opened */
+    rc = run(6, 0, 0, NULL, 0, pay, &pl);
+    CHECK(rc == 0 && pay[1] == 1 && pay[2] == 1, "ROOM: one blank record, and it is kept for the approved vault");
+    calls = s_seed_calls;
+    rc = run(2, 64, 7, ra, al_, pay, &pl);
+    CHECK(rc == 0xC2 && s_seed_calls == calls, "a plain opening may not take the record kept for an approved strong vault");
+    { uint8_t *p = fake + 8 + PQV_REC_LEN; memcpy(p, "PQR2", 4); p[4] = 0xD0; p[8] = 3; memset(p + 9, 0, 3); memset(p + 44, 0x77, 4); }   /* that vault opened: another record's place taken */
+    rc = run(6, 0, 0, NULL, 0, pay, &pl);
+    CHECK(rc == 0 && pay[1] == 1 && pay[2] == 0, "once that vault is opened nothing is kept");
+    rc = run(2, 64, 7, ra, al_, pay, &pl);
+    CHECK(rc == 0 && records() == (int)PQV_REC_SLOTS - 1, "and the plain opening takes the last record");
+
     /* the record cannot be written: no openings */
     memset(fake, 0xFF, sizeof fake); memcpy(fake, "PQVREC01", 8); fail_program = 1;
     rc = run(2, 64, 7, ra, al_, pay, &pl);
