@@ -805,7 +805,7 @@ function pageApprove(m, a) {
     if (a.kind === CHANGE_VAULT) c.append(small(sats(a.change) + ' change into new strong vault ' + (lock.index + 1)));
     if (a.kind === CHANGE_ADDR) c.append(small(sats(a.change) + ' change to'), el('p', 'mono', spkToAddr(unhex(a.chg))));
     c.append(small('Fee ' + sats(a.fee)));
-    m.append(c, card(caps('On the KEY'), small('KEY: Quantum vault > Approve a payment'), help('Hold the KEY on this moving code. Check it shows this vault, the same address, amounts, change and fee as here, and press ENTER. It then shows its number for this payment.')),
+    m.append(c, card(caps('On the KEY'), small('KEY: Bitcoin > SIGN, then scan this'), help('The KEY reads what the code is and opens Approve a payment by itself (also under Wallets > Single-sig > Quantum vault > Scan a vault code). Hold the KEY on this moving code. Check it shows this vault, the same address, amounts, change and fee as here, and press ENTER. It then shows its number for this payment.')),
       btn('Scan the KEY\'s number', () => openScanner({ title: 'The KEY\'s number', hint: 'Hold the camera on the code the KEY shows after ENTER.', done: takeNonce }), 'scanNonce'), again);
     return;
   }
@@ -899,7 +899,7 @@ function pageRequest(m, sp) {
   const qr = el('div', 'qr'); qr.id = 'reqQr'; m.append(qr);
   if (req[4] !== 2 && req[4] !== 3) qr.textContent = 'This request was made before the KEY checked deposits, and the KEY refuses it.'; else { animate(qr, req, 'For the KEY', 100); m.append(copyCode(req, 'reqCopy')); }
   if (sp.how) m.append(small(sp.how));
-  m.append(summary(spend), card(caps('On the KEY'), small('KEY: Quantum vault > Sign a vault spend'), help(`Bitcoin > Wallets > Single-sig > Quantum vault > Sign a vault spend. Hold the KEY on this moving code. Check the KEY shows FROM VAULT ${lock.index}, LEVEL ${lock.bits}, ${lockName(lock)}, HOLDS ${Number(spend.amount).toLocaleString()} sats (proven), and the same address, amounts and fee as here. Press ENTER and give the spend PIN.`)),
+  m.append(summary(spend), card(caps('On the KEY'), small('KEY: Bitcoin > SIGN, then scan this'), help(`The KEY reads what the code is and opens the vault spend by itself (also under Wallets > Single-sig > Quantum vault > Scan a vault code). Hold the KEY on this moving code. Check the KEY shows FROM VAULT ${lock.index}, LEVEL ${lock.bits}, ${lockName(lock)}, HOLDS ${Number(spend.amount).toLocaleString()} sats (proven), and the same address, amounts and fee as here. Press ENTER and give the spend PIN.`)),
     card(caps('Have the next step ready'), small('Stay online. Scan the answer straight away.'), help('The KEY\'s answer is what opens the vault. Scan it straight away: this page sends the payment by itself the moment the answer passes its checks. Be online before pressing ENTER on the KEY.')),
     btn('Scan the KEY\'s answer', () => openScanner({ title: 'The KEY\'s answer', hint: 'Hold the camera on the KEY\'s moving code until it is read, or film it for about 10 seconds.', done: keyAnswer }), 'scanKeyAnswer'),
     help('A vault opens once, for this exact request. If the KEY has already answered it, show it this same code again: it gives the same answer.'),

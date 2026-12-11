@@ -109,7 +109,9 @@ function pageSim(m) {
     sure('Forget this test wallet', 'Tap again: the words and the never-twice records are deleted', () => { sim = { words: '', recs: {}, appr: {} }; simSave(); if (simX) { simX.sim_forget(); simX._seeded = false; } simView = { at: 'menu' }; render(); }, 'simForget'));
 }
 /* a scanned request: the deposit check, the never-twice record, then the KEY's own check (no openings yet) */
+const simIs = (b, tag) => b && b.length > 4 && String.fromCharCode(b[0], b[1], b[2], b[3]) === tag;
 async function simTake(b) {
+  if (simIs(b, 'FVPN')) return simTakePay(b);        // as on the KEY (11 Dec 2026): one scan, it reads which code it is
   try {
     const req = simRequest(b); if (!SIM_LEVELS.includes(req.level & 0x7f)) throw new Error('Level ' + (req.level & 0x7f) + ' is not made by a KEY');
     const h = hex(sha256(req.v1)), rec = sim.recs[req.program];
@@ -143,6 +145,7 @@ async function simOpen(req, out) {
    ESP32, src/pqv_req.h), then the KEY's own code (sim_approve, the G0's op 3) checks the vault is this wallet's
    strong vault, makes the change vault if asked, and gives the payment's number. Nothing is kept before ENTER. */
 async function simTakePay(b) {
+  if (simIs(b, 'FVPS')) return simTake(b);
   try {
     const bad = () => { throw new Error('This is not a payment to approve'); };
     if (b.length < 96 || new TextDecoder().decode(b.subarray(0, 4)) !== 'FVPN' || b[4] !== 1 || !(b[5] & 0x80)) bad();

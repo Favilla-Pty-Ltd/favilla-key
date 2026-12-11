@@ -237,7 +237,12 @@ bool msImportConfig(const char* text, size_t len) {
 }
 
 // Called from main.cpp ST_AIRGAP_SIGN when the scanned UR is "bytes".
+static char pqvCodeOf(const uint8_t* msg, size_t n);
+static bool pqvCanRun();
+static void btcVaultTake(char code, const uint8_t* msg, size_t m);
 bool msImportFromUrBytes(const uint8_t* msg, size_t msg_len) {
+  // 11 Dec 2026: a vault's code scanned from the door's SIGN card goes to its own page (approve, or sign the spend).
+  if (const char code = pqvCodeOf(msg, msg_len)) { if (pqvCanRun()) btcVaultTake(code, msg, msg_len); return true; }
   if (!g_ms_scratch) { dispError("No memory"); errorPause(); return false; }
   int n = ur_extract_bytes(msg, msg_len, g_ms_scratch, UR_MAX_MESSAGE - 1);
   if (n <= 0) { dispError("Not a wallet file"); errorPause(); return false; }
@@ -810,7 +815,7 @@ static void btcVaultShow() {
   const int lp = msPickFrom("Vault level", lvItems, 2, lvDescs);
   if (lp < 0) return;
   // 10 Dec 2026, the strong option (docs/PQSB_SPLIT.md 13): a strong vault has secrets of its own, and the G0 opens
-  // it only for a payment approved on this KEY before the search (Approve a payment). Its change can go into the next one.
+  // it only for a payment approved on this KEY before the search (Scan a vault code). Its change can go into the next one.
   static const char* lkItems[] = { "New vault (V2)", "Strong vault (V2)", "Made before (V1)" };
   static const char* lkDescs[] = { "20x fewer tries", "Approve first, change", "Vaults of 6 to 8 Dec" };
   const int lk = msPickFrom("Vault lock", lkItems, 3, lkDescs);
@@ -868,16 +873,25 @@ static bool pqvParseReq(const uint8_t* p, size_t n, pqv_req_view* v) {
   return k + ((v->level & 0x80) ? 16u + 3u : 18u) == n;   // an entry and a sign a position; with tags, the three tags' entries
 }
 
-static void btcVaultSign() {
-  if (!g_ceremonyBoot) { dispError("Sign in a Bitcoin life"); errorPause(); return; }
-  if (!pqvReady()) return;
-  if (!msEnsureMem()) { dispError("No memory"); errorPause(); return; }
+// Which vault code a scanned UR "bytes" message holds: 'N' a payment to approve (FVPN), 'S' a spend to sign (FVPS),
+// 0 neither. The message is a CBOR byte string: its header is 1 to 3 bytes.
+static char pqvCodeOf(const uint8_t* msg, size_t n) {
+  if (!n) return 0;
+  const size_t off = msg[0] == 0x59 ? 3 : msg[0] == 0x58 ? 2 : (msg[0] & 0xE0) == 0x40 ? 1 : 0;
+  if (!off || n < off + 4) return 0;
+  return !memcmp(msg + off, "FVPN", 4) ? 'N' : !memcmp(msg + off, "FVPS", 4) ? 'S' : 0;
+}
+static bool pqvCanRun() {
+  if (!g_ceremonyBoot) { dispError("Sign in a Bitcoin life"); errorPause(); return false; }
+  if (!pqvReady()) return false;
+  if (!msEnsureMem()) { dispError("No memory"); errorPause(); return false; }
+  return true;
+}
+
+// SIGN A VAULT SPEND, from a scanned UR "bytes" message (the app's FVPS request).
+static void btcVaultSignMsg(const uint8_t* msg, size_t m) {
   static PS_ARRAY(uint8_t, req, UR_MAX_MESSAGE);
-  char type[24];
-  int m = msScanUrOrText("VAULT SPEND", "Scan the app's spend QR", g_ms_scratch, UR_MAX_MESSAGE - 1, type, 120000UL);
-  if (m < 0) { dispError("Bad QR sequence"); errorPause(); return; }
-  if (m == 0) return;
-  int rl = (strcmp(type, "bytes") == 0) ? ur_extract_bytes(g_ms_scratch, (size_t)m, req, sizeof req) : -1;
+  int rl = ur_extract_bytes(msg, m, req, sizeof req);
   // F1 (6 Dec 2026): the amount comes from the deposit transaction, proven by its txid, never on trust.
   size_t v1 = 0; uint64_t proven = 0;
   const bool strong = rl > 4 && req[4] == 3;          // version 3: a strong vault's spend, read before the check cuts it to v1
@@ -954,16 +968,9 @@ static void btcVaultSign() {
 // the change and the fee, and on ENTER and the spend PIN the G0 records the approval and gives the payment's
 // nonce, with the next strong vault's public lock when the change goes there. Shown back as FVNR:
 //   "FVNR" | 1 | nonce 32 | change | [length u16 | the change vault's FVPL]
-static void btcVaultApprove() {
-  if (!g_ceremonyBoot) { dispError("Sign in a Bitcoin life"); errorPause(); return; }
-  if (!pqvReady()) return;
-  if (!msEnsureMem()) { dispError("No memory"); errorPause(); return; }
+static void btcVaultApproveMsg(const uint8_t* msg, size_t m) {
   static PS_ARRAY(uint8_t, pay, UR_MAX_MESSAGE);
-  char type[24];
-  int m = msScanUrOrText("APPROVE PAYMENT", "Scan the app's payment QR", g_ms_scratch, UR_MAX_MESSAGE - 1, type, 120000UL);
-  if (m < 0) { dispError("Bad QR sequence"); errorPause(); return; }
-  if (m == 0) return;
-  const int pl = (strcmp(type, "bytes") == 0) ? ur_extract_bytes(g_ms_scratch, (size_t)m, pay, sizeof pay) : -1;
+  const int pl = ur_extract_bytes(msg, m, pay, sizeof pay);
   size_t body = 0; pqv_fvpn_t f;
   const int pr = (pl > 0) ? pqv_req_from_fvpn(pay, (size_t)pl, &body, &f) : PQVR_FORMAT;
   if (pr != PQVR_OK) {
@@ -1035,13 +1042,30 @@ static void btcVaultApprove() {
   pqvShowUr(reply, k);
 }
 
-static const char* btcVaultItems[] = { "Show a vault", "Approve a payment", "Sign a vault spend" };
-static const char* btcVaultDescs[] = { "Its address for the app", "Strong vault: before search", "Scan the app's spend" };
+// One scan for both (11 Dec 2026, the owner): the KEY reads which code it is, a payment to approve (FVPN) or a
+// spend to sign (FVPS), and opens that page. The door's SIGN card does the same (msImportFromUrBytes), so neither
+// needs picking from a menu.
+static void btcVaultTake(char code, const uint8_t* msg, size_t m) {
+  if (code == 'N') btcVaultApproveMsg(msg, m); else btcVaultSignMsg(msg, m);
+}
+static void btcVaultScan() {
+  if (!pqvCanRun()) return;
+  char type[24];
+  int m = msScanUrOrText("VAULT CODE", "Scan the app's moving code", g_ms_scratch, UR_MAX_MESSAGE - 1, type, 120000UL);
+  if (m < 0) { dispError("Bad QR sequence"); errorPause(); return; }
+  if (m == 0) return;
+  const char code = strcmp(type, "bytes") == 0 ? pqvCodeOf(g_ms_scratch, (size_t)m) : 0;
+  if (!code) { dispError("Not a vault code"); errorPause(); return; }
+  btcVaultTake(code, g_ms_scratch, (size_t)m);
+}
+
+static const char* btcVaultItems[] = { "Show a vault", "Scan a vault code" };
+static const char* btcVaultDescs[] = { "Its address for the app", "Approve or sign: it knows" };
 static void btcVaultMenu() {
   while (true) {
-    int pick = msPickFrom("Quantum vault", btcVaultItems, 3, btcVaultDescs);
+    int pick = msPickFrom("Quantum vault", btcVaultItems, 2, btcVaultDescs);
     if (pick < 0) return;
-    if (pick == 0) btcVaultShow(); else if (pick == 1) btcVaultApprove(); else btcVaultSign();
+    if (pick == 0) btcVaultShow(); else btcVaultScan();
   }
 }
 

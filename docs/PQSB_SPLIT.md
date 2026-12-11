@@ -509,7 +509,7 @@ firmware repository: commit d75d8a0.
 | ESP32: the deposit check (FVPS v2 to v1) | `src/pqv_req.h` |
 | The command layer on a host, with the page as NOR flash: probe, export, open, the same transaction again, another transaction refused, seed refused, a page with leftovers formatted once, a torn record, a full page refused before the seed, a failed record write | `g0/tests/host_pqv_glue.c`, run by `harness/pqsb_split/run.sh` |
 | ESP32: `g0_pqv()` | `src/g0_signer.cpp` |
-| ESP32: BITCOIN > Wallets > Single-sig > Quantum vault: Show a vault (0 to 9, then level 80 or 88, picked on the KEY), Sign a vault spend (80 or 88) | `src/multisig_ui.inc` |
+| ESP32: BITCOIN > Wallets > Single-sig > Quantum vault: Show a vault (0 to 9, then level 80 or 88, picked on the KEY), Scan a vault code (a payment to approve or a spend to sign: the KEY reads which, since 11 Dec 2026; the door's SIGN card takes the same codes) | `src/multisig_ui.inc` |
 | Test vectors for both apps (one spend at level 64, accepted by Bitcoin Core's consensus library) | `harness/pqsb_split/vectors.json` |
 
 The KEY shows the vault number, every output's address and amount, and the fee
@@ -820,7 +820,7 @@ One recipient, one change, one nonce: the request for that is 231 of the 248 byt
 - **The G0** (`g0/src/pqv.c`: `pqv_derive_kind`, `pqv_nonce`, `pqv_strong_check`, `pqv_room`;
   `g0/src/pqv_glue.inc`: ops 3, 4, 5 and the `PQA1` records). Vault test image only (`g0_pqv`).
 - **The ESP32** (`src/multisig_ui.inc`): Quantum vault > Show a vault > lock "Strong vault (V2)";
-  Quantum vault > Approve a payment (scans FVPN, shows FVNR); Sign a vault spend takes version 3.
+  Quantum vault > Scan a vault code, or the door's SIGN card (11 Dec 2026: one scan, the KEY reads which code it is): FVPN opens Approve a payment and shows FVNR; FVPS version 3 opens the strong vault's spend.
 - **The tests** (`harness/pqsb_split/keyfirst_test.py` in `run.sh`): the real ESP32 check and the real
   G0 glue on the host, every refusal above, the three approvals, and each spend accepted by Bitcoin
   Core's consensus library.
