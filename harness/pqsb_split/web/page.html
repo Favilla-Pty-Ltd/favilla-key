@@ -1302,8 +1302,12 @@ function pcNext() {
   pcFrom = { from, id: m.id, sent: 0 }; pcTab = 0; pcView = { phase: 'ready', nostr: from, text: '', f: 0, ans: null, note: null };
   pcStatus({ state: 'accepted', expected: expectOf(pcJob.lock), text: 'Job accepted. Starting the search.' }, true); pcGo();
 }
-/* to the phone: accepted at once, then where the search is every 30 seconds (tries, speed, the usual number of tries; text for older builds) */
-function pcStatus(s, now_) { if (!pcFrom) return; const t = Date.now(); if (!now_ && t - pcFrom.sent < 30000) return; pcFrom.sent = t; sendTo(pcFrom.from, { type: 'status', v: 1, id: pcFrom.id, ...s }).catch(() => {}); }
+/* to the phone: accepted at once, then where the search is (see pcStatus for how often) (tries, speed, the usual number of tries; text for older builds) */
+function pcStatus(s, now_) { if (!pcFrom) return; const t = Date.now(), n = pcFrom.prog | 0;
+  // progress goes out 3 s into the search, again 7 s later, then every 15 s for a minute, then every 30 s (11 Dec 2026:
+  // it was every 30 s from the start, so a search of under a minute showed nothing until it was nearly over)
+  if (!now_) { if (t - pcFrom.sent < (n === 0 ? 0 : n === 1 ? 7000 : n < 6 ? 15000 : 30000)) return; pcFrom.prog = n + 1; }
+  pcFrom.sent = t; sendTo(pcFrom.from, { type: 'status', v: 1, id: pcFrom.id, ...s }).catch(() => {}); }
 function pcAnswered(ans) {
   if (!pcFrom) return; const f = pcFrom; pcFrom = null; markDone(f.id);
   const vw = pcView; sendTo(f.from, { type: 'answer', v: 1, id: f.id, ans: hex(ans) }).then(n => { vw.net = ['good', 'Answer sent to ' + shortNpub(f.from) + ' over Nostr.']; pcPaint(); }).catch(e => { vw.net = ['bad', 'The answer could not be sent (' + e.message + '): the phone can scan it.']; pcPaint(); });
