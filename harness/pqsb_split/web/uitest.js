@@ -41,4 +41,9 @@ const { chromium } = require('playwright'); const t = require('./tlib.js'); cons
   await sp.waitForSelector('#pcStage', { timeout: 8000 }); await sp.waitForFunction(() => (document.getElementById('pcGpuReady') || {}).textContent, null, { timeout: 8000 });
   const gl = await sp.textContent('#pcGpuReady');
   t.ok(/graphics card|Software graphics|No graphics card/i.test(gl), '#searcher opens Remote searcher with no click, and says what graphics card the page was offered: ' + gl.slice(0, 70));
+  // a browser that never answers about its graphics card (a virtual display): the page says so, it does not sit silent
+  const st = await b.newPage(); await st.addInitScript(() => { Object.defineProperty(navigator, 'gpu', { value: { requestAdapter: () => new Promise(() => {}) }, configurable: true }); });
+  await st.goto('file://' + __dirname + '/vault-test-bench.html#searcher'); await st.waitForSelector('#pcStage', { timeout: 8000 });
+  const sl = await st.waitForFunction(() => (document.getElementById('pcGpuReady') || {}).textContent, null, { timeout: 15000 }).then(() => st.textContent('#pcGpuReady'), () => '');
+  t.ok(/check stalled/.test(sl) && /normal window/.test(sl), 'a graphics card check that never answers is called stalled after 8 seconds, with what to do: ' + sl.slice(0, 60));
   await b.close(); console.log(t.fails() ? t.fails() + ' FAILED' : 'UI PASSED'); process.exit(t.fails() ? 1 : 0); })();

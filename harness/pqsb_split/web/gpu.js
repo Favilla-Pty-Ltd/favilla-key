@@ -114,7 +114,9 @@ function tableHas(tab, d) { let lo = 0, hi = tab.lo.length - 1, k = -1; while (l
 
 async function gpuOpen() {
   if (!navigator.gpu) throw new Error('this browser has no WebGPU');
-  const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+  // a browser on a virtual display can leave this unanswered for ever: 8 seconds, then the caller falls back to the processor
+  const adapter = await Promise.race([navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }),
+    new Promise((_, no) => setTimeout(() => no(new Error('the browser did not answer about its graphics card in 8 seconds')), 8000))]);
   if (!adapter) throw new Error('no graphics card was offered to the page');
   const device = await adapter.requestDevice();
   const module = device.createShaderModule({ code: GPU_WGSL });

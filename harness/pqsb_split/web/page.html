@@ -1022,18 +1022,27 @@ function pageSpentElsewhere(m, d) {
 /* Is a real graphics card on offer to this page? Asked once when Remote searcher opens, before any job, so a
    sandbox or a virtual machine that hides the card is seen at once and not an hour into a search on the processor. */
 let gpuState = null;
+const LINUX_HINT = 'Open this page in Chrome or Edge in a normal window on the computer\'s own desktop, not headless, in a sandbox or over SSH.';
+/* The browser's answer about its graphics card, or an error marked stalled after 8 seconds: on a virtual display
+   Chrome can leave the question unanswered for ever (seen 11 Dec 2026), and the page must say so, not sit silent. */
+function gpuAsk(ms = 8000) {
+  return Promise.race([navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }),
+    new Promise((_, no) => setTimeout(() => no(Object.assign(new Error('the browser did not answer in ' + ms / 1000 + ' seconds'), { stalled: true })), ms))]);
+}
 async function gpuProbe() {
   if (gpuState) return gpuState;
   let st;
   try {
     if (!navigator.gpu) st = ['bad', 'No graphics card here: this browser does not offer one to pages. Use Chrome or Edge on Windows or a Mac. Searches will run on the processor, far slower.'];
-    else { const a = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
-      if (!a) st = ['bad', 'No graphics card was offered to this page. A sandbox, a virtual machine or a remote desktop can hide it. Searches will run on the processor, far slower.'];
+    else { const a = await gpuAsk();
+      if (!a) st = ['bad', 'No graphics card was offered to this page. A sandbox, a virtual machine or a remote desktop can hide it. ' + LINUX_HINT + ' Searches will run on the processor, far slower.'];
       else { const i = a.info || {}, name = [i.vendor, i.architecture, i.description].filter(Boolean).join(' ') || 'graphics card';
         const soft = a.isFallbackAdapter === true || i.isFallbackAdapter === true || /swiftshader|llvmpipe|software|basic render|warp/i.test(name);
-        st = soft ? ['bad', 'Software graphics only (' + name + '): the real card is hidden from this browser, as in a sandbox or a virtual machine. Searches will be far slower.']
+        st = soft ? ['bad', 'Software graphics only (' + name + '): the real card is hidden from this browser, as in a sandbox, a headless browser or a virtual machine. ' + LINUX_HINT + ' Searches will be far slower.']
           : !$('useGpu').checked ? ['', 'Graphics card found (' + name + ') but turned off in Settings. Searches will run on the processor.'] : ['good', 'Graphics card ready: ' + name + '.']; } }
-  } catch (e) { st = ['bad', 'The graphics card could not be asked (' + e.message + '). Searches will run on the processor.']; }
+  } catch (e) {
+    if (e.stalled) { st = ['bad', 'The graphics card check stalled: the browser did not answer in 8 seconds, as on a virtual display or a headless browser. ' + LINUX_HINT + ' Searches will run on the processor, far slower.']; lg('graphics card: ' + st[1]); return st; }   // not kept: asked again next time
+    st = ['bad', 'The graphics card could not be asked (' + e.message + '). Searches will run on the processor.']; }
   gpuState = st; lg('graphics card: ' + st[1]); return st;
 }
 /* ---- this computer, searching for a phone (11 Dec 2026: one stage that says where the job is, the link behind a
@@ -1246,7 +1255,7 @@ function paintNet() {
   else if (pd.sendError) { title = 'Not sent'; detail = pd.sendError; spin = false; cls = 'bad'; }
   else if (!pd.sent) title = 'Sending the job';
   else if (!st) { title = 'Sent'; detail = 'Waiting for your computer to pick it up · sent ' + ago(t - pd.at);
-    if (t - pd.at > 120) { title = 'No word from the computer'; spin = false; cls = 'warn'; detail = 'Sent ' + ago(t - pd.at) + '. Is the vault page open on the computer, on This is my computer?'; } }
+    if (t - pd.at > 45) { title = 'No word from the computer'; spin = false; cls = 'warn'; detail = 'Sent ' + ago(t - pd.at) + ' to ' + shortNpub(pd.pc) + '. Check the link code on the computer\'s Remote searcher page starts and ends the same. If it differs, link this phone to the code shown there (Settings, Your computer), then Send it again. If it matches, check that page is open and the computer is awake.'; } }
   else {
     const age = Math.max(0, t - st.got), done = st.tries + st.rate * age;
     title = st.state === 'accepted' && !st.tries ? 'Job accepted' : 'Searching';
@@ -1510,6 +1519,6 @@ if (NT && (link_.pending || link_.phones.length)) listen();
 setInterval(() => { if (!sub || !pool) return; const up = [...pool.listConnectionStatus().values()].filter(Boolean).length;
   if (up < link_.relays.length) { unlisten(); listen(); } }, 20000);
 /*SIM*/
-window.__vault = { run: (fvplHex, prevHex, vout, amount, outs, gpu) => new Promise(res => { const L = parseLock(unhex(fvplHex)); runSearch(L, unhex(fvplHex), makeSpend(L, unhex(prevHex), vout, amount, outs.map(([v, k]) => [v, unhex(k)])), !!gpu, { note() {}, progress() {}, found: d => res({ found: d }), failed: t => res({ failed: t }) }); }), store: () => store, link: () => link_, pc: () => ({ run: !!pcRun, id: pcFrom && pcFrom.id, queue: pcQueue.length }), pcDemo: (v, run) => { pcView = Object.assign(pcView || {}, v); pcRun = run ? { stop() {} } : null; pcPaint(); },   /* for screenshots of the computer's stage */ sim: () => ({ levels: SIM_LEVELS, state: sim }), askAgain: () => { for (const k in spentAsked) delete spentAsked[k]; } };   // for the tests
+window.__vault = { late: s => { link_.pending.at -= s; paintNet(); return shortNpub(link_.pending.pc); }, run: (fvplHex, prevHex, vout, amount, outs, gpu) => new Promise(res => { const L = parseLock(unhex(fvplHex)); runSearch(L, unhex(fvplHex), makeSpend(L, unhex(prevHex), vout, amount, outs.map(([v, k]) => [v, unhex(k)])), !!gpu, { note() {}, progress() {}, found: d => res({ found: d }), failed: t => res({ failed: t }) }); }), store: () => store, link: () => link_, pc: () => ({ run: !!pcRun, id: pcFrom && pcFrom.id, queue: pcQueue.length }), pcDemo: (v, run) => { pcView = Object.assign(pcView || {}, v); pcRun = run ? { stop() {} } : null; pcPaint(); },   /* for screenshots of the computer's stage */ sim: () => ({ levels: SIM_LEVELS, state: sim }), askAgain: () => { for (const k in spentAsked) delete spentAsked[k]; } };   // for the tests
 }
 </script>

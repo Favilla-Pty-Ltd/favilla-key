@@ -49,6 +49,8 @@ function vault(n) { execFileSync(HB, ['export', SEED, String(n), '64', T + '/v.f
   ok(await phone.isVisible('#viaNostr') && await phone.isVisible('#viaQr') && !(await phone.$('#jobQr')), 'remote: it asks how to send the job (Nostr link or QR code) before showing anything');
   await phone.click('#viaNostr'); await phone.waitForFunction(() => /^(Sent|Not sent)/.test(document.getElementById('netTitle').textContent), null, { timeout: 15000 });
   ok((await phone.textContent('#netTitle')) === 'Sent' && (await phone.textContent('#netDetail')).includes('Waiting for your computer'), 'the phone sends the job over Nostr: Sent, waiting for the computer, with a spinner');
+  { const w = await phone.evaluate(() => { const n = __vault.late(60), r = [document.getElementById('netTitle').textContent, document.getElementById('netDetail').textContent, document.getElementById('netAgain').hidden, n]; __vault.late(-60); return r; });
+    ok(w[0] === 'No word from the computer' && w[1].includes(w[3]) && /link code/.test(w[1]) && w[2] === false, 'a minute with no word: the phone names the code it sent to, says to check it against the computer\'s, and offers Send it again'); }
   await pc.waitForSelector('[data-job]', { timeout: 15000 });
   const inbox = await pc.textContent('#pcInbox');
   ok(inbox.includes(phoneId) && inbox.includes('Vault 7, level 64') && inbox.includes('not linked yet'), 'an unknown phone: its job is shown (the phone, the vault, the amount) and nothing runs');
