@@ -388,6 +388,7 @@ const btc = n => (Number(n) / 1e8).toFixed(8) + ' BTC';
 const triesText = t => t >= 1e9 ? (t / 1e9).toFixed(1) + ' billion' : t >= 1e6 ? Math.round(t / 1e6).toLocaleString() + ' million' : Math.round(t / 1e3).toLocaleString() + ' thousand';
 const workerCount = () => Math.max(1, Math.min(16, (navigator.hardwareConcurrency || 4) - 1));
 const gpuOn = () => !!navigator.gpu && $('useGpu').checked;
+$('useGpu').addEventListener('change', () => { gpuState = null; if (screen === 'pc') render(); });
 
 /* ---- tiny builders: every value that came from outside goes in as text */
 function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
@@ -1018,6 +1019,23 @@ function pageSpentElsewhere(m, d) {
     link('See it on mempool.space', () => window.open('https://mempool.space/tx/' + d.spentBy, '_blank')), link('Copy the transaction id', () => copy(d.spentBy, 'Copied')), small('This vault has now been opened. Do not pay into it again.')));
 }
 
+/* Is a real graphics card on offer to this page? Asked once when Remote searcher opens, before any job, so a
+   sandbox or a virtual machine that hides the card is seen at once and not an hour into a search on the processor. */
+let gpuState = null;
+async function gpuProbe() {
+  if (gpuState) return gpuState;
+  let st;
+  try {
+    if (!navigator.gpu) st = ['bad', 'No graphics card here: this browser does not offer one to pages. Use Chrome or Edge on Windows or a Mac. Searches will run on the processor, far slower.'];
+    else { const a = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+      if (!a) st = ['bad', 'No graphics card was offered to this page. A sandbox, a virtual machine or a remote desktop can hide it. Searches will run on the processor, far slower.'];
+      else { const i = a.info || {}, name = [i.vendor, i.architecture, i.description].filter(Boolean).join(' ') || 'graphics card';
+        const soft = a.isFallbackAdapter === true || i.isFallbackAdapter === true || /swiftshader|llvmpipe|software|basic render|warp/i.test(name);
+        st = soft ? ['bad', 'Software graphics only (' + name + '): the real card is hidden from this browser, as in a sandbox or a virtual machine. Searches will be far slower.']
+          : !$('useGpu').checked ? ['', 'Graphics card found (' + name + ') but turned off in Settings. Searches will run on the processor.'] : ['good', 'Graphics card ready: ' + name + '.']; } }
+  } catch (e) { st = ['bad', 'The graphics card could not be asked (' + e.message + '). Searches will run on the processor.']; }
+  gpuState = st; lg('graphics card: ' + st[1]); return st;
+}
 /* ---- this computer, searching for a phone (11 Dec 2026: one stage that says where the job is, the link behind a
    pill, a history of jobs; nothing to scroll for) */
 let pcJob = null, pcRun = null, pcFrom = null, pcQueue = [], pcView = null, pcTab = 0, pcLinkOpen = null;
@@ -1058,6 +1076,7 @@ function pagePc(m) {
     const row = el('div', 'linkrow'); row.append(pill, msg('pcRelays'));
     m.append(row, c); listen(); setMsg($('pcRelays'), '', 'Listening · ' + link_.relays.length + ' relay' + (link_.relays.length > 1 ? 's' : ''));
   }
+  { const g = msg('pcGpuReady'); g.style.margin = '0 0 12px'; m.append(g); gpuProbe().then(st => { if ($('pcGpuReady')) setMsg($('pcGpuReady'), st[0], st[1]); }); }
   const hist = link_.hist || [], seg = el('div', 'seg'); seg.id = 'pcTabs'; seg.style.gridTemplateColumns = '1fr 1fr'; seg.style.margin = '0 0 10px';
   ['Now', 'History · ' + hist.length].forEach((t, i) => { const b = el('button', pcTab === i ? 'on' : '', t); b.onclick = () => { pcTab = i; render(); }; seg.append(b); });
   m.append(seg);
@@ -1475,6 +1494,11 @@ $('relaySave').onclick = () => { const l = [...new Set($('relayList').value.spli
 
 /* ---- start */
 if (store.active && store.vaults[store.active]) { try { lock = parseLock(unhex(store.vaults[store.active])); screen = 'vault'; } catch (e) {} }
+/* favillakey.io/quantum/vault-test/#searcher opens straight on Remote searcher (11 Dec 2026), so a helper, a person
+   or their AI assistant, needs one link and no clicks to offer a computer for a search. */
+const wantsSearcher = () => /^#searcher$/i.test(location.hash || '');
+if (wantsSearcher()) screen = 'pc';
+window.addEventListener('hashchange', () => { if (wantsSearcher() && screen !== 'pc') { screen = 'pc'; render(); } });
 render();
 if (NT && (link_.pending || link_.phones.length)) listen();
 /* A relay that could not be reached when listening began (or that dropped) is tried again: every 20 s, while

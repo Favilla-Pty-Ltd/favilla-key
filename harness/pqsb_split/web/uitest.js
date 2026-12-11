@@ -36,4 +36,9 @@ const { chromium } = require('playwright'); const t = require('./tlib.js'); cons
   await p.click('#simShow'); await p.waitForSelector('#simLockQr img'); await look('sim show'); await p.click('#simShowDone');
   await p.click('#back'); await p.click('#settingsBtn'); await look('settings');
   } catch (e) { t.ok(false, 'the walk stopped: ' + e.message.slice(0, 160)); }
+  // the link that opens straight on Remote searcher, and the graphics card line shown before any job
+  const sp = await t.page(b, { url: 'file://' + __dirname + '/vault-test-bench.html#searcher' });
+  await sp.waitForSelector('#pcStage', { timeout: 8000 }); await sp.waitForFunction(() => (document.getElementById('pcGpuReady') || {}).textContent, null, { timeout: 8000 });
+  const gl = await sp.textContent('#pcGpuReady');
+  t.ok(/graphics card|Software graphics|No graphics card/i.test(gl), '#searcher opens Remote searcher with no click, and says what graphics card the page was offered: ' + gl.slice(0, 70));
   await b.close(); console.log(t.fails() ? t.fails() + ' FAILED' : 'UI PASSED'); process.exit(t.fails() ? 1 : 0); })();
