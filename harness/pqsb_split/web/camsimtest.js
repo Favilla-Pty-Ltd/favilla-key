@@ -19,7 +19,7 @@ const FEEDS = { clean: 'scale=-1:900,pad=1280:960:(ow-iw)/2:(oh-ih)/2:color=gray
   for (const [name, vf] of Object.entries(FEEDS)) {
     execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-framerate', '10', '-i', `${T}/f%03d.png`, '-vf', vf, '-pix_fmt', 'yuv420p', `${T}/${name}.y4m`]);
     b = await chromium.launch({ args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', `--use-file-for-fake-video-capture=${T}/${name}.y4m`] });
-    const W = await t.page(b, { viewport: { width: 390, height: 844 } }); await W.click('#addVault'); await W.click('#scCam'); const t0 = Date.now(); let read = false, got = '';
+    const W = await t.page(b, { viewport: { width: 390, height: 844 } }); await W.click('#addVault'); const t0 = Date.now(); let read = false, got = '';
     for (let i = 0; i < 180 && !read; i++) { [got, read] = await W.evaluate(() => [document.getElementById('scMsg').textContent, !!document.getElementById('vChip')]); if (!read) await W.waitForTimeout(250); }
     console.log((read ? '  ok   ' : '  FAIL ') + `${name}: ` + (read ? `all ${n} parts in ${((Date.now() - t0) / 1000).toFixed(1)} s` : `not read in 45 s (${got || 'no part'})`)); if (!read) bad++;
     await b.close(); fs.unlinkSync(`${T}/${name}.y4m`);

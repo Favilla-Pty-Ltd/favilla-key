@@ -330,10 +330,13 @@ footer{color:#6f685e;font-size:12px;margin-top:24px;text-align:center}
   <div class="media" id="scBox" hidden></div>
   <div class="meter" id="scMeterBox"><i id="scMeter"></i></div>
   <p class="small" id="scMsg"></p>
-  <button class="btn" id="scCam">Use the camera</button>
+  <button class="btn" id="scCam" hidden>Try the camera again</button>
+  <button class="btn alt" id="scClose">Cancel</button>
+  <div style="text-align:center"><button class="link" id="scMore" style="margin:0">Other options</button></div>
+  <div id="scOpts" hidden>
   <div class="links"><label class="link" for="scFile">Pick a video or photo<input type="file" id="scFile" accept="video/*,image/*" multiple hidden></label><button class="link" id="scPasteShow">Paste the code text</button></div>
   <div id="scPasteBox" hidden><textarea id="scText" spellcheck="false" placeholder="UR:BYTES/1-14/... (one part per line)"></textarea><button class="link" id="scRead">Read the text</button></div>
-  <button class="link" id="scClose">Close</button>
+  </div>
 </div></div>
 
 <div class="sheet" id="settings" hidden><div class="in">
@@ -1221,8 +1224,12 @@ function openScanner(o) {
   scan_ = { ...o, stream: null, live: false, rd: o.single ? null : reader() };
   $('scTitle').textContent = o.title; $('scHint').textContent = o.hint || ''; setMsg($('scMsg'), '', ''); $('scMeter').style.width = '0';
   $('scBox').hidden = true; $('scBox').innerHTML = ''; $('scText').value = ''; $('scPasteBox').hidden = true; $('scMeterBox').hidden = !!o.single;
+  $('scCam').hidden = true; scOptions(false);
   $('scanner').hidden = false;
+  startCam();                                  // 11 Dec 2026: the camera at once; the other ways are under Other options
 }
+function scOptions(on) { $('scOpts').hidden = !on; $('scMore').hidden = on; }
+$('scMore').onclick = () => scOptions(true);
 function closeScanner() { if (!scan_) { $('scanner').hidden = true; return; } scan_.live = false; if (scan_.stream) scan_.stream.getTracks().forEach(t => t.stop()); scan_ = null; $('scanner').hidden = true; $('scBox').innerHTML = ''; }
 const scannerMsg = (c, t) => setMsg($('scMsg'), c, t);
 $('scClose').onclick = closeScanner;
@@ -1264,12 +1271,15 @@ function got(text) {                           // a text from any source: a part
 $('scRead').onclick = () => { if (!scan_) return; const t = $('scText').value; if (scan_.single) return got(t.trim());
   scan_.rd = reader(); for (const line of urLines(t)) if (line && scan_ && got(line)) return;
   if (scan_) { const [g, n] = scan_.rd.progress(); scannerMsg('bad', (n ? `${g} of ${n} parts read` + (scan_.rd.err ? ` (the others: ${scan_.rd.err}).` : ': the rest are missing.') : (scan_.rd.err || 'No Favilla code in that text.')) + (/ur:bytes\//i.test(t) ? ' Pasted: ' + urWhy(t) + '.' : '')); } };
-$('scCam').onclick = async () => {
-  if (!scan_) return; const box = $('scBox');
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return scannerMsg('bad', 'No camera here: pick a video or photo.');
+$('scCam').onclick = () => startCam();
+async function startCam() {
+  if (!scan_) return; const box = $('scBox'), me0 = scan_;
+  const none = t => { if (scan_ !== me0) return; $('scCam').hidden = false; scOptions(true); if (!$('scMsg').textContent) scannerMsg('bad', t); };
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return none('No camera here: pick a video or photo, or paste the code text.');
   let stream; try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 960 } }, audio: false }); }
-  catch (e) { return scannerMsg('bad', 'The camera was not allowed (' + e.name + '): pick a video or photo instead.'); }
-  scan_.stream = stream; scan_.live = true; box.hidden = false; box.innerHTML = '<video playsinline muted></video><div class="cap">Hold it steady, the whole code in view.</div>';
+  catch (e) { return none(e.name === 'NotFoundError' ? 'No camera found: pick a video or photo, or paste the code text.' : 'The camera was not allowed (' + e.name + '): pick a video or photo instead.'); }
+  if (scan_ !== me0) { stream.getTracks().forEach(t => t.stop()); return; }   // closed while the camera was starting
+  $('scCam').hidden = true; scan_.stream = stream; scan_.live = true; box.hidden = false; box.innerHTML = '<video playsinline muted></video><div class="cap">Hold it steady, the whole code in view.</div>';
   const v = box.firstChild; v.srcObject = stream; try { await v.play(); } catch (e) {}
   const st = {}, me = scan_;
   box.classList.add('live'); let parts0 = 0;

@@ -21,6 +21,7 @@ async function page(b, opts = {}) {
 }
 // the scanner sheet, given the code's text (one part per line), as pasting it
 async function scanText(pg, text) {
+  await pg.evaluate(() => document.getElementById('scMore').click());   // the other ways are behind Other options (opened by itself when there is no camera)
   await pg.click('#scPasteShow'); await pg.fill('#scText', text); await pg.click('#scRead');
 }
 async function addVault(pg, fvplHex) {

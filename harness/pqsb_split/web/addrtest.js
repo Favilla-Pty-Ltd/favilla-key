@@ -34,7 +34,7 @@ async function toSend(b, opts) { const pg = await t.page(b, opts); await t.addVa
   execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-loop', '1', '-i', qrPng(a1.toUpperCase(), T + '/chg'), '-t', '3', '-vf', 'scale=w=400:h=400:force_original_aspect_ratio=decrease,pad=640:480:(ow-iw)/2:(oh-ih)/2:white,format=yuv420p', '-r', '15', y4m]);
   b = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--use-file-for-fake-video-capture=' + y4m] });
   pg = await toSend(b); await pg.click('#whole');
-  await pg.click('[data-scan="chgAddr"]'); await pg.click('#scCam');
+  await pg.click('[data-scan="chgAddr"]');
   await pg.waitForFunction(a => document.getElementById('chgAddr').value === a, a1, { timeout: 20000 }).catch(() => {});
   ok((await pg.inputValue('#chgAddr')) === a1 && await pg.isHidden('#scanner'), 'scan with the camera: the address read, the scanner closed');
   await b.close(); console.log(t.fails() ? t.fails() + ' FAILED' : 'ADDRESS PASSED'); process.exit(t.fails() ? 1 : 0);
