@@ -25,5 +25,11 @@ const { chromium } = require('playwright'); const V = require('../vectors.json')
   const st = await p.evaluate(() => JSON.parse(localStorage.getItem('favilla-vault-test-v1')));
   ok(!(await p.$('[data-vault]')) && Object.keys(st.vaults).length === 0 && Object.keys(st.deps).length === 0, 'a spent vault is removed: gone from the home page and from storage');
   await p.reload(); await p.waitForSelector('#addVault'); ok(!(await p.$('[data-vault]')), 'and it stays gone when the page is opened again');
+  // a vault in use can be removed too, and added again from the KEY
+  spent = false; await t.addVault(p, V.fvpl_hex); await t.depositByHand(p, '', V.funding.tx_hex);
+  ok((await p.textContent('#vChip')) === 'LOADED' && await p.isVisible('#removeVault') && (await p.textContent('.vfoot')).includes('Add the vault again from the KEY'), 'a loaded vault has Remove this vault under its page, and says it can be added again');
+  await p.click('#removeVault'); await p.click('#removeVault'); await p.waitForSelector('#addVault');
+  ok(!(await p.$('[data-vault]')), 'a loaded vault is removed from the list');
+  await t.addVault(p, V.fvpl_hex); ok((await p.textContent('#vChip')) === 'READY' || (await p.textContent('#vChip')) === 'LOADED', 'and added again from the KEY: ' + await p.textContent('#vChip'));
   await b.close(); console.log(t.fails() ? t.fails() + ' FAILED' : 'SPENT PASSED'); process.exit(t.fails() ? 1 : 0);
 })();

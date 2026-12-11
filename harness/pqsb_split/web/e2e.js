@@ -25,6 +25,7 @@ const T = __dirname + '/t'; fs.mkdirSync(T, { recursive: true });
   ok((await pg.textContent('#feeSats')).includes('1,092 sats'), 'the fee: 1,092 sats at 1 sat/vB');
   const t0 = Date.now(); await pg.click('#findSpend');
   await pg.waitForSelector('#reqQr img', { timeout: 120000 });
+  ok(!(await pg.$('#removeVault')) && (await pg.textContent('.vfoot')).includes('stays on this page'), 'a vault with a spend request made cannot be removed from the page');
   console.log('  search: ' + ((Date.now() - t0) / 1000).toFixed(1) + ' s; ' + (await pg.textContent('main')).match(/Found[^.]*\./)[0]);
   ok((await pg.textContent('#vChip')) === 'OPEN', 'found: OPEN, the request for the KEY shown');
   const rec = await pg.evaluate(() => JSON.parse(localStorage.getItem('favilla-vault-test-v1')));
