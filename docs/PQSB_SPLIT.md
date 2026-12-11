@@ -26,7 +26,8 @@ checked section 4.
     `pqv.c` against the compiled code, and answered our questions on the split and the searcher
     that picks in two written notes (13.5).
   - **aster2024** (GitHub) gave the query bounds in the quantum random-oracle model, read the
-    strong vault's code, and set out what a proof of it would need (10 Dec 2026, 13.5).
+    strong vault's code, and set out what a proof of it would need (10 Dec 2026, 13.5); and counted
+    what a second opening of one lock costs (PQSB issue 57, used in 4.4).
 
   Their comments are their own and are reported here with their conditions. Naming them is our
   thanks, not their endorsement: neither has approved the split, and the mistakes are ours.
@@ -201,6 +202,17 @@ A vault address takes one payment. A second coin sent to it can never be opened
 by the KEY (the record refuses), and after the first spend it rests at the 2^80
 level. The KEY says so when it shows the vault (audit V3); spending every coin of a
 vault in one request is not built.
+
+**What a second opening would cost (11 Dec 2026).** aster2024 counted it on
+EspressoSystems/PQSB issue 57: once one lock has been opened for two different transactions a
+forger can mix the two sets of openings, and for the lock with tags that takes about 18.6 bits
+off (14.2 to 20.2 over 32 random pairs), leaving about 61 bits at level 80 and 69 at level 88;
+a third opening leaves about 53 and 61. Those are that issue's figures, for the paper's lock,
+not checked by us. It is the price of the gap in the first paragraph: the record lives on one
+KEY, so the same words on a second KEY could open a vault again (13.5). The same issue notes
+that a coin paid to an opened lock is exposed to a forger who can make the co-signature, with no
+deadline, and that a deposit replaced after the spend is shown ends the same way; the vault page
+does not make a spend until the deposit has confirmed, and never bumps a vault spend's fee.
 
 ### 4.6 The window starts when the openings leave the KEY (audit V2)
 
@@ -637,6 +649,13 @@ the entries, the same each time.
   times divided by 20, not measurements.
 - Level 95 is not made: its 54-byte position would leave about 1 hit in 4 unclear at `P = 204`.
 
+**Since then (to 11 Dec 2026).** V2 has run on a KEY and on mainnet: the owner reports full
+spends of V2 strong vaults with a real KEY as the signer, the search on a computer over the
+Nostr link. The level 88 search took about a minute on an RTX 3070 Ti in the browser (about 0.9
+billion tries a second, the owner's reading), so that time is now observed, not derived. The
+at-rest question for the lock with tags was answered in the first reviewer's second note (13.5):
+yes at rest for a model of the KEY's derivation; the KEY's V2 spend in flight is not proved.
+
 ### 12.5 Formats
 
 - FVPL v1: the level byte may have `0x80`; then n is 113.
@@ -842,6 +861,9 @@ One recipient, one change, one nonce: the request for that is 231 of the 248 byt
 
 ### 13.6 What is built (10 Dec 2026)
 
+(Section 14 has what the PQSB repository itself said when it was last read.)
+
+
 - **The G0** (`g0/src/pqv.c`: `pqv_derive_kind`, `pqv_nonce`, `pqv_strong_check`, `pqv_room`;
   `g0/src/pqv_glue.inc`: ops 3, 4, 5 and the `PQA1` records). Vault test image only (`g0_pqv`).
 - **The ESP32** (`src/multisig_ui.inc`): Quantum vault > Show a vault > lock "Strong vault (V2)";
@@ -854,4 +876,32 @@ One recipient, one change, one nonce: the request for that is 231 of the 248 byt
   only offers "Show the payment to the KEY". The simulator runs the KEY's own code for the approval,
   the nonce, the room and the open (lock "Strong").
 - Not yet tried on a KEY (bench: issue #121).
+
+## 14. Upstream, as read on 11 Dec 2026
+
+EspressoSystems/PQSB at `3580b12` (8 Dec 2026; nothing merged since), and its open issues and
+pull requests. Theirs, reported here so that this document does not claim more than they do.
+
+- **The lock.** Their file for the lock with tags (`qsb2/p2wsh_tags.py`) last changed on 7 Dec,
+  before V2 was built here from it, so V2 is their current lock. They now describe the lock with
+  pins (our V1) as "no longer made, still spent".
+- **What is proved, in their words.** A separate set of proofs was removed on 7 Dec and what
+  rested on it is no longer claimed: the bound for levels 64 to 88 is machine-checked on a model
+  with entries as indices, not on the script; a variable `OP_ROLL` that points outside the pool
+  is argued in the paper, not machine-checked; the share of the signer's solutions inside the
+  cap is simulated.
+- **A second spend of one lock** (issue 57): section 4.4 above.
+- **A rule that could freeze these locks** (issue 58, by aster2024). A PQSB spend runs ECDSA
+  checks inside its script. The proposal to retire ECDSA and Schnorr (BIP-361, its second phase)
+  does not say whether checks inside a script whose keys were never shown would still pass; on
+  the widest reading PQSB outputs would freeze, and the proposed quantum output type (BIP-360,
+  P2MR) runs tapscript only, which has no ECDSA check. So a vault is a bridge: coins in one should
+  move to a native post-quantum output before any such deadline. Not decided by anyone yet.
+- **Change into a new vault** is asked for there (issue 31, 8 Dec) and offered as code for their
+  builder (pull request 55, open). It pays several addresses and sends the rest to a vault with
+  fresh secrets, with no signer in it. Two of its rules are not in our page yet: refusing change
+  too small to pay for its own later spend, and asking first when that spend would take more than
+  half of it.
+- **Speeds they publish** for the lock with tags at level 80: 5.4 billion tries a second on one
+  RTX 5090 (CUDA), 141 million on a MacBook M3 with its graphics and processor together.
 
