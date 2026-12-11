@@ -359,6 +359,8 @@ input[type=range]:focus{box-shadow:none}
   <div class="card" id="linkSet"></div>
   <div class="card"><p class="caps">Nostr relays</p><p class="small" style="margin:0 0 8px">For the link between a phone and a computer. Messages are sealed (NIP-59, NIP-44): a relay sees only that a message is for a link code. One per line.</p><textarea id="relayList" spellcheck="false"></textarea><button class="link" id="relaySave">Save</button><p class="small" id="relayMsg"></p></div>
   <div class="card"><p class="caps">Lookups</p><p class="small" style="margin:0">Deposits, fee rates and the broadcast go through mempool.space, a public site that sees the vault's address when it is looked up.</p></div>
+  <div class="card" id="logCard"><p class="caps">Link log</p><p class="small" style="margin:0 0 8px">What this page sent and received over the Nostr link since it was opened: job numbers, short link codes, relays. Nothing secret. Copy it when something does not arrive.</p>
+    <textarea id="logBox" readonly spellcheck="false" style="min-height:170px;font-size:12px"></textarea><button class="link" id="logCopy">Copy the log</button><button class="link" id="logClear">Clear</button></div>
   <button class="link" id="settingsClose">Close</button>
 </div></div>
 
@@ -869,7 +871,7 @@ function pageComputer(m, job) {
       const again = btn('Send it again', () => sendJob(jb), 'netAgain'); again.hidden = true;
       s.append(head, eta, mt, de, again, nm, el('p', 'detail', 'To ' + shortNpub(link_.pc) + ' over Nostr · keep this page open'));
       m.append(s); paintNet(); const tk = setInterval(() => { if (!$('netCard')) return clearInterval(tk); paintNet(); }, 1000);
-      m.append(summary(spend), link('Send it again', () => sendJob(jb), 'netSend'), link('Send it by QR code instead', () => via('qr'), 'toQr'),
+      m.append(summary(spend), link('Send it again', () => sendJob(jb), 'netSend'), link('Send it by QR code instead', () => via('qr'), 'toQr'), link('Log', openLog, 'netLog'),
         link('Scan the computer\'s answer', () => openScanner({ title: 'The computer\'s answer', hint: 'Hold the camera on the small code the computer shows.', done: b => takeAnswer(b) }), 'scanPcAnswer'), here, away);
       return;
     }
@@ -1032,7 +1034,7 @@ function pagePc(m) {
   const ans = el('div', 'qr'); ans.id = 'pcAns'; ans.hidden = true;
   const facts = el('div', 'pcfacts'); facts.id = 'pcFacts'; facts.hidden = true;
   const more = link('Payment details', () => { facts.hidden = !facts.hidden; }, 'pcMore');
-  const foot = el('div', 'links'); foot.append(more, link('Stop', pcStop, 'pcStop'), link('Clear', pcClear, 'pcClear'));
+  const foot = el('div', 'links'); foot.append(more, link('Stop', pcStop, 'pcStop'), link('Clear', pcClear, 'pcClear'), link('Log', openLog, 'pcLog'));
   st.append(art, title, line, eta, mt, msg('pcMsg'), ans, msg('pcNetMsg'), msg('pcGpuMsg'), facts, btn('Search', pcGo, 'pcGo'),
     alt(btn('Scan a phone\'s job', () => openScanner({ title: 'The phone\'s search job', hint: 'On the phone: the vault, Search on my computer. Hold its moving code to the camera.', done: b => { if (pcSetJob(b)) closeScanner(); } }), 'pcScanJob')), foot);
   now_.append(inbox, st);
@@ -1093,22 +1095,27 @@ function pcGo() {
   pcView = { phase: 'searching', text: '', f: 0, ans: null, note: null, t0: pr.t0, tries: 0, rate: 0, gpu: null, nostr: keep.nostr || null, acceptedUntil: keep.nostr ? Date.now() + 1800 : 0 };
   if (pcView.acceptedUntil) setTimeout(pcPaint, 1850);
   const h = runSearch(L, pcJob.fvpl, pcJob.sp, gpuOn(), {
-    note: (c, t) => { pcView.note = [c, t]; pcPaint(); },
+    note: (c, t) => { lg('  search: ' + t); pcView.note = [c, t]; pcPaint(); },
     progress: (t, label) => { const l = pr.line(t, label); pcView.f = l.f; pcView.tries = t; pcView.gpu = !!label.gpu; pcView.rate = t / Math.max((performance.now() - pr.t0) / 1000, 0.001); pcPaint();
       if (performance.now() - pr.t0 > 3000) pcStatus({ state: 'searching', tries: t, rate: Math.round(t / ((performance.now() - pr.t0) / 1000)), expected: expectOf(L), engine: label.gpu ? 'gpu' : 'cpu', text: l.text }); },
     found: (d, label) => { pcRun = null; const sp = pcJob.sp; sp.seq = d.seq; sp.locktime = d.lt; const ans = answerBytes(sp, d.sol);
+      lg('  search: found ' + label.text + ' after ' + took((performance.now() - pr.t0) / 1000));
       if (pcView.gpu == null) pcView.gpu = !!label.gpu;
       pcView.ans = ans; pcView.cls = 'good'; pcView.text = 'Found ' + label.text + ' after ' + took((performance.now() - pr.t0) / 1000) + '.' + (pcFrom ? '' : ' The phone scans this answer.'); pcLog('found'); pcPaint(); pcAnswered(ans); },
-    failed: t => { pcRun = null; pcView.phase = 'failed'; pcView.text = t; pcView.cls = 'bad'; pcLog('failed'); pcPaint(); pcStopped(t); } });
-  pcRun = { stop: () => h.stop() }; pcPaint();
+    failed: t => { lg('  search: failed: ' + t); pcRun = null; pcView.phase = 'failed'; pcView.text = t; pcView.cls = 'bad'; pcLog('failed'); pcPaint(); pcStopped(t); } });
+  lg('  search: started for vault ' + L.index + ', level ' + L.bits + ' ' + lockName(L) + (pcFrom ? ', job ' + pcFrom.id : ', scanned or started here')); pcRun = { stop: () => h.stop() }; pcPaint();
 }
-function pcStop() { if (pcRun) pcRun.stop(); pcRun = null; const back = pcFrom ? { from: pcFrom.from, id: pcFrom.id } : null;
+function pcStop() { lg('  Stop pressed' + (pcFrom ? ' on job ' + pcFrom.id : '')); if (pcRun) pcRun.stop(); pcRun = null; const back = pcFrom ? { from: pcFrom.from, id: pcFrom.id } : null;
   if (pcView) { pcView.phase = 'stopped'; pcView.text = back ? 'Stopped on this computer. Search again here, or send it again from the phone.' : 'Stopped on this computer.'; pcView.cls = ''; pcLog('stopped'); pcView.back = back; }   // back: whose job it was, so Search again answers that phone
   pcPaint(); pcStopped('The search was stopped on the computer.'); }
 
 /* ---- the Nostr link: each page its own random key (in this browser). Rumor kind 8333, sealed and gift-wrapped
    to the other page (NIP-59, NIP-44): {type: job | status | answer | error, v: 1, id, ...}. The phone listens only
    to the computer it linked, for the job it sent; the computer searches unasked only for phones it was told to link. */
+/* The link log (11 Dec 2026): every step of the Nostr link on this page, with the reason whenever a message is
+   dropped, so a job that does not arrive can be traced. Job ids, short link codes and relay names only. */
+const LOG = [];
+function lg(t) { LOG.push(new Date().toTimeString().slice(0, 8) + '  ' + t); if (LOG.length > 400) LOG.shift(); const b = $('logBox'); if (b && !$('settings').hidden) { b.value = LOG.join('\n'); b.scrollTop = b.scrollHeight; } }
 const NT = window.NostrTools, LINKKEY = 'favilla-vault-link-v1', RUMOR = 8333;
 let link_ = { sk: null, pc: null, phones: [], relays: ['wss://nos.lol', 'wss://relay.damus.io', 'wss://relay.primal.net'], auto: true, anyone: true, done: [], pending: null };
 try { const s = JSON.parse(localStorage.getItem(LINKKEY) || 'null'); if (s && typeof s === 'object') link_ = { ...link_, ...s }; } catch (e) {}
@@ -1128,18 +1135,21 @@ const getPool = () => pool || (pool = new NT.SimplePool({ enableReconnect: true,
 async function sendTo(pub, m) {
   const ev = NT.nip59.wrapEvent({ kind: RUMOR, content: JSON.stringify(m), tags: [['t', 'favilla-vault-search']] }, mySk(), pub);
   const res = await Promise.allSettled(getPool().publish(link_.relays, ev)); const n = res.filter(r => r.status === 'fulfilled').length;
+  lg(`sent ${m.type}${m.state ? ' (' + m.state + ')' : ''} ${m.id} to ${shortNpub(pub)}: ` + res.map((r, i) => link_.relays[i].replace(/^wss?:\/\//, '') + (r.status === 'fulfilled' ? ' ok' : ' FAILED (' + String(r.reason && r.reason.message || r.reason).slice(0, 60) + ')')).join(', '));
   if (!n) throw new Error('no relay took it'); return n;
 }
 const seen = new Set();
 function unlisten() { if (sub) { const s = sub; sub = null; subKey = ''; s.closing = true; s.close(); } }
 function listen() {
   if (!NT) return; const k = link_.sk + '|' + link_.relays.join(','); if (sub && subKey === k) return; unlisten(); subKey = k;
+  lg(`listening as ${shortNpub(myPub())} on ${link_.relays.map(r => r.replace(/^wss?:\/\//, '')).join(', ')}`);
   const s = sub = getPool().subscribeMany(link_.relays, { kinds: [1059], '#p': [myPub()], since: now() - 2 * 86400 - 3600 }, {
-  onclose() { if (s.closing || sub !== s) return; sub = null; subKey = ''; setTimeout(listen, 5000); },   // every relay dropped: again in 5 s
+  onclose(why) { if (s.closing || sub !== s) return; lg('every relay closed the link (' + (Array.isArray(why) ? why : [why]).map(x => typeof x === 'string' ? x : (x && x.message) || 'closed').join('; ').slice(0, 120) + '): listening again in 5 s'); sub = null; subKey = ''; setTimeout(listen, 5000); },   // every relay dropped: again in 5 s
   onevent(ev) {
-    let r; try { r = NT.nip59.unwrapEvent(ev, mySk()); } catch (e) { return; }
+    let r; try { r = NT.nip59.unwrapEvent(ev, mySk()); } catch (e) { lg('a message for this page did not open (not sealed to this link code)'); return; }
     if (r.kind !== RUMOR || seen.has(r.id)) return; seen.add(r.id);
     let m; try { m = JSON.parse(r.content); } catch (e) { return; } if (!m || typeof m.type !== 'string' || typeof m.id !== 'string') return;
+    lg(`got ${m.type}${m.state ? ' (' + m.state + ')' : ''} ${m.id} from ${shortNpub(r.pubkey)}, made ${Math.max(0, now() - r.created_at)} s ago`);
     if (m.type === 'job') pcGotJob(m, r.pubkey, r.created_at); else if (m.type === 'cancel') pcCancel(m.id, r.pubkey); else phoneGot(m, r.pubkey); } });
 }
 /* The computer is told to drop a job the phone no longer wants (thrown away, sent again, or answered by QR). */
@@ -1148,13 +1158,13 @@ function cancelPending() { const pd = link_.pending; link_.pending = null; saveL
 async function sendJob(jb) {
   if (link_.pending && link_.pending.vault === key()) cancelPending();
   const id = hex(crypto.getRandomValues(new Uint8Array(8)));
-  link_.pending = { id, at: now(), vault: key(), pc: link_.pc }; saveLink(); listen(); setMsg($('netMsg'), '', ''); paintNet();
+  lg('sending job ' + id + ' for vault ' + key() + ' to ' + shortNpub(link_.pc)); link_.pending = { id, at: now(), vault: key(), pc: link_.pc }; saveLink(); listen(); setMsg($('netMsg'), '', ''); paintNet();
   try { const n = await sendTo(link_.pc, { type: 'job', v: 1, id, job: hex(jb), t: Date.now() }); if (link_.pending && link_.pending.id === id) { link_.pending.sent = n; link_.pending.at = now(); saveLink(); } }
-  catch (e) { if (link_.pending && link_.pending.id === id) { link_.pending.sendError = 'Not sent: ' + e.message + '. Send it again, or by QR code.'; saveLink(); } }
+  catch (e) { lg('  job ' + id + ' NOT sent: ' + e.message); if (link_.pending && link_.pending.id === id) { link_.pending.sendError = 'Not sent: ' + e.message + '. Send it again, or by QR code.'; saveLink(); } }
   paintNet();
 }
 function phoneGot(m, from) {
-  const pd = link_.pending; if (!pd || m.id !== pd.id || from !== pd.pc) return;
+  const pd = link_.pending; if (!pd || m.id !== pd.id || from !== pd.pc) { lg(`  not taken: ` + (!pd ? 'this phone is waiting for no job' : m.id !== pd.id ? 'it is for another job (waiting for ' + pd.id + ')' : 'it is not from the linked computer')); return; }
   if (key() !== pd.vault) { if (!store.vaults[pd.vault]) return; openVault(pd.vault); }
   const job = store.jobs[pd.vault]; if (!job || store.spends[pd.vault]) return;
   spend = spendOf(job.spend); const out = $('netMsg');
@@ -1191,7 +1201,7 @@ const pcInboxItems = [];
    same vault, its id is kept, so the relays sending it again (on every reopen) start nothing. */
 function markDone(id) { if (!link_.done.includes(id)) link_.done.push(id); if (link_.done.length > 300) link_.done = link_.done.slice(-300); saveLink(); }
 function pcDrop(id, why) {
-  markDone(id);
+  lg('  job ' + id + ' dropped: ' + why); markDone(id);
   for (let i = pcQueue.length - 1; i >= 0; i--) if (pcQueue[i].m.id === id) pcQueue.splice(i, 1);
   const bi = pcInboxItems.findIndex(b => b.dataset.job === id); if (bi >= 0) { pcInboxItems[bi].remove(); pcInboxItems.splice(bi, 1); }
   if (pcFrom && pcFrom.id === id) { if (pcRun) pcRun.stop(); pcRun = null; pcFrom = null; pcView = { ...(pcView || {}), phase: 'stopped', text: why, f: 0, ans: null, cls: '' }; pcLog('cancelled'); pcView.nostr = null; pcPaint(); setTimeout(pcNext, 500); }
@@ -1202,16 +1212,17 @@ function pcCancel(id, from) {
 }
 const pcLatest = new Map();
 function pcGotJob(m, from, at) {
-  if (at < now() - 7200 || link_.done.includes(m.id) || typeof m.job !== 'string') return;
+  if (at < now() - 7200 || link_.done.includes(m.id) || typeof m.job !== 'string') { lg('  job ' + m.id + ' not taken: ' + (at < now() - 7200 ? 'made more than 2 hours ago (check both clocks)' : typeof m.job !== 'string' ? 'no job in it' : 'already finished, stopped or cancelled here')); return; }
   // the newest job from a phone for a vault replaces its older ones (the relays can hand them over in any order)
   const vk = from + ':' + m.job.slice(14, 14 + 2 * (parseInt(m.job.slice(12, 14) + m.job.slice(10, 12), 16) || 0)), cur = pcLatest.get(vk);
   const ms = Number.isSafeInteger(m.t) && Math.abs(m.t / 1000 - at) < 600 ? m.t : at * 1000;
-  if (cur && cur.id !== m.id) { if (cur.at > ms || (cur.at === ms && cur.id > m.id)) return markDone(m.id); pcDrop(cur.id, 'A newer job for this vault came from the phone.'); }
+  if (cur && cur.id !== m.id) { if (cur.at > ms || (cur.at === ms && cur.id > m.id)) { lg(`  job ${m.id} not taken: older than job ${cur.id} for the same vault (${Math.round((cur.at - ms) / 1000)} s older by the phone's clock)`); return markDone(m.id); } pcDrop(cur.id, 'A newer job for this vault came from the phone.'); }
   pcLatest.set(vk, { id: m.id, at: ms });
-  let job; try { job = readJob(unhex(m.job)); } catch (e) { sendTo(from, { type: 'error', v: 1, id: m.id, text: 'The computer could not read the job: ' + e.message }).catch(() => {}); return; }
+  let job; try { job = readJob(unhex(m.job)); } catch (e) { lg('  job ' + m.id + ' could not be read: ' + e.message); sendTo(from, { type: 'error', v: 1, id: m.id, text: 'The computer could not read the job: ' + e.message }).catch(() => {}); return; }
   if (link_.auto !== false && (link_.phones.includes(from) || link_.anyone !== false)) {
     if (!link_.phones.includes(from)) { link_.phones.push(from); saveLink(); if (screen === 'pc') render(); }
-    pcQueue.push({ m, from }); return pcNext(); }
+    lg('  job ' + m.id + ' queued'); pcQueue.push({ m, from }); return pcNext(); }
+  lg('  job ' + m.id + ' waits for a click here: ' + (link_.auto === false ? '"Search when a job arrives" is off' : 'the phone is not linked and "Accept any phone" is off'));
   const box = card(); box.dataset.job = m.id; box._from = from; box.style.border = '1px solid var(--brass)';
   box.append(strong(`A phone sent a search job: Vault ${job.lock.index}, level ${job.lock.bits} ${lockName(job.lock)}, ${sats(job.sp.amount)}`), small('The phone is ' + shortNpub(from) + (link_.phones.includes(from) ? '.' : '. It is not linked yet: check the phone shows the same code.')));
   const go = trust => { const i = pcInboxItems.indexOf(box); if (i < 0) return; pcInboxItems.splice(i, 1); if (trust && !link_.phones.includes(from)) { link_.phones.push(from); saveLink(); } pcQueue.push({ m, from }); if (screen === 'pc') render(); pcNext(); };
@@ -1220,7 +1231,9 @@ function pcGotJob(m, from, at) {
   pcInboxItems.push(box); if (screen !== 'pc' || pcTab) { screen = 'pc'; pcTab = 0; render(); } else $('pcInbox').append(box);
 }
 function pcNext() {
-  if (pcRun || pcFrom || !pcQueue.length) return; const { m, from } = pcQueue.shift(); if (link_.done.includes(m.id)) return pcNext();
+  if (pcRun || pcFrom || !pcQueue.length) { if (pcQueue.length) lg(`  ${pcQueue.length} job(s) wait: ` + (pcRun ? 'a search is running' : 'job ' + pcFrom.id + ' is still open')); return; }
+  const { m, from } = pcQueue.shift(); if (link_.done.includes(m.id)) { lg('  job ' + m.id + ' skipped: already finished, stopped or cancelled'); return pcNext(); }
+  lg('  starting job ' + m.id);
   if (screen !== 'pc' || pcTab) { screen = 'pc'; pcTab = 0; render(); }
   try { pcJob = readJob(unhex(m.job)); } catch (e) { return pcNext(); }
   pcFrom = { from, id: m.id, sent: 0 }; pcTab = 0; pcView = { phase: 'ready', nostr: from, text: '', f: 0, ans: null, note: null };
@@ -1393,7 +1406,10 @@ function showLinkSet() {
   c.append(m, small('This phone is ' + shortNpub(myPub()) + '.'));
 }
 $('helpBtn').onclick = () => { showHelp = !showHelp; render(); };
-$('settingsBtn').onclick = () => { qrShow(); $('relayList').value = link_.relays.join('\n'); setMsg($('relayMsg'), '', ''); showLinkSet(); $('settings').hidden = false; };
+function openLog() { $('settingsBtn').click(); $('logCard').scrollIntoView(); }
+$('logCopy').onclick = () => copy(LOG.join('\n'), 'Log copied');
+$('logClear').onclick = () => { LOG.length = 0; $('logBox').value = ''; };
+$('settingsBtn').onclick = () => { $('logBox').value = LOG.join('\n'); qrShow(); $('relayList').value = link_.relays.join('\n'); setMsg($('relayMsg'), '', ''); showLinkSet(); $('settings').hidden = false; };
 $('settingsClose').onclick = () => { $('settings').hidden = true; clearInterval($('qrDemo')._qrT); if (qrDirty && document.querySelector('main .qr img')) render(); qrDirty = false; };
 /* Settings > Moving codes: two sliders and a sample code that moves as set */
 let qrDirty = false;
