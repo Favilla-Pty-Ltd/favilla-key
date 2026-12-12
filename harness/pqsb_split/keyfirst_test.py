@@ -220,9 +220,12 @@ for k in range(150):
     if c >= 1 << 51: continue
     want = phone.zero_risk(z1, z0, e, c); hits += want; cases.append((z0, z1, e, c, int(want)))
     if zero_key(z0, z1, e, c) != int(want): agree = False
+web = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'web')
+core = write('core_node.js', open(os.path.join(web, 'bw.js'), 'rb').read() + open(os.path.join(web, 'core.js'), 'rb').read())   # as web/build.sh makes it
 js = subprocess.run(['node', '-e', 'const C=require(process.argv[1]);const r=JSON.parse(process.argv[2]).map(([a,b,e,c])=>C.zeroRisk(BigInt(b),BigInt(a),e,BigInt(c))?1:0);console.log(r.join(""))',
-                     os.path.join(os.path.dirname(os.path.abspath(__file__)), 'web', 'core_node.js'), json.dumps([[str(a), str(b), e, str(c)] for a, b, e, c, _ in cases])], capture_output=True, text=True).stdout.strip()
-if js != ''.join(str(w) for *_, w in cases): agree = False
+                     core, json.dumps([[str(a), str(b), e, str(c)] for a, b, e, c, _ in cases])], capture_output=True, text=True).stdout.strip()
+if shutil.which('node') is None: print('  (node is not installed: the page\'s copy is checked by the page tests)')
+elif js != ''.join(str(w) for *_, w in cases): agree = False
 check(agree and hits >= 25, f'an interval holding a secret whose opening key would be zero: the KEY, the phone model and the page agree ({hits} found)')
 
 print(f'\n{fails} FAILED' if fails else '\nKEYFIRST PASSED')
