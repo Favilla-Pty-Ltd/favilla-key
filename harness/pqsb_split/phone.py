@@ -257,6 +257,15 @@ def coarse_test(d, e, c, D):
     return -1
 
 
+def zero_risk(z1, z0, e, c):
+    """1 if the coarse interval holds a secret for which an opening key would be zero (review on PQSB issue 7):
+    s = 2 e z1 (key A) or s = -2 e z0 (key B), mod n. The KEY treats such a position as undecided, so the phone
+    leaves it out too: every answer depends only on the coarse values and the request."""
+    lo = c << P; hi = lo + (1 << P) - 1
+    sa, sb = (2 * e * z1) % N, (-2 * e * z0) % N
+    return lo <= sa <= hi or lo <= sb <= hi
+
+
 def candidates(lock, d, D):
     """[(entry, e)] that pass on coarse values alone at a position with this d."""
     a, L = bounds(D)
@@ -429,7 +438,8 @@ class Spend:
                 if candidates(lock, 2 * (z0 - z1) % N, lock.D[f]):
                     self.locktime = lt
                     z = self.digests()
-                    cand = [candidates(lock, 2 * (z[i + 1] - z[i]) % N, lock.D[i]) for i in range(lock.h)]
+                    cand = [[x for x in candidates(lock, 2 * (z[i + 1] - z[i]) % N, lock.D[i])
+                             if not zero_risk(z[i] % N, z[i + 1] % N, x[1], lock.coarse[x[0]])] for i in range(lock.h)]
                     if all(cand):
                         if lock.tagged:
                             got = tag_assign(cand)

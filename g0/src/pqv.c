@@ -382,6 +382,17 @@ int pqv_coarse_test(const uint8_t d[32], int e, const uint8_t coarse[7], uint8_t
     return (apart1 && apart2) ? 0 : -1;
 }
 
+int pqv_coarse_zero(const uint8_t z0[32], const uint8_t z1[32], int e, const uint8_t coarse[7]) {
+    uint8_t c[32] = {0}, slo[32], shi[32], w[32], sa[32], sb[32];
+    memcpy(c + 25, coarse, 7);
+    u_shl(slo, c, PQV_P);
+    u_set_pow2(w, PQV_P); { uint8_t one[32] = {0}; one[31] = 1; u_sub(w, w, one); }
+    u_add(shi, slo, w);
+    m_add(sa, z1, z1); if (e == -1) m_neg(sa, sa);                    /* key A zero: e s / 2 = z1 */
+    m_add(sb, z0, z0); if (e == 1) m_neg(sb, sb);                     /* key B zero: e s / 2 = -z0 */
+    return (u_cmp(sa, slo) >= 0 && u_cmp(sa, shi) <= 0) || (u_cmp(sb, slo) >= 0 && u_cmp(sb, shi) <= 0);
+}
+
 /* u = min(t, n - t) for t = d + e s; 1 if a <= u <= L. */
 static int exact_test(const uint8_t d[32], int e, const uint8_t s[32], uint8_t D, uint8_t u[32]) {
     uint8_t t[32], nt[32], a[32], L[32];
@@ -588,22 +599,38 @@ uint64_t pqv_room(uint8_t level) {              /* ceil(6 * expected tries), as 
     if (level & PQV_TAGS) switch (level & 0x7F) { case 64: return 16903ull; case 72: return 4327081ull; case 80: return 1107732586ull; case 88: return 283579541914ull; }
     return (uint64_t)PQV_LT_COUNT;              /* the test layout: one whole sequence */
 }
-void pqv_nonce(const pqv_lock_t *L, const uint8_t outs_hash[32], uint8_t nonce[32]) {
+void pqv_appr_hash(const uint8_t *outs, size_t outs_len, const uint8_t prev[32], uint32_t vout, uint64_t amount, uint8_t h[32]) {
+    sha256_ctx c; uint8_t b[12];
+    sha256_init(&c); sha256_update(&c, outs, outs_len); sha256_update(&c, prev, 32);
+    put32le(b, vout); put64le(b + 4, amount); sha256_update(&c, b, 12);
+    sha256_final(&c, h);
+}
+void pqv_nonce(const pqv_lock_t *L, const uint8_t appr_hash[32], uint8_t nonce[32]) {
     uint8_t msg[4 + 32 + 32], h[64];
-    memcpy(msg, "FVNR", 4); memcpy(msg + 4, L->program, 32); memcpy(msg + 36, outs_hash, 32);
+    memcpy(msg, "FVN2", 4); memcpy(msg + 4, L->program, 32); memcpy(msg + 36, appr_hash, 32);   /* FVN2: the hash names the coin */
     hmac_sha512(L->nkey, 32, msg, sizeof msg, h);
     memcpy(nonce, h, 32); memset(h, 0, sizeof h);
 }
-int pqv_strong_check(const pqv_lock_t *L, const uint8_t *req, size_t req_len, uint8_t outs_hash[32]) {
-    req_t r; int rc;
+static int strong_req(const pqv_lock_t *L, const uint8_t *req, size_t req_len, req_t *r, uint8_t appr_hash[32]) {
+    int rc;
     if (!L->strong) return PQV_E_ARG;
-    if ((rc = parse_req(L, req, req_len, &r)) != PQV_OK) return rc;
+    if ((rc = parse_req(L, req, req_len, r)) != PQV_OK) return rc;
+    const int last = r->n_out - 1;
+    if (last < 1 || r->spk_len[last] != 34 || r->spk[last][0] != 0x6a || r->spk[last][1] != 0x20) return PQV_E_NONCE;
+    uint8_t ob[PQV_MAX_OUT * 43]; size_t k = 0;
+    for (int i = 0; i < last; i++) { put64le(ob + k, r->value[i]); k += 8; ob[k++] = r->spk_len[i]; memcpy(ob + k, r->spk[i], r->spk_len[i]); k += r->spk_len[i]; }
+    pqv_appr_hash(ob, k, r->prev, r->vout, r->amount, appr_hash);
+    return PQV_OK;
+}
+int pqv_strong_hash(const pqv_lock_t *L, const uint8_t *req, size_t req_len, uint8_t appr_hash[32]) {
+    req_t r; return strong_req(L, req, req_len, &r, appr_hash);
+}
+int pqv_strong_check(const pqv_lock_t *L, const uint8_t *req, size_t req_len, const uint8_t appr_hash[32]) {
+    req_t r; uint8_t h[32], nonce[32]; int rc;
+    if ((rc = strong_req(L, req, req_len, &r, h)) != PQV_OK) return rc;
+    if (memcmp(h, appr_hash, 32)) return PQV_E_APPROVAL;            /* not the payment the caller looked up */
+    pqv_nonce(L, h, nonce);
     const int last = r.n_out - 1;
-    if (last < 1 || r.spk_len[last] != 34 || r.spk[last][0] != 0x6a || r.spk[last][1] != 0x20) return PQV_E_NONCE;
-    uint8_t ob[PQV_MAX_OUT * 43], nonce[32]; size_t k = 0;
-    for (int i = 0; i < last; i++) { put64le(ob + k, r.value[i]); k += 8; ob[k++] = r.spk_len[i]; memcpy(ob + k, r.spk[i], r.spk_len[i]); k += r.spk_len[i]; }
-    sha256(ob, k, outs_hash);
-    pqv_nonce(L, outs_hash, nonce);
     if (memcmp(nonce, r.spk[last] + 2, 32)) return PQV_E_NONCE;
     const uint64_t at = (uint64_t)((r.seq & 0x7FFFFFFFu) - 1u) * PQV_LT_COUNT + (r.locktime - PQV_LT_START);
     if ((r.seq & 0x7FFFFFFFu) < 1u || at >= pqv_room(L->level)) return PQV_E_ROOM;
@@ -649,7 +676,7 @@ int pqv_spend(const secp256k1_context *ctx, const pqv_lock_t *L, const uint8_t *
         memcpy(z1, z[i], 32); memcpy(z0, z[i + 1], 32); u_reduce(z0); u_reduce(z1);
         m_sub(df, z0, z1); m_add(d[i], df, df);
         pqv_coarse(L->s[r.ent[i]], co);
-        if (pqv_coarse_test(d[i], r.e[i], co, L->D[i]) != 1) return PQV_E_UNDECIDED;
+        if (pqv_coarse_test(d[i], r.e[i], co, L->D[i]) != 1 || pqv_coarse_zero(z0, z1, r.e[i], co)) return PQV_E_UNDECIDED;
     }
     pqv_stage = 6;
     uint8_t idx[PQV_H_MAX], tags[PQV_K];

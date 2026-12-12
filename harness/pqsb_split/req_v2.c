@@ -14,7 +14,7 @@ int main(int argc, char **argv) {
         printf("result %d\n", r);
         if (r == PQVR_OK) {
             printf("level %u index %u fee %llu change %u\n", o.level, (unsigned)o.index, (unsigned long long)(o.amount - o.pay - o.change_amount), o.change);
-            f = fopen(argv[3], "wb"); if (!f) return 2; fwrite(b + 10, 1, 32, f); fwrite(b + 87, 1, body - 87, f); fclose(f);
+            f = fopen(argv[3], "wb"); if (!f) return 2; fwrite(b + 10, 1, 32, f); fwrite(b + 42, 1, 44, f); fwrite(b + 87, 1, body - 87, f);   /* program, the coin, the payment */ fclose(f);
         }
         return 0;
     }

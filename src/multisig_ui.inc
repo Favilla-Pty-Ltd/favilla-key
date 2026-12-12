@@ -788,7 +788,7 @@ static const char* pqvRcText(uint8_t rc) {
     case 0x89: return "Found outside the room";       // the strong option (10 Dec 2026)
     case 0x8A: return "Not the approved number";
     case 0x8B: return "Payment not approved first";
-    case 0xC4: return "3 payments approved already";
+    case 0xC4: return "Another payment approved";   // one approval a vault (12 Dec 2026)
     case 0xC2: return "Vault records full";
     case 0xC3: return "Record write failed";
     default:   return "Vault not opened";
@@ -1018,10 +1018,12 @@ static void btcVaultApproveMsg(const uint8_t* msg, size_t m) {
   approvalBody[0] = 0;
   if (!go) { dispError("Cancelled"); delay(800); return; }
 
-  // the G0's APPROVE request: the program, then the recipient and the change exactly as the phone sent them
-  uint8_t ap[32 + 43 + 1 + 8 + 35]; size_t al = 32;
-  if (body < 87 || body - 87 > sizeof ap - 32) { dispError("Not a payment to approve"); errorPause(); return; }
-  memcpy(ap, pay + 10, 32); memcpy(ap + 32, pay + 87, body - 87); al += body - 87;
+  // the G0's APPROVE request: the program, the coin (prev txid, vout, amount: proven above from the deposit), then
+  // the recipient and the change exactly as the phone sent them. The coin is in the approval (12 Dec 2026, review on
+  // PQSB issue 7): the nonce names this deposit and no other.
+  uint8_t ap[32 + 44 + 43 + 1 + 8 + 35]; size_t al = 32 + 44;
+  if (body < 87 || body - 87 > sizeof ap - al) { dispError("Not a payment to approve"); errorPause(); return; }
+  memcpy(ap, pay + 10, 32); memcpy(ap + 32, pay + 42, 44); memcpy(ap + al, pay + 87, body - 87); al += body - 87;
   uint8_t pkt[G0_SEED_IN_LEN] = {0}; uint8_t kind = 0;
   if (pqvSpendPin(pkt, &kind, "APPROVING", "APPROVED") != 1) return;
   static PS_ARRAY(uint8_t, got, 3200);

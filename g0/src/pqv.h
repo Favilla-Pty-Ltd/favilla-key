@@ -118,11 +118,18 @@ int pqv_derive(const secp256k1_context *ctx, const uint8_t seed[64], uint32_t in
  * nonce key (pqv_nonce: unpredictable without the seed, the same for the same payment), and the spend must carry
  * that nonce as its last output (value 0, 6a 20 nonce) and be found inside the room for the nonce. */
 int pqv_derive_kind(const secp256k1_context *ctx, const uint8_t seed[64], uint32_t index, uint8_t level, int strong, pqv_lock_t *L);
-void pqv_nonce(const pqv_lock_t *L, const uint8_t outs_hash[32], uint8_t nonce[32]);
-/* A spend request of a strong vault: PQV_OK and the hash of its approved outputs (all but the last), or
- * PQV_E_NONCE (the last output is not this payment's nonce) or PQV_E_ROOM (found outside the room). The caller
- * matches the hash to its record of the approval. */
-int pqv_strong_check(const pqv_lock_t *L, const uint8_t *req, size_t req_len, uint8_t outs_hash[32]);
+void pqv_nonce(const pqv_lock_t *L, const uint8_t appr_hash[32], uint8_t nonce[32]);
+/* The approval hash (12 Dec 2026, review on PQSB issue 7): SHA-256 of the approved outputs (each as value u64 |
+ * spk_len | spk) then the coin they spend (prev txid 32 as in the request | vout u32 LE | amount u64 LE). The nonce
+ * and the approval record both depend on the coin, so an approval names one deposit. */
+void pqv_appr_hash(const uint8_t *outs, size_t outs_len, const uint8_t prev[32], uint32_t vout, uint64_t amount, uint8_t h[32]);
+/* A spend request of a strong vault, in two steps so the keyed nonce is only ever worked out for a payment that
+ * was approved (review on PQSB issue 7): pqv_strong_hash reads the request and gives its approval hash (the
+ * outputs but the last, and the coin) with no secret used, PQV_E_NONCE if the last output is not a nonce output;
+ * the caller looks the hash up among its approvals; only then pqv_strong_check compares the nonce
+ * (PQV_E_NONCE) and the room (PQV_E_ROOM). */
+int pqv_strong_hash(const pqv_lock_t *L, const uint8_t *req, size_t req_len, uint8_t appr_hash[32]);
+int pqv_strong_check(const pqv_lock_t *L, const uint8_t *req, size_t req_len, const uint8_t appr_hash[32]);
 /* How many nonces the room holds at a level (6 times the expected tries; the test layout: one sequence). */
 uint64_t pqv_room(uint8_t level);
 
@@ -134,6 +141,10 @@ size_t pqv_export(const pqv_lock_t *L, uint8_t *out, size_t cap);
 /* The predicate on coarse values: 1 every value in the coarse interval passes, 0 none does, -1 undecided.
  * d = 2 (z0 - z1) mod n, e = +1 or -1, D the position's length (55 to 59). */
 int pqv_coarse_test(const uint8_t d[32], int e, const uint8_t coarse[7], uint8_t D);
+/* 1 if the coarse interval holds a secret for which an opening key would be zero (12 Dec 2026, review on PQSB
+ * issue 7): s = 2 e z1 (key A) or s = -2 e z0 (key B), mod n. Such a position is treated as undecided, so every
+ * answer depends only on the coarse values and the request. z0, z1 reduced mod n. */
+int pqv_coarse_zero(const uint8_t z0[32], const uint8_t z1[32], int e, const uint8_t coarse[7]);
 
 /* The coarse value of a secret: s >> 204, 7 bytes big-endian. */
 void pqv_coarse(const uint8_t s[32], uint8_t out[7]);

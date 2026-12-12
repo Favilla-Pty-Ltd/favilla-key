@@ -351,6 +351,12 @@ function coarseTest(d, e, c, D) {
   if ((thi < a || tlo > L) && (thi < N - L || tlo > N - a)) return 0;
   return -1;
 }
+// 1 if the coarse interval holds a secret for which an opening key would be zero: s = 2 e z1 (key A) or s = -2 e z0
+// (key B), mod n (review on PQSB issue 7). The KEY treats such a position as undecided, so the phone leaves it out too.
+function zeroRisk(z1, z0, e, c) {
+  const lo = c << P, hi = lo + (1n << P) - 1n, E = BigInt(e), sa = mod(2n * E * z1), sb = mod(-2n * E * z0);
+  return (sa >= lo && sa <= hi) || (sb >= lo && sb <= hi);
+}
 function candidates(lock, d, D) {
   const o = []; for (let j = 0; j < lock.n; j++) for (const e of [1, -1]) if (coarseTest(d, e, lock.coarse[j], D) === 1) o.push([j, e]);
   return o;
@@ -396,7 +402,10 @@ function headOf(sp, at, seq) {
 function digests(sp) { const end = cat(u32le(sp.locktime), u32le(1)); return sp.lock.codes.map(at => toBig(sha256d(cat(headOf(sp, at, sp.seq), end)))); }
 function exactCheck(sp) {                 // all positions on coarse values, then the pins or the tags: a solution or null
   const z = digests(sp), lock = sp.lock, cand = [];
-  for (let i = 0; i < lock.h; i++) { const c = candidates(lock, mod(2n * (z[i + 1] - z[i])), lock.D[i]); if (!c.length) return null; cand.push(c); }
+  for (let i = 0; i < lock.h; i++) {
+    const c = candidates(lock, mod(2n * (z[i + 1] - z[i])), lock.D[i]).filter(([j, e]) => !zeroRisk(mod(z[i]), mod(z[i + 1]), e, lock.coarse[j]));
+    if (!c.length) return null; cand.push(c);
+  }
   return lock.tagged ? tagAssign(cand) : assign(cand);
 }
 /* Fast filter: the top 48 bits of d against widened windows; superset of the exact test. */
@@ -643,4 +652,4 @@ function checkAndBuild(sp, sol, answer) {
   const vsize = Math.ceil((3 * base.length + tx.length) / 4), txid = hex(sha256d(base).reverse());
   return { tx, txid, vsize, problems };
 }
-if (typeof module !== 'undefined') module.exports = { expectedTries, nonceRoom, nonceIndex, nonceAllowed, ROOM, tagSolve, tagRun, tagArrangements, TEV, readTx, slimTx, urParts, UR_KEY_MAX, chooseFragments, bwEncode, crc32, cborBstr, hex, unhex, sha256, sha256d, ripemd160, hash160, segwitAddr, addrToSpk, urEncodeBytes, URCollector, bwDecode, parseLock, makeSpend, search, exactCheck, request, checkAndBuild, digests, filterTable, LT0, LTN, SEQBIT, N, jobBytes, readJob, answerBytes, checkSearchAnswer, opreturn, keyfirstOutputs, approveRequest, parseNonceReply, NONCE_LEN, CHANGE_NONE, CHANGE_VAULT, CHANGE_ADDR };
+if (typeof module !== 'undefined') module.exports = { zeroRisk, expectedTries, nonceRoom, nonceIndex, nonceAllowed, ROOM, tagSolve, tagRun, tagArrangements, TEV, readTx, slimTx, urParts, UR_KEY_MAX, chooseFragments, bwEncode, crc32, cborBstr, hex, unhex, sha256, sha256d, ripemd160, hash160, segwitAddr, addrToSpk, urEncodeBytes, URCollector, bwDecode, parseLock, makeSpend, search, exactCheck, request, checkAndBuild, digests, filterTable, LT0, LTN, SEQBIT, N, jobBytes, readJob, answerBytes, checkSearchAnswer, opreturn, keyfirstOutputs, approveRequest, parseNonceReply, NONCE_LEN, CHANGE_NONE, CHANGE_VAULT, CHANGE_ADDR };

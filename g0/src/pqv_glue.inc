@@ -19,13 +19,15 @@
  *                then the openings FVPW
  *   The strong option (10 Dec 2026, docs/PQSB_SPLIT.md 13), a vault that opens only for a payment approved first:
  *   op 4 EXPORT_STRONG  as op 1, the strong vault of that number (FVPL version 2)
- *   op 3 APPROVE        the request is: program 32 | value u64 | spk_len | spk (the one recipient) | change 1 |
+ *   op 3 APPROVE        the request is: program 32 | prev txid 32 | vout u32 | amount u64 (the coin, proven by the
+ *                       ESP32 from the deposit) | value u64 | spk_len | spk (the one recipient) | change 1 |
  *                       [change amount u64 [| spk_len | spk]]  (change 0 none, 1 into the next strong vault, 2 to that
  *                       script). SEED_IN/ENT_IN. The approval is recorded, then: nonce 32 [| the change vault's FVPL]
+ *                       (12 Dec 2026, review on PQSB issue 7: the coin is in the approval hash and so in the nonce)
  *   op 5 OPEN_STRONG    as op 2 for a strong vault: only a payment that was approved, with its nonce last,
  *                       found inside the room
  *   rc: 0 ok | get_seed's codes (1..9, 0xE0..0xEF) | 0x80 + n for pqv error -n |
- *       0xC1 bad input | 0xC2 record page full | 0xC3 record write failed | 0xC4 three payments already approved
+ *       0xC1 bad input | 0xC2 record page full | 0xC3 record write failed | 0xC4 another payment already approved
  *
  * RECORDS: one 2 KB page at 0x0801D000, below the Emberwill pages, kept clear by
  * this image's size cap (118,784 bytes). "PQVREC01" then 48-byte records:
@@ -33,8 +35,10 @@
  *   A record belongs to (level, number, program): a wallet restored from other words has other programs, so
  *   the old wallet's records do not block it (audit V4). The program is read from the request before the
  *   seed is fetched; a request naming a program that is not the derived lock's is refused by pqv_spend.
- *   "PQA1" | level | 0 0 0 | lock number u32 LE | SHA-256 of an approved payment's outputs 32 | program, first 4:
- *   an approval of a strong vault (three a vault at most; the same payment again uses its record).
+ *   "PQA2" | level | 0 0 0 | lock number u32 LE | approval hash 32 (pqv_appr_hash: outputs and coin) | program, first 4:
+ *   the approval of a strong vault: ONE a vault (12 Dec 2026, review on PQSB issue 7: each approved payment is another
+ *   room of answers); the same payment again uses its record. "PQA1" records (10 Dec, outputs only, up to three a
+ *   vault) are no longer read: their nonces are not this image's, so they can never be opened, and they keep nothing.
  *   "PQR1" records (the first test image: txid, no program) match any program of their (level, number) and
  *   never a request hash (audit F1): those vaults stay refused. Never a second opening, only fewer.
  * written magic last, so a torn write is skipped; never erased once formatted.
@@ -100,7 +104,7 @@ static int pqv_appr_count(uint8_t level, uint32_t index, const uint8_t prog[32],
     *free_slot = -1; *has = 0;
     for (unsigned i = 0; i < PQV_REC_SLOTS; i++, p += PQV_REC_LEN) {
         if (pqv_blank(p, PQV_REC_LEN)) { if (*free_slot < 0) *free_slot = (int)i; continue; }
-        if (memcmp(p, "PQA1", 4)) continue;
+        if (memcmp(p, "PQA2", 4)) continue;
         uint32_t ix = p[8] | (uint32_t)p[9] << 8 | (uint32_t)p[10] << 16 | (uint32_t)p[11] << 24;
         if (p[4] == level && ix == index && !memcmp(p + 44, prog, 4)) { n++; if (!memcmp(p + 12, hash, 32)) *has = 1; }
     }
@@ -116,11 +120,11 @@ static void pqv_page_room(int *blank, int *owed) {
     for (unsigned i = 0; i < PQV_REC_SLOTS; i++) {
         const uint8_t *p = base + i * PQV_REC_LEN;
         if (pqv_blank(p, PQV_REC_LEN)) { (*blank)++; continue; }
-        if (memcmp(p, "PQA1", 4)) continue;
+        if (memcmp(p, "PQA2", 4)) continue;
         int first = 1, opened = 0;
         for (unsigned j = 0; j < PQV_REC_SLOTS; j++) {
             const uint8_t *r = base + j * PQV_REC_LEN;
-            if (j < i && !memcmp(r, "PQA1", 4) && pqv_rec_same(r, p)) first = 0;
+            if (j < i && !memcmp(r, "PQA2", 4) && pqv_rec_same(r, p)) first = 0;
             if (!memcmp(r, "PQR2", 4) && pqv_rec_same(r, p)) opened = 1;
             if (!memcmp(r, "PQR1", 4) && r[4] == p[4] && !memcmp(r + 8, p + 8, 4)) opened = 1;
         }
@@ -153,6 +157,12 @@ static void pqv_out(uint8_t op, uint8_t rc, const uint8_t *p, size_t n) {
 static int do_pqv_approve(uint8_t level, uint32_t index, size_t rl) {
     const uint8_t op = 3, *q = g_pqv_in + 8; size_t k = 32;
     uint8_t outs[2 * 43]; size_t on = 0, sl;
+    if (k + 44 > rl) goto bad;
+    const uint8_t *cprev = q + 32;               /* the coin: prev txid 32 | vout u32 | amount u64 */
+    const uint32_t cvout = q[64] | (uint32_t)q[65] << 8 | (uint32_t)q[66] << 16 | (uint32_t)q[67] << 24;
+    uint64_t camount = 0; for (int i = 7; i >= 0; i--) camount = camount << 8 | q[68 + i];
+    if (!camount) goto bad;
+    k += 44;
     if (k + 9 > rl) goto bad;
     sl = q[k + 8]; if (sl > 34 || k + 9 + sl + 1 > rl) goto bad;
     { int zero = 1; for (int i = 0; i < 8; i++) if (q[k + i]) zero = 0; if (zero) goto bad; }
@@ -182,13 +192,13 @@ static int do_pqv_approve(uint8_t level, uint32_t index, size_t rl) {
     secure_wipe(seed, 64);
     if (rc != PQV_OK) { secure_wipe(&g_pqv_lock, sizeof g_pqv_lock); secure_wipe(nkey, 32); secure_wipe(g_pqv_out, sizeof g_pqv_out); pqv_out(op, (uint8_t)(0x80 - rc), NULL, 0); return 0; }
     uint8_t oh[32]; int has = 0, slot = -1;
-    sha256(outs, on, oh);
+    pqv_appr_hash(outs, on, cprev, cvout, camount, oh);
     const int n = pqv_appr_count(level, index, prog, oh, &has, &slot);
     uint8_t wrc = 0;
     int blank = 0, owed = 0; pqv_page_room(&blank, &owed);
-    /* a first approval needs two records beyond those kept for other vaults (this one, and the opening to come);
-     * another approval of the same vault needs one (its opening is already kept) */
-    if (!has) { if (n >= 3) wrc = 0xC4; else if (slot < 0 || blank - owed < (n ? 1 : 2)) wrc = 0xC2; else if (pqv_rec_write_as("PQA1", slot, level, index, prog, oh) != 0) wrc = 0xC3; }
+    /* one approval a vault: the same payment again is answered from its record; another payment is refused.
+     * An approval needs two records beyond those kept for other vaults (this one, and the opening to come). */
+    if (!has) { if (n >= 1) wrc = 0xC4; else if (slot < 0 || blank - owed < 2) wrc = 0xC2; else if (pqv_rec_write_as("PQA2", slot, level, index, prog, oh) != 0) wrc = 0xC3; }
     if (wrc) { secure_wipe(&g_pqv_lock, sizeof g_pqv_lock); secure_wipe(nkey, 32); secure_wipe(g_pqv_out, sizeof g_pqv_out); pqv_out(op, wrc, NULL, 0); return 0; }
     memcpy(g_pqv_lock.nkey, nkey, 32); memcpy(g_pqv_lock.program, prog, 32);      /* the nonce is the spent vault's, not the change vault's */
     pqv_nonce(&g_pqv_lock, oh, g_pqv_out + 9);
@@ -217,7 +227,7 @@ static int do_pqv(void) {
     uint8_t D[PQV_H_MAX];
     const int strong = op >= 3 && op <= 5;
     if (op < 1 || op > 5 || !pqv_layout(level, D) || (level & 0x7F) == PQV_LEVEL_TEST || rl > PQV_IN_LEN - 8 || ((op == 2 || op == 5) && rl < 42)
-        || (strong && !(level & PQV_TAGS)) || (op == 3 && rl < 32 + 9 + 22 + 1)) {
+        || (strong && !(level & PQV_TAGS)) || (op == 3 && rl < 32 + 44 + 9 + 22 + 1)) {
         pqv_out(op, 0xC1, NULL, 0); return 0;
     }
     if (op == 3) return do_pqv_approve(level, index, rl);
@@ -240,8 +250,11 @@ static int do_pqv(void) {
     if (rc != PQV_OK) { secure_wipe(&g_pqv_lock, sizeof g_pqv_lock); pqv_out(op, (uint8_t)(0x80 - rc), NULL, 0); return 0; }
     if (op == 5) {                              /* a strong vault: only an approved payment, with its nonce, inside the room */
         uint8_t oh[32]; int has = 0, fs = -1;
-        rc = pqv_strong_check(&g_pqv_lock, g_pqv_in + 8, rl, oh);
+        /* the approval is looked up before the nonce is worked out (review on PQSB issue 7): the keyed nonce is
+         * only ever computed for a payment the owner approved, so a refusal never shows anything about it */
+        rc = pqv_strong_hash(&g_pqv_lock, g_pqv_in + 8, rl, oh);
         if (rc == PQV_OK) { pqv_appr_count(level, index, g_pqv_lock.program, oh, &has, &fs); if (!has) rc = PQV_E_APPROVAL; }
+        if (rc == PQV_OK) rc = pqv_strong_check(&g_pqv_lock, g_pqv_in + 8, rl, oh);
         if (rc != PQV_OK) { secure_wipe(&g_pqv_lock, sizeof g_pqv_lock); pqv_out(op, (uint8_t)(0x80 - rc), NULL, 0); return 0; }
     }
     if (op == 1 || op == 4) {

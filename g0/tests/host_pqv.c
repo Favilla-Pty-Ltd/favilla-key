@@ -106,18 +106,26 @@ static int selftest(void) {
 int main(int argc, char **argv) {
     ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
     if (argc >= 2 && !strcmp(argv[1], "selftest")) { int f = selftest(); printf("%s\n", f ? "FAILED" : "selftest passed"); return f != 0; }
+    if (argc == 6 && !strcmp(argv[1], "zero")) {                     /* zero Z0 Z1 E COARSE: 1 if an opening key could be zero in that interval */
+        uint8_t z0[32], z1[32], co[7];
+        if (!unhex(argv[2], z0, 32) || !unhex(argv[3], z1, 32) || !unhex(argv[5], co, 7)) return 2;
+        printf("%d\n", pqv_coarse_zero(z0, z1, atoi(argv[4]), co)); return 0;
+    }
     if (argc < 5) { fprintf(stderr, "usage: see the top of host_pqv.c\n"); return 2; }
     uint8_t seed[64];
     if (!unhex(argv[2], seed, 64)) { fprintf(stderr, "seed: 128 hex digits\n"); return 2; }
     /* PQV_STRONG=1 in the environment: the strong vault of that number (docs/PQSB_SPLIT.md 13) */
     int rc = pqv_derive_kind(ctx, seed, (uint32_t)atoi(argv[3]), (uint8_t)atoi(argv[4]), getenv("PQV_STRONG") != NULL, &L);
     if (rc) { printf("derive %d\n", rc); return 1; }
-    if (!strcmp(argv[1], "nonce") && argc == 7) {                     /* nonce SEED N LEVEL outputs.bin nonce.bin: the nonce of approved outputs */
-        uint8_t o[512], h[32], nn[32]; size_t n = readf(argv[5], o, sizeof o); sha256(o, n, h); pqv_nonce(&L, h, nn); writef(argv[6], nn, 32); return 0;
+    if (!strcmp(argv[1], "nonce") && argc == 8) {                     /* nonce SEED N LEVEL outputs.bin coin.bin nonce.bin: the nonce of a payment */
+        uint8_t o[512], cn[44], h[32], nn[32]; size_t n = readf(argv[5], o, sizeof o);          /* coin: prev 32 | vout u32 | amount u64 */
+        if (readf(argv[6], cn, sizeof cn) != 44) return 2;
+        uint32_t v = cn[32] | (uint32_t)cn[33] << 8 | (uint32_t)cn[34] << 16 | (uint32_t)cn[35] << 24; uint64_t a = 0; for (int i = 7; i >= 0; i--) a = a << 8 | cn[36 + i];
+        pqv_appr_hash(o, n, cn, v, a, h); pqv_nonce(&L, h, nn); writef(argv[7], nn, 32); return 0;
     }
     if (!strcmp(argv[1], "strongcheck") && argc == 6) {                /* the strong checks of a request: result, then the hash of its approved outputs */
         uint8_t req[1024], h[32] = {0}; size_t rl = readf(argv[5], req, sizeof req);
-        rc = pqv_strong_check(&L, req, rl, h); printf("result %d\n", rc); for (int i = 0; i < 32; i++) printf("%02x", h[i]); printf("\n"); return rc != PQV_OK;
+        rc = pqv_strong_hash(&L, req, rl, h); if (rc == PQV_OK) rc = pqv_strong_check(&L, req, rl, h); printf("result %d\n", rc); for (int i = 0; i < 32; i++) printf("%02x", h[i]); printf("\n"); return rc != PQV_OK;
     }
     if (!strcmp(argv[1], "export") && argc == 6) {
         uint8_t o[PQV_EXPORT_MAX]; size_t n = pqv_export(&L, o, sizeof o); writef(argv[5], o, n); return 0;

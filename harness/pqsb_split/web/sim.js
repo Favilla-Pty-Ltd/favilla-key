@@ -3,7 +3,7 @@
    ../sim), so the same words make the same vaults as a KEY. A browser is NOT a signer: the words sit in this
    browser's storage. The page's parts used here: el, card, btn, link, animate, openScanner, readTx, parseLock. */
 const SIMKEY = 'favilla-vault-sim-v1', SIM_WORDS = '/*WORDS*/'.split(' '), SIM_WASM = '/*WASM*/', SIM_LEVELS = [80, 88];
-let sim = { words: '', recs: {}, appr: {} }, simX = null, simView = { at: 'menu' };
+let sim = { words: '', recs: {}, ap2: {} }, simX = null, simView = { at: 'menu' };
 try { const s = JSON.parse(localStorage.getItem(SIMKEY) || 'null'); if (s && typeof s === 'object') sim = { ...sim, ...s }; } catch (e) {}
 const simSave = () => { try { localStorage.setItem(SIMKEY, JSON.stringify(sim)); } catch (e) {} };
 const simIo = () => new Uint8Array(simX.memory.buffer, simX.sim_io(), 8192);
@@ -52,9 +52,9 @@ function pageSim(m) {
   if (!sim.words) {
     m.append(card(caps('Throwaway money only'), small('Test money only. Never type the words of a real wallet here.'), help('This phone stands in for a Favilla KEY so you can try a quantum vault. It runs the KEY\'s own vault code, but a browser is not a signer: the words are kept in this browser. Never type the words of a real wallet here.')));
     const ta = el('textarea'); ta.id = 'simWords'; ta.placeholder = '12 or 24 words'; ta.spellcheck = false; ta.autocapitalize = 'none';
-    const make = n => { sim.words = simWordsFrom(crypto.getRandomValues(new Uint8Array(n))); sim.recs = {}; sim.appr = {}; simSave(); simView = { at: 'words' }; render(); };
+    const make = n => { sim.words = simWordsFrom(crypto.getRandomValues(new Uint8Array(n))); sim.recs = {}; sim.ap2 = {}; simSave(); simView = { at: 'words' }; render(); };
     m.append(btn('Make 12 new words', () => make(16), 'simNew12'), link('Make 24 new words', () => make(32), 'simNew24'),
-      card(caps('Or restore'), ta, link('Use these words', () => { try { sim.words = simCheckWords(ta.value); sim.recs = {}; sim.appr = {}; simSave(); simView = { at: 'menu' }; render(); } catch (e) { setMsg(out, 'bad', e.message); } }, 'simRestore')), out);
+      card(caps('Or restore'), ta, link('Use these words', () => { try { sim.words = simCheckWords(ta.value); sim.recs = {}; sim.ap2 = {}; simSave(); simView = { at: 'menu' }; render(); } catch (e) { setMsg(out, 'bad', e.message); } }, 'simRestore')), out);
     return;
   }
   const v = simView, back = () => { simView = { at: 'menu' }; render(); };
@@ -106,7 +106,7 @@ function pageSim(m) {
     alt(btn('Approve a payment (strong vault)', () => openScanner({ title: 'The payment to approve', hint: 'Hold this phone\'s camera on the other phone\'s moving code (Show the payment to the KEY).', done: b => simTakePay(b) }), 'simApprove')),
     alt(btn('Sign a vault spend', () => openScanner({ title: 'The spend request', hint: 'Hold this phone\'s camera on the other phone\'s moving code (For the KEY).', done: b => simTake(b) }), 'simSign')), out,
     link('Show the words', () => { simView = { at: 'words' }; render(); }, 'simShowWords'),
-    sure('Forget this test wallet', 'Tap again: the words and the never-twice records are deleted', () => { sim = { words: '', recs: {}, appr: {} }; simSave(); if (simX) { simX.sim_forget(); simX._seeded = false; } simView = { at: 'menu' }; render(); }, 'simForget'));
+    sure('Forget this test wallet', 'Tap again: the words and the never-twice records are deleted', () => { sim = { words: '', recs: {}, ap2: {} }; simSave(); if (simX) { simX.sim_forget(); simX._seeded = false; } simView = { at: 'menu' }; render(); }, 'simForget'));
 }
 /* a scanned request: the deposit check, the never-twice record, then the KEY's own check (no openings yet) */
 const simIs = (b, tag) => b && b.length > 4 && String.fromCharCode(b[0], b[1], b[2], b[3]) === tag;
@@ -118,11 +118,11 @@ async function simTake(b) {
     if (rec && rec !== h) throw new Error('This vault was already opened for another payment. A vault opens once (never twice)');
     const x = await simLoad();
     // version 3 is a strong vault's spend (docs/PQSB_SPLIT.md 13): the KEY's code checks the number and the room
-    // (the G0's op 5), and the approval record must hold exactly these outputs. Version 2 is an ordinary vault's.
+    // (the G0's op 5), and the approval record must hold exactly these outputs and this coin. Version 2 is an ordinary vault's.
     const sg = req.ver === 3 ? 0x100 : 0; req.sg = sg;
     simIo().set(req.v1); const n = x.sim_spend(req.index, req.level | sg, req.v1.length, 0);
     if (n < 0) throw new Error('Refused: ' + (SIM_ERR[n] || 'code ' + n));
-    if (sg && !(Array.isArray(sim.appr[req.program]) ? sim.appr[req.program] : []).includes(hex(simIo().slice(n, n + 32)))) throw new Error('Refused: ' + SIM_ERR[-11]);
+    if (sg && !(Array.isArray(sim.ap2[req.program]) ? sim.ap2[req.program] : []).includes(hex(simIo().slice(n, n + 32)))) throw new Error('Refused: ' + SIM_ERR[-11]);
     const s = simIo().slice(0, n), dv = new DataView(s.buffer), outs = [];
     for (let o = 0; o < s[16]; o++) { const at = 17 + 43 * o; outs.push({ value: Number(dv.getBigUint64(at, true)), spk: s.slice(at + 9, at + 9 + s[at + 8]) }); }
     closeScanner(); simView = { at: 'approve', req, sum: { amount: Number(dv.getBigUint64(0, true)), fee: Number(dv.getBigUint64(8, true)), outs } }; screen = 'sim'; render();
@@ -165,22 +165,22 @@ async function simTakePay(b) {
     if (!SIM_LEVELS.includes(level & 0x7f)) throw new Error('Level ' + (level & 0x7f) + ' is not made by a KEY');
     const paid = recipients[0][0] + changeAmount; if (paid > amount) throw new Error('The payment gives out more than the vault holds');
     if (sim.recs[program]) throw new Error('This vault was already opened. A vault opens once');
-    const x = await simLoad(), ap = cat(b.subarray(10, 42), b.subarray(87, body)); simIo().set(ap);
+    const x = await simLoad(), ap = cat(b.subarray(10, 42), b.subarray(42, 86), b.subarray(87, body)); simIo().set(ap);   // program, the coin, the payment
     const n = x.sim_approve(index, level, ap.length); if (n < 0) throw new Error('Refused: ' + (n === -2 ? 'it is not a strong vault of this KEY (other words, number or level)' : SIM_ERR[n] || 'code ' + n));
     const r = simIo().slice(0, n); simIo().fill(0);
     const hash = hex(r.subarray(0, 32)), nonce = hex(r.subarray(32, 64)), changeLock = change === 1 ? r.slice(64) : null;
     if (change === 1) changeSpk = '0020' + hex(parseLock(changeLock).program);
-    const had = Array.isArray(sim.appr[program]) ? sim.appr[program] : [];
-    if (!had.includes(hash) && had.length >= 3) throw new Error('Three payments were already approved for this vault: no more');
+    const had = Array.isArray(sim.ap2[program]) ? sim.ap2[program] : [];
+    if (!had.includes(hash) && had.length >= 1) throw new Error('Another payment was already approved for this vault. A vault takes one approved payment');
     closeScanner(); simView = { at: 'pay', pay: { level, index, program, amount, recipients, change, changeAmount, changeSpk, changeLock: changeLock ? hex(changeLock) : null, fee: amount - paid, hash, nonce } }; screen = 'sim'; render();
   } catch (e) { scannerMsg('bad', e.message); }
 }
-/* ENTER: the approval is kept (the hash of the approved outputs, as the G0's PQA1 record), then the number is shown (FVNR) */
+/* ENTER: the approval is kept (the approval hash, outputs and coin, as the G0's PQA2 record), then the number is shown (FVNR) */
 function simApprovePay(p, out) {
   try {
-    const had = Array.isArray(sim.appr[p.program]) ? sim.appr[p.program] : [];
-    if (!had.includes(p.hash)) { sim.appr[p.program] = had.concat([p.hash]); simSave(); }
-    if (!(JSON.parse(localStorage.getItem(SIMKEY)).appr[p.program] || []).includes(p.hash)) throw new Error('The approval could not be kept, so no number is shown');
+    const had = Array.isArray(sim.ap2[p.program]) ? sim.ap2[p.program] : [];
+    if (!had.includes(p.hash)) { sim.ap2[p.program] = had.concat([p.hash]); simSave(); }
+    if (!(JSON.parse(localStorage.getItem(SIMKEY)).ap2[p.program] || []).includes(p.hash)) throw new Error('The approval could not be kept, so no number is shown');
     const cl = p.changeLock ? unhex(p.changeLock) : null;
     const reply = cat(new TextEncoder().encode('FVNR'), new Uint8Array([1]), unhex(p.nonce), new Uint8Array([p.change]), cl ? cat(new Uint8Array([cl.length & 255, cl.length >> 8]), cl) : new Uint8Array(0));
     simView = { at: 'nonce', reply, change: p.change }; render();

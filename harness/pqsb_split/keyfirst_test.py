@@ -100,17 +100,21 @@ check(esp32_fvpn(phone.approve_request(lock, prev, 1, amount, [(70_000, payee(b'
 check(all(esp32_fvpn(fvpn[:i])[0] == 1 for i in range(0, len(fvpn), 7)), 'every cut payment: refused, nothing read past the end')
 
 rc, fvnr = approve('page.bin', lock, fvpn)
-check(rc == 0 and records('page.bin', b'PQA1') == 1, 'the G0 records the approval and answers')
+check(rc == 0 and records('page.bin', b'PQA2') == 1, 'the G0 records the approval and answers')
 nonce, flag, change_blob = phone.parse_nonce_reply(fvnr)
 change_lock = phone.PublicLock(change_blob)
 check(flag == phone.CHANGE_VAULT and change_lock.strong and change_lock.index == 8 and change_lock.level == LEVEL, 'with the nonce comes the next strong vault (8), for the change')
 host('export', SEED, 8, LEVEL, P('strong8.bin'))
 check(change_blob == open(P('strong8.bin'), 'rb').read(), 'it is this wallet\'s strong vault 8, byte for byte')
 approved = recipients + [(change_amount, change_lock.spk())]
-host('nonce', SEED, 7, LEVEL, write('outs.bin', ser(approved)), P('nonce.bin'))
-check(nonce == open(P('nonce.bin'), 'rb').read() and len(nonce) == 32, 'the nonce is made from the vault\'s own nonce key and the approved outputs')
+coin = lambda pv, vo, am: write('coin.bin', pv + struct.pack('<Iq', vo, am))
+host('nonce', SEED, 7, LEVEL, write('outs.bin', ser(approved)), coin(prev, 1, amount), P('nonce.bin'))
+check(nonce == open(P('nonce.bin'), 'rb').read() and len(nonce) == 32, 'the nonce is made from the vault\'s own nonce key, the approved outputs and the coin they spend')
+dep_b = phone.deposit(lock.spk(), amount, 1, b'favilla strong test, another deposit of the same amount'); prev_b = phone.txid_of(dep_b)
+rc_b, fvnr_b = approve('freshb.bin', lock, phone.approve_request(lock, prev_b, 1, amount, recipients, dep_b, change=phone.CHANGE_VAULT, change_amount=change_amount))
+check(rc_b == 0 and phone.parse_nonce_reply(fvnr_b)[0] != nonce, 'the same payment from another deposit: another nonce (the approval names one coin)')
 rc2, fvnr2 = approve('page.bin', lock, fvpn)
-check(rc2 == 0 and fvnr2 == fvnr and records('page.bin', b'PQA1') == 1, 'the same payment again: the same nonce, no new record')
+check(rc2 == 0 and fvnr2 == fvnr and records('page.bin', b'PQA2') == 1, 'the same payment again: the same nonce, no new record')
 check(nonce != phone.parse_nonce_reply(approve('fresh.bin', lock, phone.approve_request(lock, prev, 1, amount, [(60_001, payee(b'alice'))], dep, change=phone.CHANGE_VAULT, change_amount=change_amount - 1))[1])[0],
       'one satoshi moved: another nonce (the phone cannot know a payment\'s nonce before the KEY approves it)')
 
@@ -137,9 +141,13 @@ check(refused('nonce', swapped.request(sol)) == 0x80 + 10, 'another number in th
 none = phone.Spend(lock, prev, 1, amount, outs[:-1]); none.seq, none.locktime, none.tags = sp.seq, sp.locktime, sp.tags
 check(refused('none', none.request(sol)) == 0x80 + 10, 'the nonce left out: refused')
 thief = recipients[:1] + [(change_amount, payee(b'thief'))]
-host('nonce', SEED, 7, LEVEL, write('outs2.bin', ser(thief)), P('nonce2.bin'))  # even with the right nonce for its own outputs (which only the KEY can make)
+host('nonce', SEED, 7, LEVEL, write('outs2.bin', ser(thief)), coin(prev, 1, amount), P('nonce2.bin'))  # even with the right nonce for its own outputs (which only the KEY can make)
 th = phone.Spend(lock, prev, 1, amount, thief + [phone.opreturn(open(P('nonce2.bin'), 'rb').read())]); th.seq, th.locktime, th.tags = sp.seq, sp.locktime, sp.tags
 check(refused('thief', th.request(sol)) == 0x80 + 11, 'a payment that was not approved, even carrying its own correct nonce: refused')
+guess = phone.Spend(lock, prev, 1, amount, thief + [phone.opreturn(hashlib.sha256(b'a guessed number').digest())]); guess.seq, guess.locktime, guess.tags = sp.seq, sp.locktime, sp.tags
+check(refused('guess', guess.request(sol)) == 0x80 + 11, 'a payment never approved with a guessed number: "not approved", never "wrong number" (the approval is looked up before the nonce is worked out)')
+moved = phone.Spend(lock, prev_b, 1, amount, outs); moved.seq, moved.locktime, moved.tags = sp.seq, sp.locktime, sp.tags
+check(refused('moved', moved.request(sol)) == 0x80 + 11, 'the approved outputs and their number, spending another deposit of the same vault and amount: refused (the approval names its coin)')
 far = phone.Spend(lock, prev, 1, amount, outs); far.seq, far.locktime, far.tags = sp.seq, phone.LOCKTIME_START + phone.nonce_room(lock), sp.tags
 check(refused('far', far.request(sol)) == 0x80 + 9, 'the first nonce past the room: refused by the KEY itself')
 edge = phone.Spend(lock, prev, 1, amount, outs); edge.seq, edge.locktime, edge.tags = sp.seq, phone.LOCKTIME_START + phone.nonce_room(lock) - 1, sp.tags
@@ -161,22 +169,24 @@ rc, again = glue('page.bin', 5, 7, v1)
 check(rc == 0 and again == ans, 'the same request again: the same openings')
 check(approve('page.bin', lock, fvpn)[0] == 0x80 + 6, 'a payment approved after the vault is opened: refused')
 
-# ---- three approvals a vault, change to an address, no change
+# ---- one approval a vault (12 Dec 2026, review on PQSB issue 7), change to an address, no change
 host('export', SEED, 3, LEVEL, P('strong3.bin')); L3 = phone.PublicLock(open(P('strong3.bin'), 'rb').read())
 dep3 = phone.deposit(L3.spk(), amount, 0, b'favilla strong test 3'); prev3 = phone.txid_of(dep3)
 addr = payee(b'my other wallet')
 rc, f_addr = approve('p3.bin', L3, phone.approve_request(L3, prev3, 0, amount, recipients, dep3, change=phone.CHANGE_ADDR, change_amount=change_amount, change_spk=addr))
 n_addr, fl, blob = phone.parse_nonce_reply(f_addr)
-host('nonce', SEED, 3, LEVEL, write('outs3.bin', ser(recipients + [(change_amount, addr)])), P('nonce3.bin'))
-check(rc == 0 and fl == phone.CHANGE_ADDR and blob is None and n_addr == open(P('nonce3.bin'), 'rb').read(), 'change to an address: a nonce for those outputs, no vault made')
-rc, f_none = approve('p3.bin', L3, phone.approve_request(L3, prev3, 0, amount, [(98_800, payee(b'alice'))], dep3))
-check(rc == 0 and phone.parse_nonce_reply(f_none)[1] == phone.CHANGE_NONE, 'no change: a nonce for the one output')
-rc, _ = approve('p3.bin', L3, phone.approve_request(L3, prev3, 0, amount, [(98_700, payee(b'alice'))], dep3))
-check(rc == 0 and records('p3.bin', b'PQA1') == 3, 'a third payment approved: three records')
-rc, _ = approve('p3.bin', L3, phone.approve_request(L3, prev3, 0, amount, [(98_600, payee(b'alice'))], dep3))
-check(rc == 0xC4 and records('p3.bin', b'PQA1') == 3, 'a fourth: refused (each approval is another room of answers for a hacked phone)')
-rc, again3 = approve('p3.bin', L3, phone.approve_request(L3, prev3, 0, amount, [(98_800, payee(b'alice'))], dep3))
-check(rc == 0 and again3 == f_none, 'one of the three again: still answered')
+host('nonce', SEED, 3, LEVEL, write('outs3.bin', ser(recipients + [(change_amount, addr)])), coin(prev3, 0, amount), P('nonce3.bin'))
+check(rc == 0 and fl == phone.CHANGE_ADDR and blob is None and n_addr == open(P('nonce3.bin'), 'rb').read(), 'change to an address: a nonce for those outputs and that coin, no vault made')
+rc, _ = approve('p3.bin', L3, phone.approve_request(L3, prev3, 0, amount, [(98_800, payee(b'alice'))], dep3))
+check(rc == 0xC4 and records('p3.bin', b'PQA2') == 1, 'another payment of that vault: refused, one approval a vault (each approval is another room of answers)')
+rc, again3 = approve('p3.bin', L3, phone.approve_request(L3, prev3, 0, amount, recipients, dep3, change=phone.CHANGE_ADDR, change_amount=change_amount, change_spk=addr))
+check(rc == 0 and again3 == f_addr and records('p3.bin', b'PQA2') == 1, 'the approved payment again: the same answer, no new record')
+host('export', SEED, 2, LEVEL, P('strong2.bin')); L2 = phone.PublicLock(open(P('strong2.bin'), 'rb').read())
+dep2 = phone.deposit(L2.spk(), amount, 0, b'favilla strong test 2')
+rc, f_none = approve('p3.bin', L2, phone.approve_request(L2, phone.txid_of(dep2), 0, amount, [(98_800, payee(b'alice'))], dep2))
+check(rc == 0 and phone.parse_nonce_reply(f_none)[1] == phone.CHANGE_NONE, 'no change, another vault: a nonce for the one output')
+old = bytearray(open(P('p3.bin'), 'rb').read()); i = old.index(b'PQA2'); old[i:i + 4] = b'PQA1'; write('p3old.bin', bytes(old))
+check(glue('p3.bin', 6, 0, b'')[1][2] == 2 and glue('p3old.bin', 6, 0, b'')[1][2] == 1, 'an approval in the old format (PQA1, 10 Dec) keeps nothing: its number is not this image\'s, so it can never be opened')
 wrong = bytearray(phone.approve_request(L3, prev3, 0, amount, recipients, dep3)); wrong[6] = 4      # names vault 4, whose program this is not
 check(esp32_fvpn(bytes(wrong))[0] == 0 and glue('p3.bin', 3, 4, esp32_fvpn(bytes(wrong))[1])[0] == 0x80 + 2, 'a payment naming another vault number: the G0 refuses (not that vault\'s program)')
 check(glue('p3.bin', 3, 3, b'\x00' * 20)[0] == 0xC1 and glue('p3.bin', 4, 3, b'', level=80)[0] == 0xC1, 'a malformed approval, and a strong vault asked of the first lock: bad input')
@@ -190,13 +200,30 @@ dep5 = phone.deposit(L5.spk(), amount, 0, b'favilla strong test 5'); prev5 = pho
 pay5 = lambda v: phone.approve_request(L5, prev5, 0, amount, [(v, payee(b'alice'))], dep5)
 check(glue('none.bin', 6, 0, b'') == (0, bytes([42, 42, 0])), 'ROOM on a KEY never used: 42 records, all blank')
 page_with('r1.bin', 1)
-check(approve('r1.bin', L5, pay5(98_800))[0] == 0xC2 and records('r1.bin', b'PQA1') == 0, 'one record left: an approval is refused (its opening would have nowhere to go), nothing written')
+check(approve('r1.bin', L5, pay5(98_800))[0] == 0xC2 and records('r1.bin', b'PQA2') == 0, 'one record left: an approval is refused (its opening would have nowhere to go), nothing written')
 page_with('r2.bin', 2)
 check(approve('r2.bin', L5, pay5(98_800))[0] == 0 and glue('r2.bin', 6, 0, b'') == (0, bytes([42, 1, 1])), 'two left: approved, and the one left is kept for its opening')
-check(approve('r2.bin', L5, pay5(98_700))[0] == 0xC2 and approve('r2.bin', L5, pay5(98_800))[0] == 0, 'another payment of that vault would take the kept record: refused; the approved one is still answered')
+check(approve('r2.bin', L5, pay5(98_700))[0] == 0xC4 and approve('r2.bin', L5, pay5(98_800))[0] == 0, 'another payment of that vault: refused; the approved one is still answered')
 page_with('r3.bin', 3)
-check(approve('r3.bin', L5, pay5(98_800))[0] == 0 and approve('r3.bin', L5, pay5(98_700))[0] == 0 and approve('r3.bin', L5, pay5(98_600))[0] == 0xC2 and glue('r3.bin', 6, 0, b'') == (0, bytes([42, 1, 1])),
-      'three left: two approvals of one vault, the third refused, one record kept')
+check(approve('r3.bin', L5, pay5(98_800))[0] == 0 and approve('r3.bin', L3, phone.approve_request(L3, prev3, 0, amount, [(98_800, payee(b'alice'))], dep3))[0] == 0xC2 and glue('r3.bin', 6, 0, b'') == (0, bytes([42, 2, 1])),
+      'three left: one vault approved; another vault\'s approval would leave its opening nowhere: refused, one record kept')
+
+# ---- the zero-key case (review on PQSB issue 7): the KEY and the phone leave out the same rare intervals
+import random, json
+rnd = random.Random(12)
+def zero_key(z0, z1, e, c): return int(subprocess.run([HOST, 'zero', z0.to_bytes(32, 'big').hex(), z1.to_bytes(32, 'big').hex(), str(e), c.to_bytes(7, 'big').hex()], capture_output=True, text=True).stdout.strip())
+agree, hits, cases = True, 0, []
+for k in range(150):
+    z0, z1, e = rnd.randrange(phone.N), rnd.randrange(phone.N), rnd.choice((1, -1))
+    s = [(2 * e * z1) % phone.N, (-2 * e * z0) % phone.N, rnd.randrange(phone.N)][k % 3]
+    c = s >> phone.P
+    if c >= 1 << 51: continue
+    want = phone.zero_risk(z1, z0, e, c); hits += want; cases.append((z0, z1, e, c, int(want)))
+    if zero_key(z0, z1, e, c) != int(want): agree = False
+js = subprocess.run(['node', '-e', 'const C=require(process.argv[1]);const r=JSON.parse(process.argv[2]).map(([a,b,e,c])=>C.zeroRisk(BigInt(b),BigInt(a),e,BigInt(c))?1:0);console.log(r.join(""))',
+                     os.path.join(os.path.dirname(os.path.abspath(__file__)), 'web', 'core_node.js'), json.dumps([[str(a), str(b), e, str(c)] for a, b, e, c, _ in cases])], capture_output=True, text=True).stdout.strip()
+if js != ''.join(str(w) for *_, w in cases): agree = False
+check(agree and hits >= 25, f'an interval holding a secret whose opening key would be zero: the KEY, the phone model and the page agree ({hits} found)')
 
 print(f'\n{fails} FAILED' if fails else '\nKEYFIRST PASSED')
 sys.exit(1 if fails else 0)

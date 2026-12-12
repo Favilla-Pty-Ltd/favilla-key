@@ -174,7 +174,7 @@ int main(int argc, char **argv) {
     CHECK(rc == 0 && pl == 3 && pay[0] == PQV_REC_SLOTS && pay[1] == PQV_REC_SLOTS && pay[2] == 0 && pqv_blank(fake, sizeof fake), "ROOM on a page never used: all 42 blank, and nothing written");
     memcpy(fake, "PQVREC01", 8);
     for (unsigned i = 0; i < PQV_REC_SLOTS - 1; i++) { uint8_t *p = fake + 8 + i * PQV_REC_LEN; memset(p, 0, PQV_REC_LEN); memcpy(p, "PQR2", 4); p[4] = 64; p[8] = (uint8_t)(100 + i); }
-    { uint8_t *p = fake + 8; memcpy(p, "PQA1", 4); p[4] = 0xD0; p[8] = 3; memset(p + 44, 0x77, 4); }      /* a strong vault approved, not opened */
+    { uint8_t *p = fake + 8; memcpy(p, "PQA2", 4); p[4] = 0xD0; p[8] = 3; memset(p + 44, 0x77, 4); }      /* a strong vault approved, not opened */
     rc = run(6, 0, 0, NULL, 0, pay, &pl);
     CHECK(rc == 0 && pay[1] == 1 && pay[2] == 1, "ROOM: one blank record, and it is kept for the approved vault");
     calls = s_seed_calls;

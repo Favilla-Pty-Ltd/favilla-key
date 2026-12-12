@@ -42,16 +42,16 @@ const shot = async (pg, name) => { if (SHOTS) await pg.waitForTimeout(900); if (
   await S.fill('#scText', payParts.join('\n')); await S.click('#scRead'); await S.waitForSelector('#simEnter1');
   const ap = await S.textContent('main');
   ok(ap.includes('FROM STRONG VAULT 7, LEVEL 64') && ap.includes('HOLDS 100,000 sats') && ap.includes('60,000 sats to') && ap.includes(a0) && ap.includes('change into strong vault 8') && ap.includes('Fee '), 'Approve a payment: the strong vault, what it holds, the address, the change into strong vault 8 and the fee');
-  ok(Object.keys(await S.evaluate(() => __vault.sim().state.appr)).length === 0, 'nothing is kept before ENTER');
+  ok(Object.keys(await S.evaluate(() => __vault.sim().state.ap2)).length === 0, 'nothing is kept before ENTER');
   await shot(S, 'strong-3-key-approve');
   await S.click('#simEnter1'); await S.waitForSelector('#simNonceQr img');
-  const recs = await S.evaluate(p => __vault.sim().state.appr[p], C.hex(L.program));
-  ok(Array.isArray(recs) && recs.length === 1 && /^[0-9a-f]{64}$/.test(recs[0]), 'ENTER: the approval is recorded (the hash of the approved outputs)');
+  const recs = await S.evaluate(p => __vault.sim().state.ap2[p], C.hex(L.program));
+  ok(Array.isArray(recs) && recs.length === 1 && /^[0-9a-f]{64}$/.test(recs[0]), 'ENTER: the approval is recorded (the approval hash: outputs and coin)');
   const nonceParts = await t.grab(S, '#simNonceQr'), nonceHex = C.hex(t.decode(nonceParts).subarray(5, 37));
   await shot(S, 'strong-4-key-number');
   // approved again: the same number, no second record
   await S.click('#simNonceDone'); await S.click('#simApprove'); await t.scanText(S, payParts.join('\n')); await S.waitForSelector('#simEnter1'); await S.click('#simEnter1'); await S.waitForSelector('#simNonceQr img');
-  ok(C.hex(t.decode(await t.grab(S, '#simNonceQr')).subarray(5, 37)) === nonceHex && (await S.evaluate(p => __vault.sim().state.appr[p].length, C.hex(L.program))) === 1, 'the same payment approved again: the same number, one record');
+  ok(C.hex(t.decode(await t.grab(S, '#simNonceQr')).subarray(5, 37)) === nonceHex && (await S.evaluate(p => __vault.sim().state.ap2[p].length, C.hex(L.program))) === 1, 'the same payment approved again: the same number, one record');
   // the page: the number, the new vault, the search
   await W.click('#scanNonce'); await t.scanText(W, nonceParts.join('\n')); await W.waitForSelector('#apDone');
   const st = await W.evaluate(() => ({ v: Object.keys(__vault.store().vaults), a: Object.values(__vault.store().appr)[0] }));

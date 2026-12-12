@@ -687,8 +687,8 @@ so it can line up a theft transaction in advance. Two things close that:
    carried in an `OP_RETURN` output (PQSB's own fix). Because the openings each passing transaction
    selects now depend on that value, the phone cannot line up a theft transaction in advance; it is
    left the few answers in the room, after the nonce is known. By the rough count of 4.9 that is about
-   2.6 bits under the level's name for one approved payment (up to 4.2 if all three approvals of a
-   vault are used, see 13.5), the same kind of margin the room gives against a searching computer,
+   2.6 bits under the level's name for the one approved payment a vault takes (since 12 Dec 2026; it took
+   up to three before, see 13.5 and 13.7), the same kind of margin the room gives against a searching computer,
    now against a hacked phone too.
 
 Binding the payment is also what lets a spend carry change: once the KEY fixes every output before the
@@ -707,10 +707,14 @@ path. An ordinary vault (V1 or V2) is unchanged and is not made stronger by any 
 - Its public lock is **FVPL version 2**: the bytes of version 1 with the version byte 2. That is how a
   phone knows it must ask the KEY first.
 - It also has a **nonce key**, 32 bytes from the same derivation, which never leaves the G0.
-- The nonce for a payment is `HMAC-SHA512(nonce key, "FVNR" | program | H)[0..32)`, where `H` is
-  SHA-256 over the approved outputs, each as `value u64 LE | spk_len u8 | spk`. No random draw: the
-  same payment always gets the same nonce (so asking twice gives a hacked phone nothing new), and a
-  payment that differs in one satoshi gets an unrelated one. Without the seed it cannot be predicted.
+- The nonce for a payment is `HMAC-SHA512(nonce key, "FVN2" | program | H)[0..32)`, where `H`, the
+  **approval hash**, is SHA-256 over the approved outputs, each as `value u64 LE | spk_len u8 | spk`,
+  then the coin they spend: `prev txid 32 | vout u32 LE | amount u64 LE` (`pqv_appr_hash`). No random
+  draw: the same payment of the same coin always gets the same nonce (so asking twice gives a hacked
+  phone nothing new), and a payment that differs in one satoshi, or spends another deposit, gets an
+  unrelated one. Without the seed it cannot be predicted.
+- Until 12 Dec 2026 `H` covered the outputs only (label `FVNR`). aster2024 (PQSB issue 7) pointed out that
+  the coin should be bound too, so the nonce depends on exactly one deposit; it now is.
 
 ### 13.3 The exchange before the search
 
@@ -730,14 +734,19 @@ One more round with the KEY (two scans):
 The ESP32 (`src/pqv_req.h`, `pqv_req_from_fvpn`) proves the amount from the deposit transaction (as
 FVPS v2, audit F1), refuses more out than in, and shows the owner the vault, the recipient, the change
 and the fee. On ENTER and the spend PIN it sends the G0 **op 3, APPROVE**
-(`program 32 | value | spk_len | spk | change | [change_amount [| spk_len | spk]]`). The G0:
+(`program 32 | prev txid 32 | vout | amount | value | spk_len | spk | change | [change_amount [| spk_len | spk]]`;
+the coin is the one the ESP32 has just proven). The G0:
 
 - derives strong vault `index` and refuses if its program is not the one given, or if the vault has
   already been opened;
 - if change is `0x01`, derives strong vault `index + 1`; its P2WSH is the change output;
-- hashes the outputs (recipient, then change) to `H` and writes an approval record (`PQA1`: level,
-  index, program, `H`) to its flash page, unless that exact record is already there. **At most three
-  approvals a vault** (`0xC4` after that): each approved payment is one more room of answers;
+- hashes the outputs (recipient, then change) and the coin to `H` and writes an approval record
+  (`PQA2`: level, index, program, `H`) to its flash page, unless that exact record is already there.
+  **One approval a vault** (`0xC4` for any other payment; the same payment again is answered from its
+  record): each approved payment is one more room of answers. Until 12 Dec 2026 a vault took three
+  (`PQA1` records); aster2024 showed three roughly triple a searcher's chance, so it is one. Old `PQA1`
+  records are no longer read: their nonces are not this image's, so they can never be opened, and they
+  keep nothing on the page;
 - returns the nonce, and the change vault's FVPL when there is one.
 
 **FVNR v1 (KEY to phone): the nonce, and the change vault.**
@@ -758,10 +767,13 @@ It then searches the room over sequence and locktime as before, the outputs (so 
 the amount as for v2, shows the payment again, and sends the G0 **op 5, OPEN_STRONG** (the inner
 request is the v1 part, as before). The G0 derives the strong vault and, before the usual checks:
 
-- the last output must be `6a 20` and exactly the nonce for the other outputs (`0x8A` if not);
+- an approval record for exactly these outputs and this coin must exist (`0x8B` if not). This is
+  checked **first**, from the request alone, before the keyed nonce is worked out (12 Dec 2026, aster2024):
+  the KEY only ever computes a nonce for a payment the owner approved, so a refusal never tells a
+  hacked phone anything about the nonce of a payment that was not approved;
+- then the last output must be `6a 20` and exactly the nonce for that approval (`0x8A` if not);
 - the sequence and locktime must be inside the room for the level (`0x89` if not): 6 times the
-  expected tries, 1,107,732,586 nonces at level 80 and 283,579,541,914 at level 88;
-- an approval record for exactly these outputs must exist (`0x8B` if not).
+  expected tries, 1,107,732,586 nonces at level 80 and 283,579,541,914 at level 88.
 
 Then it opens as an ordinary vault does, with the same never-twice record. A version 2 request names
 an ordinary vault, whose derivation never gives a strong vault's program, so it is refused (`0x82`).
@@ -794,7 +806,7 @@ One recipient, one change, one nonce: the request for that is 231 of the 248 byt
     draws the nonce** (machine-checked as an upper bound per try; whether the real locks reach it is
     open). A nonce from the signer does not remove it. What limits it is a cap on N;
   - with about 6 passing answers a payment, that is log2(6 M) bits for M approved payments: 2.6 bits
-    for one, **4.2 bits when all three approvals of a vault are used** (so about 2^75.8 at level 80
+    for one, **4.2 bits when all three approvals of a vault were used** (a vault takes one since 12 Dec 2026, 13.7) (so about 2^75.8 at level 80
     and 2^83.8 at level 88, by this rough count; 6 is a mean, a payment can hold more);
   - the three things it lists as helping are what the strong vault now does: the KEY binds the
     payment first, the nonce comes from the KEY, and the KEY (not only the phone) refuses an answer
@@ -864,18 +876,44 @@ One recipient, one change, one nonce: the request for that is 231 of the 248 byt
 (Section 14 has what the PQSB repository itself said when it was last read.)
 
 
-- **The G0** (`g0/src/pqv.c`: `pqv_derive_kind`, `pqv_nonce`, `pqv_strong_check`, `pqv_room`;
-  `g0/src/pqv_glue.inc`: ops 3, 4, 5 and the `PQA1` records). Vault test image only (`g0_pqv`).
+- **The G0** (`g0/src/pqv.c`: `pqv_derive_kind`, `pqv_appr_hash`, `pqv_nonce`, `pqv_strong_hash`,
+  `pqv_strong_check`, `pqv_room`, `pqv_coarse_zero`; `g0/src/pqv_glue.inc`: ops 3, 4, 5 and the `PQA2`
+  records). Vault test image only (`g0_pqv`).
 - **The ESP32** (`src/multisig_ui.inc`): Quantum vault > Show a vault > lock "Strong vault (V2)";
   Quantum vault > Scan a vault code, or the door's SIGN card (11 Dec 2026: one scan, the KEY reads which code it is): FVPN opens Approve a payment and shows FVNR; FVPS version 3 opens the strong vault's spend.
 - **The tests** (`harness/pqsb_split/keyfirst_test.py` in `run.sh`): the real ESP32 check and the real
-  G0 glue on the host, every refusal above, the three approvals, and each spend accepted by Bitcoin
+  G0 glue on the host, every refusal above, one approval a vault, the coin bound (the approved payment
+  and its number spending another deposit is refused), "not approved" before "wrong number", the
+  zero-key intervals (the KEY, the phone model and the page agree), and each spend accepted by Bitcoin
   Core's consensus library.
 - **The vault test page and the simulator** (`web/page.html`, `web/sim.js`, `sim/sim.c`,
   `web/strongtest.js`). The page has no switch: a version 2 lock is a strong vault, and its Send page
   only offers "Show the payment to the KEY". The simulator runs the KEY's own code for the approval,
   the nonce, the room and the open (lock "Strong").
 - Not yet tried on a KEY (bench: issue #121).
+
+### 13.7 Changes from aster2024's review (12 Dec 2026)
+
+aster2024 read `pqv.c` and `pqv_glue.inc` at the public repository's `eb3fd1c` and asked for three changes, needed
+to place the strong vault under the salted quantum bound for a searcher that picks among passing answers. All three
+are in:
+
+1. **The coin is bound.** The approval hash, so the approval record and the nonce, covers the coin spent (13.2).
+2. **The approval before the nonce.** Op 5 looks the approval up first and works out the nonce only for an
+   approved payment (13.3).
+3. **No answer depends on the hidden bits.** An opening key is zero when `e s / 2 = z1` (key A) or `e s / 2 = -z0`
+   (key B), that is `s = 2 e z1` or `s = -2 e z0` mod n. Whether that happens depends on the 204 low bits of `s`,
+   which the phone does not hold, so before this a refusal could in principle depend on them (about 2^-51 a
+   position). Now the coarse step treats an interval that contains such an `s` as undecided, on the KEY
+   (`pqv_coarse_zero` in `pqv_spend`) and on the phone (`zero_risk` in `phone.py`, `zeroRisk` in `core.js`), so
+   every answer is a function of the coarse values and the request.
+
+His conditions for the bound are one approval, one recipient, the records on one KEY, HMAC treated as a
+pseudorandom function, and a KEY that rebuilds the payment from public data and opens only that. On 12 Dec 2026
+he confirmed that a fixed change output before the nonce output is covered: change to an ordinary address adds one
+check to the single-approval proof, and change into the next strong vault needs one more lemma under joint seed
+security for both vaults. The vault now takes one approval. His figures are idealised bounds by his own analysis,
+not a review of the whole.
 
 ## 14. Upstream, as read on 11 Dec 2026
 
