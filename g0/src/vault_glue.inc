@@ -42,10 +42,11 @@
  *            opened as OPEN, but only the code leaves: out = code (4, big
  *            endian) || digits (1) || period (1). Plaintext of kind 3:
  *            [siteLen][site][uLen][account][kLen][secret][digits 6..8][period s]
- *            (secret 1..64 bytes, period 1..255). Costs one OPEN. Within one
- *            power-on life of the G0 the time may not go back more than 60 s
- *            or forward more than 1200 s from the last code served (the G0 has
- *            no clock; the first is not bounded). OPEN refuses kind 3: the
+ *            (secret 1..64 bytes, period 1..255). Costs one OPEN. The time is
+ *            taken as given: the G0 has no clock (v33, issue #147: v17 to v32
+ *            refused a time over 1200 s after the last code served, so codes
+ *            stopped 20 minutes after one until a power cycle; the rule stopped
+ *            nobody, since a caller could go forward in steps). OPEN refuses kind 3: the
  *            secret never leaves the G0. LABEL takes kind 3 as well (its site
  *            and account have the same shape as a password entry's).
  * Every op reads S_pk in its own SE session: Door 1 unlocked, as PKSIGN.
@@ -112,12 +113,9 @@
 #define VLT_E_PUBKEY 0xE9   /* PUBSEAL: no valid publishing key could be derived (never expected) */
 #define VLT_E_IMPORT 0xEA   /* IMPORT: not right after a right UVCHECK, not a NOSTR life, or this life's window was already used */
 #define VLT_E_LABEL  0xEB   /* LABEL: this life's 800 are used (power cycle) */
-#define VLT_E_TIME   0xEC   /* TOTP: the time is outside the window around the last code served this life */
+/* 0xEC was VLT_E_TIME, the TOTP time window of v17 to v32 (issue #147): not used again */
 #define VLT_E_LIMIT  0xED   /* SETLIM: not a valid limit, not right after a right UVCHECK, not a PASSKEY life, or the flash write failed */
 #define VLT_E_RDP    0xEE   /* RDPLOCK: not level 1 or 2, not right after a right UVCHECK, or not a PASSKEY life */
-#define VLT_TOTP_BACK 60u
-#define VLT_TOTP_FWD  1200u
-static uint64_t g_totp_last = 0;   /* v17: the time of the last code served this power-on life (0: none yet) */
 static int vlt_pubseal(const uint8_t kv[32], uint8_t out72[72]);   /* vpub_glue.inc (v14) */
 static int vlt_vsign(const uint8_t kv[32], const uint8_t in64[64], uint8_t r0[33]);   /* vpub_glue.inc (v31) */
 
@@ -169,9 +167,7 @@ static int do_vault(void) {
     else if (op == VLT_OP_OPEN) { if (n < VLT_OVER + 16 || (n - VLT_OVER) % 16 || in[12] == VLT_KIND_TOTP) res = VLT_E_INPUT; else if (g_vlt_limit && !g_vlt_open_left) res = VLT_E_BUDGET; }   /* v17: a TOTP record never opens to the ESP32 */
     else if (op == VLT_OP_TOTP) {
         if (n < 8 + VLT_OVER + 16 || (n - 8 - VLT_OVER) % 16 || in[8 + 12] != VLT_KIND_TOTP) res = VLT_E_INPUT;
-        else if (g_vlt_limit && !g_vlt_open_left) res = VLT_E_BUDGET;
-        else { uint64_t t = 0; for (int i = 0; i < 8; i++) t = (t << 8) | in[i];
-               if (g_totp_last && (t + VLT_TOTP_BACK < g_totp_last || t > g_totp_last + VLT_TOTP_FWD)) res = VLT_E_TIME; } }
+        else if (g_vlt_limit && !g_vlt_open_left) res = VLT_E_BUDGET; }
     else if (op == VLT_OP_TAG)  { if (n < 1 || n > 253) res = VLT_E_INPUT; else if (!impT && g_vlt_limit && !g_vlt_tag_left) res = VLT_E_TAGBUDGET; }
     else if (op == VLT_OP_PUBSEAL) { if (n != 0) res = VLT_E_INPUT; }
     else if (op == VLT_OP_VSIGN) { if (n != 64 || g_door != DOOR_PASSKEY) res = VLT_E_INPUT; }   /* v31 */
@@ -269,7 +265,6 @@ static int do_vault(void) {
                     } } } } }
             if (!ok) { res = VLT_E_AUTH; goto out; }   /* not a TOTP record's shape */
             if (g_vlt_limit) g_vlt_open_left--;
-            g_totp_last = tnow;
 #ifdef FAV_HCHK
         } else if (op == VLT_OP_HASH) {   /* [sl][site][ul][user][pl][pass]...: only the prefix, a reuse and the strength leave */
             size_t pl = ct - pad, k = 0, wl = 0;

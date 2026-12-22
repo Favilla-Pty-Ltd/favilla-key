@@ -321,7 +321,10 @@ G0 computes each code and gives the ESP32 only the digits.
   match it shows all of them: "None saved for <site>. Pick one?". The owner
   picks and presses ENTER, even when only one matches.
 - `0xB7` body, decrypted: `[0x00][n][n ASCII digits]`, the code; or `[0x02]`
-  refused or timed out (30 s), `[0x03]` no code saved, `[0x05]` locked.
+  refused or timed out (30 s), `[0x03]` no code saved, `[0x05]` locked. From 11in (issue #147) also
+  `[0x11]` the owner's open limit is used (the PIN on the KEY refills it) and
+  `[0x1A]` the owner said yes but the signer did not make the code; the KEY's
+  screen says why. Before 11in both came as `0x02`.
 - Hand it to iOS as `ASOneTimeCodeCredential` (iOS 18 and later).
 - **Send TIME (`0x39`) after every connect, before anything else.** The KEY has
   no clock of its own in a PASSKEY life (it starts there only after a battery
@@ -333,8 +336,9 @@ G0 computes each code and gives the ESP32 only the digits.
   so it knows the time before the app is paired. iOS serves it to bonded
   accessories; the app does nothing for it.
 - Each code uses one of the sitting's 32 record opens (refilled by the PIN on
-  the KEY). Within one power-on the G0 refuses a time more than 60 s before or
-  1200 s after the last code it gave.
+  the KEY), when the owner has set an open limit. G0 v17 to v32 refused a time
+  more than 60 s before or 1200 s after the last code of the same power-on, so
+  codes stopped 20 minutes after one; G0 v33 takes any time (issue #147).
 - Only TOTP with SHA1, 6 to 8 digits; the QR reader refuses HOTP and SHA256.
 
 11v (11 Nov 2026): a code is linked to a password entry. When a code is added

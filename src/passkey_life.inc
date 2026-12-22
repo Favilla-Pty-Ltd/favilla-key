@@ -487,6 +487,12 @@ static inline bool pkLeaveNow(){ return fido::g_up.state == 1 || chanPending() |
 static bool pwWarnSeen(){ Preferences p; uint8_t v = 0; if(p.begin("pkdoor", true, NVSPART_SEC)){ v = p.getUChar("pwwarn", 0); p.end(); } return v == 1; }
 static void pwWarnSet(){ Preferences p; if(p.begin("pkdoor", false, NVSPART_SEC)){ p.putUChar("pwwarn", 1); p.end(); } }
 static void pwWaitBack(uint32_t& lp){ clearButtonPending(); for(;;){ pumpInputs(); btn3.poll(); btn4.poll(); pkSerialTick(); pkTripwire(); if(tickSleepGesture() || pkMenuLeave(lp)) return; if(btn2.isPressed() || btn4.isPressed()) return; delay(10); } }
+// 11in (#147): why a one-time code was not made, in the owner's words
+static const char* otpErr(int e){
+  if(e == favilla::RK_E_BUDGET) return "The vault limit needs your PIN: lock and unlock the KEY.";
+  if(e == favilla::RK_E_G0 && favilla::rk_last_res() == 0xEC) return "Turn the KEY off and on, then try again.";   // a signer before v33 stops 20 minutes after its last code
+  return favilla::rk_err_name(e);
+}
 static const char* pwOpenErr(int e){
   if(e == favilla::RK_E_BUDGET) return "The vault limit needs your PIN. Lock the KEY and unlock it to type more.";
   const char* h = favilla::rk_hint(); if(h && *h) return h;
@@ -2811,7 +2817,7 @@ static void totpShow(const favilla::RkTotp& t, uint32_t& lp){
     uint32_t code = 0; uint8_t dg = 0, per = 30;
     const int r = rkWithPin([&]()->int{ return favilla::rk_totp_code(t.slot, now, &code, &dg, &per); }, nullptr);   // 25 Nov 2026: the PIN if the limit stopped it
     LOG_BOOT("[OTP] code on the KEY for slot %d: %s | record opens left this sitting: %d\n", t.slot, r == 0 ? "ok" : favilla::rk_err_name(r), favilla::rk_open_left());
-    if(r){ pkPageMsg("CODES", "No code.", r == favilla::RK_E_BUDGET ? "The vault limit needs your PIN: lock and unlock the KEY." : favilla::rk_err_name(r)); pwWaitBack(lp); return; }
+    if(r){ pkPageMsg("CODES", "No code.", otpErr(r)); pwWaitBack(lp); return; }
     char c[16]; totpFormat(code, dg, c, sizeof c); code = 0;
     const uint32_t period = per ? per : 30;   // the record's own period, from the G0
     int shown = -1; bool again = false, del = false, link = false;
@@ -4176,7 +4182,7 @@ static chan::Status chanCodeRun(const char* site, uint64_t t, uint8_t flags, uin
         if(res == 0){ st = chan::S_TYPED; pkPage("CODE", "Typed", submit ? "Code typed, Enter pressed." : "Code typed.", nullptr, nullptr);
           uint32_t t1 = millis(); clearButtonPending(); while(millis() - t1 < 1500){ pumpInputs(); btn3.poll(); btn4.poll(); if(btn2.isPressed() || btn4.isPressed()) break; delay(10); } }
         else { pkPageMsg("CODE", "Typing stopped.", "The computer stopped listening."); pwWaitBack(lp); }
-      } else { pkPageMsg("CODE", "No code.", r == favilla::RK_E_BUDGET ? "The vault limit needs your PIN: lock and unlock the KEY." : favilla::rk_err_name(r)); pwWaitBack(lp); }
+      } else { pkPageMsg("CODE", "No code.", otpErr(r)); pwWaitBack(lp); }
     }
   } else LOG_BOOT("[OTP] code for the browser refused or timed out on the KEY\n");
   freeAll(); lp = millis();

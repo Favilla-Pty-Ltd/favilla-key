@@ -482,7 +482,7 @@ int main(void) {
       tp[tn++] = (uint8_t)strlen(site); memcpy(tp + tn, site, strlen(site)); tn += strlen(site);
       tp[tn++] = (uint8_t)strlen(acct); memcpy(tp + tn, acct, strlen(acct)); tn += strlen(acct);
       tp[tn++] = 20; memcpy(tp + tn, sec, 20); tn += 20; tp[tn++] = 8; tp[tn++] = 30;
-      g_door = DOOR_PASSKEY; g_vlt_open_left = VLT_PER_SITTING; g_vlt_tag_left = VLT_PER_SITTING; g_totp_last = 0; g_lbl_used = 0;
+      g_door = DOOR_PASSKEY; g_vlt_open_left = VLT_PER_SITTING; g_vlt_tag_left = VLT_PER_SITTING; g_lbl_used = 0;
       CHECK(run(VLT_OP_SEAL, in, mk_seal_in(in, h3, tp, tn), s3, &n3) == 0, "a TOTP record (kind 3) seals");
       uint8_t req[620]; size_t rn;
       #define TOTP_REQ(T) do { uint64_t _t = (T); for (int i = 0; i < 8; i++) req[i] = (uint8_t)(_t >> (56 - 8 * i)); memcpy(req + 8, s3, n3); rn = 8 + n3; } while (0)
@@ -493,24 +493,21 @@ int main(void) {
         CHECK(g_vlt_open_left == ol - 1 && opens == o0 + 1 && sessions_live == 0, "one OPEN from the budget, one SE session, closed");
         int leak = 0; for (size_t i = 0; i + 20 <= sizeof(g_vlt_out); i++) if (!memcmp(g_vlt_out + i, sec, 20)) leak = 1;
         CHECK(!leak, "the secret appears nowhere in VAULT_OUT"); }
-      { TOTP_REQ(1111111109ull); g_totp_last = 0;
+      { TOTP_REQ(1111111109ull);
         CHECK(run(VLT_OP_TOTP, req, rn, o3, &m3) == 0, "TOTP at t=1111111109: ok");
         uint32_t code = (uint32_t)o3[0] << 24 | (uint32_t)o3[1] << 16 | (uint32_t)o3[2] << 8 | o3[3];
         CHECK(code == 7081804u, "the code is RFC 6238's 07081804"); }
-      { TOTP_REQ(1111111109ull - 61); uint8_t ol = g_vlt_open_left; int o0 = opens;
-        CHECK(run(VLT_OP_TOTP, req, rn, NULL, NULL) == VLT_E_TIME && g_vlt_open_left == ol && opens == o0, "61 s back from the last code: refused before any SE session, nothing spent"); }
-      { TOTP_REQ(1111111109ull + 1201);
-        CHECK(run(VLT_OP_TOTP, req, rn, NULL, NULL) == VLT_E_TIME, "1201 s forward: refused"); }
-      { TOTP_REQ(1111111109ull - 60);
-        CHECK(run(VLT_OP_TOTP, req, rn, NULL, NULL) == 0, "60 s back: allowed"); }
-      { TOTP_REQ(1111111109ull - 60 + 1200);
-        CHECK(run(VLT_OP_TOTP, req, rn, NULL, NULL) == 0 && g_totp_last == 1111111109ull + 1140, "1200 s forward of the last: allowed, and it becomes the last"); }
+      /* v33 (issue #147): the time asked for does not depend on the last code. RFC 6238 appendix B, in an order the old window refused */
+      { static const struct { uint64_t t; uint32_t c; } V[] = { {20000000000ull, 65353130u}, {59, 94287082u}, {1234567890ull, 89005924u}, {1111111109ull, 7081804u}, {2000000000ull, 69279037u}, {1111111111ull, 14050471u} };
+        for (size_t k = 0; k < sizeof V / sizeof *V; k++) { TOTP_REQ(V[k].t); int r = run(VLT_OP_TOTP, req, rn, o3, &m3);
+          uint32_t c = (uint32_t)o3[0] << 24 | (uint32_t)o3[1] << 16 | (uint32_t)o3[2] << 8 | o3[3];
+          CHECK(r == 0 && m3 == 6 && c == V[k].c, "v33: a code years from the last one, forward or back, is served and right (RFC 6238)"); } }
       { uint8_t ol = g_vlt_open_left;
         CHECK(run(VLT_OP_OPEN, s3, n3, NULL, NULL) == VLT_E_INPUT && g_vlt_open_left == ol, "OPEN refuses a TOTP record: the secret never goes to the ESP32"); }
       { CHECK(run(VLT_OP_LABEL, s3, n3, o3, &m3) == 0 && m3 == 2 + 13 + 1 + strlen(site) + 1 + strlen(acct) && !memcmp(o3 + 15, tp, 1 + strlen(site) + 1 + strlen(acct)), "LABEL on a TOTP record: site and account only");
         int leak = 0; for (size_t i = 0; i + 20 <= sizeof(g_vlt_out); i++) if (!memcmp(g_vlt_out + i, sec, 20)) leak = 1;
         CHECK(!leak, "LABEL: the secret appears nowhere in VAULT_OUT"); }
-      { uint8_t t[620]; g_totp_last = 0; TOTP_REQ(59); memcpy(t, req, rn); t[8 + 12] = VLT_KIND_PASSWORD;
+      { uint8_t t[620]; TOTP_REQ(59); memcpy(t, req, rn); t[8 + 12] = VLT_KIND_PASSWORD;
         CHECK(run(VLT_OP_TOTP, t, rn, NULL, NULL) == VLT_E_INPUT, "TOTP on a record whose kind byte says 2: refused"); }
       { uint8_t t[620]; memcpy(t, s3, n3); t[12] = VLT_KIND_PASSWORD;
         CHECK(run(VLT_OP_OPEN, t, n3, NULL, NULL) == VLT_E_AUTH, "a TOTP record relabelled kind 2 for OPEN: the MAC fails"); }
@@ -522,7 +519,7 @@ int main(void) {
         CHECK(run(VLT_OP_TOTP, req, rn, NULL, NULL) == VLT_E_BUDGET, "budget spent: refused"); }
       CHECK(run(VLT_OP_TOTP, s3, 7, NULL, NULL) == VLT_E_INPUT, "too short: refused");
       #undef TOTP_REQ
-      g_vlt_open_left = VLT_PER_SITTING; g_vlt_tag_left = VLT_PER_SITTING; g_totp_last = 0; g_lbl_used = 0; }
+      g_vlt_open_left = VLT_PER_SITTING; g_vlt_tag_left = VLT_PER_SITTING; g_lbl_used = 0; }
 
     /* 15. v28: FOLDER (issue #111, 3 Dec 2026): the sealed folder's answers */
     { uint8_t req[1 + 64], o5[64], kf[32], m[25 + 32], want[32]; size_t m5 = 0;

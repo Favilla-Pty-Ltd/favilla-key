@@ -1439,7 +1439,8 @@ static bool listTick(uint32_t& lp){
 }
 // ---- 9i: a one-time code for the app ------------------------------------------------
 // Answer R_OTP 0xB7 (encrypted): [0x00][n][the n digits, ASCII], or one status
-// byte (0x02 refused or timed out, 0x03 no code saved, 0x05 locked). The owner
+// byte (0x02 refused or timed out, 0x03 no code saved, 0x05 locked; 11in: 0x11 the
+// open limit is used, 0x1A the signer did not make the code). The owner
 // picks on the KEY (one press even for a single match); the G0 computes the code
 // for the app's time, which also sets the KEY's clock if it does not know it.
 static void otpAnswer(int ci, uint32_t ctr, uint8_t st){ answer(ci, chan::R_OTP, ctr, &st, 1, true); }
@@ -1515,7 +1516,13 @@ static bool otpTick(uint32_t& lp){
     if(r == 0){ uint8_t b[2 + 8]; b[0] = 0; b[1] = dg; char d[12]; snprintf(d, sizeof d, "%0*lu", (int)dg, (unsigned long)code); memcpy(b + 2, d, dg);
       const bool ok = answer(ci, chan::R_OTP, ctr, b, 2 + dg, true); LOG_BOOT("[OTP] sent to the app: %s\n", ok ? "yes" : "NOT sent");
       mbedtls_platform_zeroize(b, sizeof b); mbedtls_platform_zeroize(d, sizeof d); code = 0; }
-    else otpAnswer(ci, ctr, chan::S_CANCELLED);
+    else {   // 11in (#147): not the owner's no. The app is told so, and the screen says why
+      const char* why = otpErr(r);
+      otpAnswer(ci, ctr, r == favilla::RK_E_BUDGET ? chan::S_BUDGET : chan::S_NO_CODE);
+      freeAll(); done();   // the ask is over: a new one may come while the page is up
+      pkPageMsg("CODE", "No code.", why); pwWaitBack(lp);
+      lp = millis(); return true;
+    }
   } else { otpAnswer(ci, ctr, chan::S_CANCELLED); LOG_BOOT("[OTP] refused on the KEY\n"); }
   freeAll(); done(); lp = millis();
   return true;

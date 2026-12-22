@@ -239,6 +239,7 @@ enum Status : uint8_t {
   S_EXISTS = 23,       // 11bh: an imported entry whose site and username are already on the KEY: the KEY's entry was kept
   S_NO_COMPUTER = 24,  // 11gk: TYPE_LOGIN, the KEY's USB cable is not in a computer that has it as a keyboard
   S_NOT_SAME = 25,     // 11hs: PW_MERGE, the two entries have different usernames (two accounts)
+  S_NO_CODE = 26,      // 11in (#147): OTP, the owner said yes but the signer did not make the code; the KEY's screen says why
 };
 constexpr size_t NONCE = 16, COMMIT = 32;
 // life byte in HELLO: what the KEY is in now

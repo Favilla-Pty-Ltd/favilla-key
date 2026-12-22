@@ -33,7 +33,6 @@ int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n) {
     if (!s_init) init_once();
     if (n < 2) return 0;
     g_door = DOOR_PASSKEY; g_vlt_open_left = VLT_PER_SITTING; g_vlt_tag_left = VLT_PER_SITTING; g_lbl_used = 0;
-    if (d[1] & 0x80) g_totp_last = 0;
     const uint8_t op = d[0] % 9, mode = d[1] % 4;
     uint8_t buf[VLT_IN_LEN]; size_t bl = 0;
     const uint8_t *p = d + 2; size_t pn = n - 2;
