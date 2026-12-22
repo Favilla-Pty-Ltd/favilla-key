@@ -43,6 +43,17 @@ chrome.runtime.onInstalled.addListener(function(){
   }).catch(function(){});
 });
 
+// 0.6.2 (owner, 22 Dec 2026): the button in the login box with no KEY on this computer: open the
+// pop-up on the phone's QR. It is the toolbar's own pop-up, never a QR drawn in the page: a page
+// could copy that. The pop-up reads the note once, and only for this tab and the next few seconds.
+async function toPhone(tab, why){
+  try {
+    await chrome.storage.session.set({ phoneAsk: { tab: tab.id, at: Date.now() } });
+    await chrome.action.openPopup({ windowId: tab.windowId });
+    return { ok: false, why: 'phone' };
+  } catch(e){ chrome.storage.session.remove('phoneAsk').catch(function(){}); return { ok: false, why: why, toolbar: true }; }   // an older Chrome
+}
+
 // 11z: the page found the site's one-time code box; the KEY types the code (Enter after it when asked)
 chrome.runtime.onMessage.addListener(function(msg, sender, reply){
   if(!msg || msg.type !== 'favilla-code' || !sender.tab || sender.frameId !== 0) return;
@@ -70,8 +81,8 @@ chrome.runtime.onMessage.addListener(function(msg, sender, reply){
   if(!host){ reply({ ok: false, why: 'site' }); return; }
   if(user.length > 100 || /[^\x20-\x7E]/.test(user)) user = '';
   (async function(){
-    var p = await D.getPair(); if(!p) return { ok: false, why: 'unpaired' };
-    var dev = await D.find(); if(!dev) return { ok: false, why: 'nokey' };
+    var p = await D.getPair(); if(!p) return toPhone(sender.tab, 'unpaired');
+    var dev = await D.find(); if(!dev) return toPhone(sender.tab, 'nokey');
     var r = await D.request(F.C.NEW_LOGIN, F.loginBody(host, user, form));
     if(r.status === 7 && form){ r = await D.request(F.C.NEW_LOGIN, F.loginBody(host, user)); form = 0; }
     if(r.status === 0 && r.ctr !== undefined) pending[r.ctr] = { tab: sender.tab.id, host: host, auto: false, fields: 0 };
@@ -95,8 +106,8 @@ chrome.runtime.onMessage.addListener(function(msg, sender, reply){
   (async function(){
     var st = await settings();
     if(!explicitAsk && (!st.auto || st.noAuto.indexOf(host) >= 0 || !sender.tab.active)) return { ok: false, why: 'off' };
-    var p = await D.getPair(); if(!p) return { ok: false, why: 'unpaired' };
-    var dev = await D.find(); if(!dev) return { ok: false, why: 'nokey' };
+    var p = await D.getPair(); if(!p) return msg.explicitAsk ? toPhone(sender.tab, 'unpaired') : { ok: false, why: 'unpaired' };
+    var dev = await D.find(); if(!dev) return msg.explicitAsk ? toPhone(sender.tab, 'nokey') : { ok: false, why: 'nokey' };
     var r = await D.request(explicitAsk ? F.C.SIGN_IN : F.C.AUTO_SIGN_IN, F.loginBody(host, user, fields));
     if(r.status === 0 && r.ctr !== undefined) pending[r.ctr] = { tab: sender.tab.id, host: host, auto: !explicitAsk, fields: fields };
     note(host, !explicitAsk, r.status === 0 ? 'asked' : r.status);

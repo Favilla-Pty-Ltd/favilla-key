@@ -197,6 +197,6 @@
       userHintOk = u ? USER_OK : USER_NONE;
       window.__favillaFill(h, u);
     }, function(){ userHintOk = 'This page cannot be read. Type the username.'; window.__favillaFill(h, ''); });
-  }).catch(function(){ window.__favillaFill('', ''); }).then(function(){ if(window.__favillaReady) window.__favillaReady(); });
+  }).catch(function(){ window.__favillaFill('', ''); }).then(function(){ window.__favillaFilled = true; if(window.__favillaReady) window.__favillaReady(); });
   update();
 })();

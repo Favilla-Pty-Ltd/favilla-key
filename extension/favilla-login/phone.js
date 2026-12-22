@@ -223,8 +223,20 @@
   $('user').addEventListener('input', function(){ if(!$('pgo').disabled) note(''); });
   window.addEventListener('pagehide', stop);
 
+  // 0.6.2: opened by the button in the page's login box: straight to the QR, once the page has been
+  // looked at and popup.js has read the username.
+  var looked = false, asked = false;
+  function auto(){
+    if(asked || !looked || !window.__favillaFilled) return;
+    asked = true;
+    chrome.storage.session.get('phoneAsk').then(function(v){
+      var a = v.phoneAsk; if(!a) return;
+      chrome.storage.session.remove('phoneAsk');
+      if(a.tab === tab.id && Date.now() - a.at < 10000 && !$('pgo').disabled && !run) start();
+    }).catch(function(){});
+  }
   var pageUser = '';
-  window.__favillaReady = function(){ if(pageUser && !$('user').value) window.__favillaSetUser(pageUser); };   // popup.js has filled its boxes
+  window.__favillaReady = function(){ if(pageUser && !$('user').value) window.__favillaSetUser(pageUser); auto(); };   // popup.js has filled its boxes
   setOp(OP.FILL); $('pgo').disabled = true;
   chrome.tabs.query({ active: true, currentWindow: true }).then(function(tabs){
     tab = tabs && tabs[0]; var h = tab ? hostFor(tab.url || '') : {};
@@ -235,8 +247,8 @@
     return look().then(function(i){
       if(!i){ off('Refresh this page, then click Favilla again.'); return; }
       if(!i.boxes){ off(i.first ? 'This page asks for the username first. Go on to the password page, then click Favilla again.' : 'No password box found on this page. Open the sign-in or sign-up form, then click Favilla again.'); return; }
-      setOp(i.kind); pageUser = i.user || ''; window.__favillaReady();
-      $('pgo').disabled = false;
+      setOp(i.kind); pageUser = i.user || '';
+      $('pgo').disabled = false; looked = true; window.__favillaReady();
     });
   }).catch(function(){ off('This page cannot be read, so Favilla cannot fill it.'); });
 })();

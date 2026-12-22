@@ -118,9 +118,10 @@ The extension's list defaults to `nos.lol`, `relay.damus.io` and `relay.primal.n
 - `extension/link_vectors.json`: fixed keys, the QR, its digest, the code, and the three messages with the NIP-44 key, nonce, plaintext and content. Both apps must read the QR, reach the same code, open all three events and make the hello's content byte for byte. Never change the vectors to fit an app.
 - The bundled library (`nostr.js`, see `LICENSES.txt`) was checked against the vault link's own vectors (`harness/pqsb_split/link_vectors.json`): the three BIP-340 signatures, the conversation key and the four NIP-44 payloads all match.
 
-## The pop-up (extension 0.6.0, 0.6.1)
+## The pop-up (extension 0.6.0 to 0.6.2)
 
 - The site is the tab's own host name (without `www.`). https pages only, and `localhost` for the test pages.
+- The Favilla button in a login box opens this same pop-up, already on the QR, when no KEY is paired and connected over USB (0.6.2, the owner's ask of 22 Dec 2026). It is always the toolbar's pop-up, never a QR drawn in the page, which a page could copy. Only a real click does it.
 - It needs a password box on the page before it starts. A page that asks for the username first says to go on to the password page.
 - A new login needs a username, so the KEY never saves one with nobody's name on it.
 - The QR is drawn only once a relay has answered the subscription, and names only the relays that did: relays do not keep these events, so a hello sent before anyone listens is lost.

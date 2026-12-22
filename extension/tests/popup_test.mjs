@@ -114,6 +114,31 @@ const PW = 'Vk7#mTq2-xLw9!pRz4', OLD = 'old-Pass-1';
   ok(await o.tab.locator('div[data-favilla]').count() === 1, 'and there is one Favilla button in the page'); await close(o);
   ok(JSON.parse(fs.readFileSync(path.join(ext, 'manifest.json'))).version === /var VER = '([^']+)'/.exec(fs.readFileSync(path.join(ext, 'content.js'), 'utf8'))[1], 'content.js carries the manifest\'s version');
 }
+{ // the button in the login box, no KEY on this computer: the pop-up opens on the QR
+  await sw.evaluate(() => { self.__opened = 0; const real = chrome.action.openPopup.bind(chrome.action); self.__real = real; chrome.action.openPopup = async o => { self.__opened++; if (self.__old) throw new Error('old'); }; });
+  const press = async tab => { await tab.bringToFront(); const b = await tab.locator('div[data-favilla]').boundingBox(); await tab.mouse.click(b.x + b.width / 2, b.y + b.height / 2); await tab.waitForTimeout(500); };
+  for (const [page, op, user] of [['signup.html', 1, 'me@example.com'], ['signin.html', 3, '']]) {
+    const url = at(page), tab = await ctx.newPage(); await tab.goto(url); await tab.waitForTimeout(700); if (user) await tab.fill('#email', user);
+    const n = await sw.evaluate(() => self.__opened); await press(tab); ok(await sw.evaluate(() => self.__opened) === n + 1, page + ': the button in the box opens the pop-up');
+    const tid = await sw.evaluate(async u => (await chrome.tabs.query({})).find(t => t.url === u).id, url);
+    const pop = await ctx.newPage(); await pop.setViewportSize({ width: 324, height: 600 });
+    await pop.addInitScript(t => { const q = chrome.tabs.query.bind(chrome.tabs); chrome.tabs.query = async o => o && o.active ? [await chrome.tabs.get(t)] : q(o); let f; Object.defineProperty(window, 'qrcode', { configurable: true, get: () => f, set: mk => { f = Object.assign(function (a, b) { const x = mk(a, b), add = x.addData.bind(x); x.addData = (s, m) => { window.__qr = s; add(s, m); }; return x; }, mk); } }); }, tid);
+    await pop.goto(`chrome-extension://${id}/popup.html`); await pop.waitForSelector('#rqr:not([hidden])', { timeout: 9000 }).catch(() => {});
+    ok(await pop.isVisible('#pqr'), page + ': and it is on the QR with no more clicks');
+    const f = L.readQr(await pop.evaluate(() => window.__qr), now()); ok(f.op === op && f.user === user, page + ': the right job, with the username from the page');
+    await pop.reload(); await pop.waitForTimeout(700); ok(await pop.isVisible('#pgo') && !await pop.isVisible('#pqr'), page + ': opened by hand later, it waits to be asked');
+    await pop.close(); await tab.close(); subs = [];
+  }
+  const tab = await ctx.newPage(); await tab.goto(at('signup.html')); await tab.waitForTimeout(700); await tab.click('#pw'); await tab.waitForTimeout(300);
+  const n = await sw.evaluate(() => self.__opened); await tab.evaluate(() => document.querySelector('div[data-favilla]').click()); await tab.waitForTimeout(400);
+  ok(await sw.evaluate(() => self.__opened) === n, 'the page itself cannot press the button'); await tab.close();
+  const tab2 = await ctx.newPage(); await tab2.goto(at('signin.html')); await tab2.waitForTimeout(700); ok(await sw.evaluate(() => self.__opened) === n, 'a sign-in page on its own opens nothing');
+  await sw.evaluate(() => { self.__old = true; }); await press(tab2); ok(!(await sw.evaluate(() => chrome.storage.session.get('phoneAsk'))).phoneAsk, 'a Chrome that cannot open it leaves nothing behind'); await tab2.close();
+  await sw.evaluate(() => { chrome.action.openPopup = self.__real; });
+  // and once with Chrome's own openPopup
+  const tab3 = await ctx.newPage(); await tab3.goto(at('signin.html')); await tab3.waitForTimeout(700); await press(tab3); await tab3.waitForTimeout(800);
+  const seen = await sw.evaluate(async () => (await chrome.runtime.getContexts({ contextTypes: ['POPUP'] })).length); console.log(seen ? 'ok:   Chrome opened its real pop-up' : 'note: Chrome did not open a real pop-up in this headless run'); await tab3.close(); subs = [];
+}
 { // no relay at all; Options
   down = new Set(['nos.lol', 'relay.damus.io', 'relay.primal.net']); const o = await open(at('signin.html')); await o.pop.click('#pgo'); await o.pop.waitForSelector('#rend:not([hidden])', { timeout: 13000 });
   ok(await o.pop.textContent('#rtitle') === 'No connection', 'no relay: no QR, and it says so'); await close(o); down = new Set();
