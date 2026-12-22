@@ -262,7 +262,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Browser link vectors
-        run: node extension/tests/link_test.mjs
+        run: node extension/tests/link_test.mjs && node extension/tests/link_pages_test.mjs
       - name: Version
         id: v
         run: |

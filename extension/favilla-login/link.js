@@ -9,7 +9,8 @@
   var N = root.FavillaNostr;
   var KIND = 28333, QR_TTL = 120, SKEW = 30, SESSION_TTL = 300;
   var APP = 'favilla:link?', WEB = 'https://favillakey.io/link/#';   // the app's own scanner; the phone's camera
-  var OPS = { NEW: 1, CHANGE: 2, FILL: 3 };
+  var OPS = { NEW: 1, CHANGE: 2, FILL: 3, PAGES: 4 };
+  var ASKS = ['user', 'login', 'code', 'new', 'change'], MAX_ASKS = 8;
   var te = new TextEncoder();
   var PLAIN = /^[\x20-\x7E]*$/, RELAY = /^[a-z0-9]([a-z0-9.-]{0,98}[a-z0-9])?(:\d{1,5})?$/;
   var WHY = ['declined', 'locked', 'busy', 'timeout', 'no-login', 'not-vault', 'error'];
@@ -23,7 +24,7 @@
     return N.sha256(te.encode(['favilla-link-1', f.op, f.b, f.e, f.t, f.relays.join(','), f.name, f.site, f.user].join('\n')));
   }
   function checkFields(f) {
-    if (f.op !== 1 && f.op !== 2 && f.op !== 3) throw new Error('bad op');
+    if ([1, 2, 3, 4].indexOf(f.op) < 0) throw new Error('bad op');
     if (!/^[0-9a-f]{64}$/.test(f.b) || !/^[0-9a-f]{64}$/.test(f.e)) throw new Error('bad key');
     if (!Number.isInteger(f.t) || f.t < 1700000000 || f.t > 4102444800) throw new Error('bad time');
     if (!Array.isArray(f.relays) || f.relays.length < 1 || f.relays.length > 4) throw new Error('bad relays');
@@ -57,7 +58,7 @@
       q[k] = kv.slice(i + 1); seen++;
     });
     if (q.v !== '1') throw new Error('unknown version');
-    if (!/^[123]$/.test(q.o || '') || !/^\d{10}$/.test(q.t || '')) throw new Error('bad field');
+    if (!/^[1-4]$/.test(q.o || '') || !/^\d{10}$/.test(q.t || '')) throw new Error('bad field');
     var b = ub64u(q.b || ''), e = ub64u(q.e || ''), g = ub64u(q.g || '');
     if (b.length !== 32 || e.length !== 32 || g.length !== 64) throw new Error('bad key');
     var dec = function (s) { try { return decodeURIComponent(s || ''); } catch (x) { throw new Error('bad text'); } };
@@ -133,5 +134,58 @@
     };
   }
 
-  root.FavillaLink = { RELAY: RELAY, KIND: KIND, QR_TTL: QR_TTL, SESSION_TTL: SESSION_TTL, OPS: OPS, WHY: WHY, makeQr: makeQr, readQr: readQr, code: code, seal: seal, open: open, session: session, b64u: b64u, ub64u: ub64u };
+  // Op 4: one scan for a sign-in that runs over several pages, as the KEY does over USB. The
+  // browser asks for one page's boxes at a time and the KEY's ENTER answers each. Nothing is
+  // held between pages but this session's key. The same shape as session(): no I/O.
+  function text(v, max) { return typeof v === 'string' && v.length > 0 && v.length <= max; }
+  function pages(esk, fields) {
+    var phone = null, over = false, n = 0, open1 = null, ePub = N.getPublicKey(esk), late = function (now) { return now > fields.t + SESSION_TTL; };
+    return {
+      pub: ePub,
+      expired: late,
+      over: function () { return over; },
+      phone: function () { return phone; },
+      waiting: function () { return open1 ? open1.w : null; },
+      // the event asking for this page's boxes, or null: before the hello, with one still open, after 8, or when over
+      ask: function (w, user, now) {
+        if (over || !phone || open1 || n >= MAX_ASKS || late(now) || ASKS.indexOf(w) < 0) return null;
+        if (user && (user.length > 100 || !PLAIN.test(user))) user = '';
+        if (w === 'new' && !user) return null;
+        open1 = { i: ++n, w: w };
+        var b = { t: 'ask', i: n, w: w }; if (user) b.u = user;
+        return seal(esk, phone, b, now);
+      },
+      feed: function (ev, now) {
+        if (over || late(now)) return null;
+        var m; try { m = open(esk, ev); } catch (x) { return null; }
+        if (m.at < fields.t - 60 || m.at > fields.t + SESSION_TTL + 60) return null;
+        var b = m.body;
+        if (b.t === 'hello') {
+          if (phone || b.v !== 1) return null;
+          if (b.n !== undefined && (typeof b.n !== 'string' || b.n.length > 40 || !PLAIN.test(b.n))) return null;
+          phone = m.from;
+          return { show: 'code', code: code(fields.b, fields.e, phone), name: b.n || '' };
+        }
+        if (!phone || m.from !== phone) return null;
+        if (b.t === 'end') { over = true; open1 = null; return { ended: true }; }
+        if (b.t !== 'got' || !open1 || b.i !== open1.i) return null;
+        var a = open1; open1 = null;
+        if (b.ok !== true) return { i: a.i, w: a.w, failed: WHY.indexOf(b.why) >= 0 ? b.why : 'error' };
+        var bad = { i: a.i, w: a.w, failed: 'error' }, g = { i: a.i, w: a.w };
+        // each answer carries what its page asked for and nothing more
+        var may = { user: ['u'], login: ['p', 'u'], code: ['o'], 'new': ['p'], change: ['p', 'c', 'u'] }[a.w];
+        for (var k in b) if (['t', 'i', 'ok'].indexOf(k) < 0 && may.indexOf(k) < 0) return bad;
+        if (!text(b[may[0]], a.w === 'user' ? 100 : 200)) return bad;
+        if (b.u !== undefined) { if (!text(b.u, 100)) return bad; g.user = b.u; }
+        if (b.c !== undefined) { if (!text(b.c, 200)) return bad; g.current = b.c; }
+        if (a.w === 'code') { if (!/^\d{6,8}$/.test(b.o)) return bad; g.code = b.o; }
+        if (b.p !== undefined) g.password = b.p;
+        return { fill: g };
+      },
+      done: function (i, filled, now) { return phone && !over ? seal(esk, phone, { t: 'done', i: i, filled: filled | 0 }, now) : null; },
+      end: function (now) { if (over) return null; over = true; open1 = null; return phone ? seal(esk, phone, { t: 'end' }, now) : null; }
+    };
+  }
+
+  root.FavillaLink = { pages: pages, ASKS: ASKS, MAX_ASKS: MAX_ASKS,  RELAY: RELAY, KIND: KIND, QR_TTL: QR_TTL, SESSION_TTL: SESSION_TTL, OPS: OPS, WHY: WHY, makeQr: makeQr, readQr: readQr, code: code, seal: seal, open: open, session: session, b64u: b64u, ub64u: ub64u };
 })(typeof self !== 'undefined' ? self : globalThis);

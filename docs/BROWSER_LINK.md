@@ -38,7 +38,7 @@ favilla:link?v=1&o=<op>&b=<browser key>&e=<session key>&t=<time>&r=<relays>[&n=<
 | Field | Meaning | Form |
 |---|---|---|
 | `v` | version | `1` |
-| `o` | what is asked | `1` new login, `2` change this login's password, `3` fill a saved login |
+| `o` | what is asked | `1` new login, `2` change this login's password, `3` fill a saved login, `4` page by page (below) |
 | `b` | the browser's long-term public key | 32 bytes (x-only secp256k1), base64url, no padding |
 | `e` | this session's public key, made fresh for each QR | the same form |
 | `t` | when the QR was made | Unix seconds, 10 digits |
@@ -103,6 +103,35 @@ Each message is one Nostr event of kind **28333** (in the range relays do not ke
 - Messages dated more than 60 s before the QR, or arriving more than 5 minutes after it, are ignored.
 - Anything that does not open, verify and parse is ignored without a word.
 - The password is put into the page and dropped. It is never written to storage, the log or the clipboard, and the session key is forgotten when the popup closes.
+
+## Page by page (op 4)
+
+The owner's ask of 22 Dec 2026, after a bench on a site with the email on one page and the password on the next: do it as the cable does. Over USB the KEY types the username on the first page and is asked again on the password page, so the browser holds nothing. Op 4 is the same over the phone: **one scan, then one ENTER on the KEY for each page.** No password waits in the browser between pages; only this session's key does.
+
+The QR, the hello, the code, the trust rules and the events are as above. After the hello the phone does nothing until the browser asks. For trust, op 4 counts as op 3: it can ask for a saved login.
+
+| From | Body | When |
+|---|---|---|
+| browser | `{"t":"ask","i":<1, 2, ...>,"w":"<what>"[,"u":"<username>"]}` | the page in front of the owner has these boxes |
+| phone | `{"t":"got","i":<the same>,"ok":true, ...}` | after ENTER on the KEY |
+| phone | `{"t":"got","i":<the same>,"ok":false,"why":"<reason>"}` | when it will not happen. The session stays open |
+| browser | `{"t":"done","i":<the same>,"filled":<boxes filled>}` | after filling |
+| either | `{"t":"end"}` | finished, or stopped by the owner. Nothing after it counts |
+
+| `w` | The page has | The phone asks the KEY | `got` carries |
+|---|---|---|---|
+| `user` | a username box only | `FILL` | `u` and nothing else. The phone drops the password the KEY sent with it: it must never go in this answer |
+| `login` | a password box, with or without a username box | `FILL`, with `u` if given | `p`, and `u` when it differs from the ask's or the ask had none |
+| `code` | a one-time code box | `OTP` | `o`, 6 to 8 digits |
+| `new` | a new password box (sign-up). `u` is always given | as op 1 | `p` |
+| `change` | current and new password boxes | as op 2 | `p`, `c`, and `u` as for `login` |
+
+- The KEY needs no change. Asked again for the same site by the same phone within 60 s it shows "Send again?" (one ENTER), and an OTP request within 60 s of a FILL shows that login's code alone (`docs/BLE_PASSKEY_PROTOCOL.md`).
+- One ask at a time, `i` counting up from 1, 8 at most. The phone answers each `i` once and ignores an `i` it has seen or one out of order. A `got` with a field its `w` does not carry is refused by the browser as `error`.
+- The site is the QR's for the whole session. The browser asks only while that tab is on that same host, and only for boxes that are on the page.
+- The session ends 5 minutes after the QR was made, at `end`, or when either side goes away.
+- The phone shows what is being asked each time ("the page asks for your username"), that it is waiting for the next page in between, and a Stop button all the time.
+- Vectors: `extension/link_pages_vectors.json`, ten steps in order. Tests: `node extension/tests/link_pages_test.mjs`.
 
 ## What the app asks of the KEY
 

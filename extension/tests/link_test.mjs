@@ -34,7 +34,7 @@ ok(throws(() => L.readQr(q.uri + '&s=evil.example', T), /twice/), 'a field given
 ok(throws(() => L.readQr(q.uri + '&x=1', T), /unknown/), 'an unknown field is refused');
 ok(throws(() => L.readQr(swap(q.uri, 'v', '2'), T), /version/), 'another version is refused');
 ok(throws(() => L.readQr('favilla:login?v=1&s=a', T)) && throws(() => L.readQr('', T)) && throws(() => L.readQr(q.uri + 'x'.repeat(1000), T)), 'other QR kinds, nothing, and over-long text are refused');
-ok(throws(() => mk({ site: 'caf\u00e9.example' })) && throws(() => mk({ site: '   ' })) && throws(() => mk({ relays: [] })) && throws(() => mk({ relays: ['wss://nos.lol'] })) && throws(() => mk({ op: 4 })) && throws(() => mk({ user: 'x'.repeat(101) })), 'the extension refuses to make a QR with bad fields');
+ok(throws(() => mk({ site: 'caf\u00e9.example' })) && throws(() => mk({ site: '   ' })) && throws(() => mk({ relays: [] })) && throws(() => mk({ relays: ['wss://nos.lol'] })) && throws(() => mk({ op: 5 })) && throws(() => mk({ user: 'x'.repeat(101) })), 'the extension refuses to make a QR with bad fields');
 ok(L.readQr(mk({ user: '', name: '' }).uri, T).user === '', 'a QR with no username or browser name reads');
 ok(L.readQr(mk({ site: 'a b&c=d?e', user: 'x&y=z%' }).uri, T).site === 'a b&c=d?e', 'odd characters in the site and username survive');
 
