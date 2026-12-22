@@ -4684,6 +4684,10 @@ static void passkeyLifeRun(){
         // redrawn only when a number changes, home again a few seconds after the last step
         static int shownA = -1, shownB = -1; static bool hbShown = false;
         const bool scoring = g_hbWant > 0 && g_hbTotal > 0;
+        // 22 Dec 2026 (#142, bench: about 10 s a list): an idle link is a slow one (30 to 45 ms, skip 4, see linkParams),
+        // fine for a short request and not for a leak list of 10 KB. Hold the fast link while a check runs, as the backup does.
+        { static uint32_t wk = 0;
+          if((scoring || (g_hbAskAt && millis() - g_hbAskAt < 15000UL)) && g_btLife && blek::s_up && (!wk || millis() - wk > 5000UL)){ wk = millis(); blek::wake(15000); } }
         const bool lists = g_hbBucketAt && millis() - g_hbBucketAt < 4000UL;
         if((scoring || lists) && !pkLeaveNow() && !blek::reqQueued()){
           if(dimActive) idleDimWake();

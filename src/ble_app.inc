@@ -442,6 +442,7 @@ static void cipherDayRequest(int ci, const chan::Req& r){
 static void healthRequest(int ci, const chan::Req& r){
   const bool in = g_nostrBtLife ? wallet.unlocked : g_pkPinHeld;
   if(!in){ err(ci, r.ctr, chan::S_LOCKED); return; }
+  const uint32_t gap = g_hbAskAt ? millis() - g_hbAskAt : 0; g_hbAskAt = millis() ? millis() : 1;   // #142: the life asks the phone for the fast link while this goes on
   if(r.bodyLen >= 5){
     // 11bc (13 Nov 2026, bench): busy buckets hold about 2,000 lines, so the old
     // 1,200 cap refused them. Now up to what one message carries (about 2,200),
@@ -451,13 +452,15 @@ static void healthRequest(int ci, const chan::Req& r){
     // Refused (0x07) by a signer before v32, as an older KEY refuses it: the app then sends the 18-byte form.
     const int width = (nw & 0x4000) ? 5 : 18;
     if(r.bodyLen != 5 + (size_t)n * width || (width == 5 && !favilla::rk_health_short_ok())){ err(ci, r.ctr, chan::S_BAD_REQUEST); return; }
+    const uint32_t tm = millis();
     const int d = favilla::rk_health_bucket(r.body, r.body + 5, n, !more, width);
+    const uint32_t took = millis() - tm; g_hbAskAt = millis() ? millis() : 1;
     if(!more){ g_hbBuckets++; } g_hbBucketAt = millis() ? millis() : 1;   // 16 Dec 2026: the KEY's own progress screen
     if(d < 0){   // 24 Nov 2026: far too few suffixes for a real bucket (a failed fetch): no verdict, say so
       LOG_BOOT("[APP] HEALTH bucket %02X%02X%X: %u suffixes in all is too few for a real bucket, REFUSED (no verdict, the entries stay pending)\n", r.body[0], r.body[1], r.body[2] >> 4, (unsigned)n);
       err(ci, r.ctr, chan::S_BAD_REQUEST); return;
     }
-    LOG_BOOT("[APP] HEALTH bucket %02X%02X%X: %u suffixes%s, %d entr%s decided\n", r.body[0], r.body[1], r.body[2] >> 4, (unsigned)n, more ? " (a part, more to follow)" : "", d, d == 1 ? "y" : "ies");
+    LOG_BOOT("[APP] HEALTH bucket %02X%02X%X: %u suffixes of %d bytes%s, %d entr%s decided; %lu ms to arrive, %lu ms to match\n", r.body[0], r.body[1], r.body[2] >> 4, (unsigned)n, width, more ? " (a part, more to follow)" : "", d, d == 1 ? "y" : "ies", (unsigned long)gap, (unsigned long)took);
   } else if(r.bodyLen){ err(ci, r.ctr, chan::S_BAD_REQUEST); return; }
   // 16 Dec 2026 (bench: stuck at 100%): the app asked for the list while the KEY was still scoring, so each
   // round held only what was scored so far and the check went round and round. Hold the list (not a bucket)

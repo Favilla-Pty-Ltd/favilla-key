@@ -107,7 +107,7 @@ static void runPasskeysNostr();  // 2 Nov 2026 (2b): the same entry in the NOSTR
 #include "icon_data.h"
 #include "esp_app_desc.h"
 #ifndef FAVILLA_BENCH_DROP
-#define FAVILLA_BENCH_DROP "11il"   // the bench drop name, printed at boot ([BUILD] line)
+#define FAVILLA_BENCH_DROP "11im"   // the bench drop name, printed at boot ([BUILD] line)
 const char g_fwDrop[] = FAVILLA_BENCH_DROP;   // 8y: for ble_kbd.h (included earlier)
 #endif
 #include "vchan_hid.h"   // 4 Nov 2026 (Vault phase 5 stage 2 PROBE): the Favilla channel for the extension (WebHID); envs favilla_key_fido_vchan and favilla_key_fido_pmv
@@ -28726,6 +28726,7 @@ volatile int g_hbDoneNow = 0;
 volatile int g_hbTotal = 0;                 // 16 Dec 2026: how many this Check breaches asked for, for the KEY's own progress screen
 volatile uint32_t g_hbBucketAt = 0;         // 16 Dec 2026: when the last leak list arrived from the app
 volatile int g_hbBuckets = 0;               //   and how many this sitting
+volatile uint32_t g_hbAskAt = 0;            // 22 Dec 2026 (#142): when the app last sent anything of a breach check (the life holds the fast Bluetooth link meanwhile)
 volatile int g_hbOneSlot = -1;   // 11ax (issue #30): ASSESS_ONE: this slot first, then the usual backfill
 // 11ax: run a pending ASSESS_ONE (one OPEN, on the loop that owns the G0). Both
 // lives' backfill blocks call this first. True if it ran.
