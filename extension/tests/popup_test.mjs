@@ -50,7 +50,7 @@ const PW = 'Vk7#mTq2-xLw9!pRz4', OLD = 'old-Pass-1';
 
 { // a sign-up
   const o = await open(at('signup.html')); const { tab, pop } = o;
-  ok(await pop.textContent('#pgo') === 'Make a password', 'a sign-up page offers Make a password'); await shot(pop, '1-home');
+  ok(await pop.textContent('#pgo') === 'Make a password' && await pop.isVisible('#user'), 'a sign-up page offers Make a password, with the username box'); await shot(pop, '1-home');
   await pop.click('#pgo'); ok(/username or email/.test(await pop.textContent('#pnote')), 'a new login needs a username first');
   await pop.fill('#user', 'me@example.com'); await pop.click('#pgo');
   const ph = await scan(pop); await shot(pop, '2-qr');
@@ -79,7 +79,7 @@ const PW = 'Vk7#mTq2-xLw9!pRz4', OLD = 'old-Pass-1';
 }
 { // a sign-in, the KEY's username replacing what was there; one relay down
   down = new Set(['nos.lol']); const o = await open(at('signin.html')); const { tab, pop } = o; await tab.fill('#email', 'wrong');
-  ok(await pop.textContent('#pgo') === 'Sign in', 'a sign-in page offers Sign in'); await pop.click('#pgo'); const ph = await scan(pop);
+  ok(await pop.textContent('#pgo') === 'Sign in' && !await pop.isVisible('#user'), 'a sign-in page offers Sign in and asks for no username'); await pop.click('#pgo'); const ph = await scan(pop);
   ok(ph.f.op === 3 && ph.f.relays.join() === 'relay.damus.io,relay.primal.net', 'a relay that is down is left out of the QR');
   ph.say({ t: 'hello', v: 1 }); ph.say({ t: 'result', ok: true, u: 'right@example.com', p: PW }); await pop.waitForSelector('#rend:not([hidden])');
   ok(await val(tab, '#email') === 'right@example.com' && await val(tab, '#pw') === PW, 'username and password are filled'); await close(o); down = new Set();
@@ -104,7 +104,7 @@ const PW = 'Vk7#mTq2-xLw9!pRz4', OLD = 'old-Pass-1';
   ok(await val(o.tab, '#pw') === PW && await val(o.tab, '#pw2') === PW, 'Sign in on a sign-up page fills both boxes (the way back after a missed fill)'); await close(o);
   o = await open(at('short.html')); await o.pop.fill('#user', 'a@b.c'); await o.pop.click('#pgo'); ph = await scan(o.pop); ph.say({ t: 'hello', v: 1 }); ph.say({ t: 'result', ok: true, p: PW }); await o.pop.waitForSelector('#rend:not([hidden])');
   ok(/takes 8 characters/.test(await o.pop.textContent('#rtext')), 'a box too short for the password is said plainly'); await close(o);
-  o = await open(at('first.html')); ok(await o.pop.isDisabled('#pgo') && /username first/.test(await o.pop.textContent('#pnote')), 'a username-only page: go on to the password page'); await shot(o.pop, '8-first'); await close(o);
+  o = await open(at('first.html')); ok(await o.pop.isDisabled('#pgo') && /email or username first/.test(await o.pop.textContent('#pnote')), 'a username-only page: go on to the password page'); await shot(o.pop, '8-first'); await close(o);
   o = await open(at('none.html')); ok(await o.pop.isDisabled('#pgo'), 'a page with no form: the button is off'); await close(o);
 }
 { // the bench of 22 Dec: an older page script, still alive, in the tab
@@ -147,7 +147,7 @@ const PW = 'Vk7#mTq2-xLw9!pRz4', OLD = 'old-Pass-1';
   ok((await val(p, '#relays')) === 'relay.example.com\nnos.lol', 'Options tidies and keeps the relays'); await p.fill('#relays', 'http://x/y'); await p.click('#relaysave'); ok(/Not a relay/.test(await p.textContent('#relayhint')), 'and refuses a bad one'); await p.click('#relayreset');
   if (shots) await p.screenshot({ path: path.join(shots, '9-options.png'), fullPage: true });
   await p.click('#linkforget'); await p.waitForTimeout(150); ok(!(await sw.evaluate(() => chrome.storage.local.get('linkKey'))).linkKey, 'Reset phone pairing drops the browser key');
-  const o2 = await open(at('signin.html')); await o2.pop.click('#keyqr>summary'); await shot(o2.pop, '10-camera'); ok(await o2.pop.isVisible('#qr'), 'the KEY\'s camera code is still there'); await close(o2);
+  const o2 = await open(at('signin.html')); await o2.pop.click('#keyqr>summary'); await shot(o2.pop, '10-camera'); ok(await o2.pop.isVisible('#qr') && await o2.pop.isVisible('#user'), 'the KEY\'s camera code is still there'); await close(o2);
 }
 ok(!errs.length, 'no errors on the extension\'s pages' + (errs.length ? ': ' + errs.join(' | ') : ''));
 console.log(bad ? `\n${bad} FAILED` : '\nall passed'); await ctx.close(); srv.close(); process.exit(bad ? 1 : 0);

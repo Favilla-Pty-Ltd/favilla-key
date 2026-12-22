@@ -105,8 +105,12 @@
     op = o; $('pgo').textContent = NAME[o];
     [OP.NEW, OP.CHANGE, OP.FILL].forEach(function(x){ $('pop' + x).hidden = x === o; });
     $('uneed').textContent = o === OP.NEW ? 'needed' : 'optional';
+    ublock();
     note('');
   }
+  // The username box is for a new login, whose name the KEY cannot know. For a saved one the KEY
+  // sends the username itself (owner, 22 Dec 2026). The KEY's camera and the USB buttons use it too.
+  function ublock(){ $('ublock').hidden = !(op === OP.NEW || $('keyqr').open || $('phone').classList.contains('second')); }
   function note(t, bad){ $('pnote').textContent = t || 'Your phone asks the KEY. The password goes straight into this page.'; $('pnote').classList.toggle('bad', !!bad); }
   function off(t){ $('pgo').disabled = true; $('pops').hidden = true; note(t); }
   function show(part){   // which part of the running session is on screen
@@ -221,6 +225,8 @@
   $('rcancel').addEventListener('click', function(){ stop(); show('home'); });
   [OP.NEW, OP.CHANGE, OP.FILL].forEach(function(x){ $('pop' + x).addEventListener('click', function(){ setOp(x); }); });
   $('user').addEventListener('input', function(){ if(!$('pgo').disabled) note(''); });
+  $('keyqr').addEventListener('toggle', ublock);
+  new MutationObserver(ublock).observe($('phone'), { attributes: true, attributeFilter: ['class'] });
   window.addEventListener('pagehide', stop);
 
   // 0.6.2: opened by the button in the page's login box: straight to the QR, once the page has been
@@ -246,7 +252,7 @@
     if(host.length > 100){ off('This site\u2019s address is too long for the KEY.'); return; }
     return look().then(function(i){
       if(!i){ off('Refresh this page, then click Favilla again.'); return; }
-      if(!i.boxes){ off(i.first ? 'This page asks for the username first. Go on to the password page, then click Favilla again.' : 'No password box found on this page. Open the sign-in or sign-up form, then click Favilla again.'); return; }
+      if(!i.boxes){ off(i.first ? 'This site asks for your email or username first. Fill it in, press the site\u2019s own button, and click Favilla again when the password box appears.' : 'No password box found on this page. Open the sign-in or sign-up form, then click Favilla again.'); return; }
       setOp(i.kind); pageUser = i.user || '';
       $('pgo').disabled = false; looked = true; window.__favillaReady();
     });
