@@ -118,7 +118,7 @@ The extension's list defaults to `nos.lol`, `relay.damus.io` and `relay.primal.n
 - `extension/link_vectors.json`: fixed keys, the QR, its digest, the code, and the three messages with the NIP-44 key, nonce, plaintext and content. Both apps must read the QR, reach the same code, open all three events and make the hello's content byte for byte. Never change the vectors to fit an app.
 - The bundled library (`nostr.js`, see `LICENSES.txt`) was checked against the vault link's own vectors (`harness/pqsb_split/link_vectors.json`): the three BIP-340 signatures, the conversation key and the four NIP-44 payloads all match.
 
-## The pop-up (extension 0.6.0)
+## The pop-up (extension 0.6.0, 0.6.1)
 
 - The site is the tab's own host name (without `www.`). https pages only, and `localhost` for the test pages.
 - It needs a password box on the page before it starts. A page that asks for the username first says to go on to the password page.

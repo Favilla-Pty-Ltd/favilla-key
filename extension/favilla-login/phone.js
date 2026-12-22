@@ -93,11 +93,11 @@
   function inPage(func, args){
     return chrome.scripting.executeScript({ target: { tabId: tab.id }, func: func, args: args || [] }).then(function(r){ return r && r[0] ? r[0].result : null; });
   }
+  // The page script of these very files goes in first, every time: it leaves at once if it is
+  // already there, and takes over from an older copy (a tab from before an update, or new files
+  // on disk without a reload of the extension: bench, 22 Dec 2026).
   function look(){
-    return inPage(pageInfo).then(function(i){
-      if(i) return i;   // else a tab opened before the extension was: give it the page script
-      return chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content.js'] }).then(function(){ return inPage(pageInfo); });
-    });
+    return chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content.js'] }).then(function(){ return inPage(pageInfo); });
   }
 
   // ---- the screen ----
@@ -233,7 +233,8 @@
     host = h.host; $('phost').textContent = host;
     if(host.length > 100){ off('This site\u2019s address is too long for the KEY.'); return; }
     return look().then(function(i){
-      if(!i || !i.boxes){ off(i && i.first ? 'This page asks for the username first. Go on to the password page, then click Favilla again.' : 'No password box found on this page. Open the sign-in or sign-up form, then click Favilla again.'); return; }
+      if(!i){ off('Refresh this page, then click Favilla again.'); return; }
+      if(!i.boxes){ off(i.first ? 'This page asks for the username first. Go on to the password page, then click Favilla again.' : 'No password box found on this page. Open the sign-in or sign-up form, then click Favilla again.'); return; }
       setOp(i.kind); pageUser = i.user || ''; window.__favillaReady();
       $('pgo').disabled = false;
     });

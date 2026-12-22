@@ -107,6 +107,13 @@ const PW = 'Vk7#mTq2-xLw9!pRz4', OLD = 'old-Pass-1';
   o = await open(at('first.html')); ok(await o.pop.isDisabled('#pgo') && /username first/.test(await o.pop.textContent('#pnote')), 'a username-only page: go on to the password page'); await shot(o.pop, '8-first'); await close(o);
   o = await open(at('none.html')); ok(await o.pop.isDisabled('#pgo'), 'a page with no form: the button is off'); await close(o);
 }
+{ // the bench of 22 Dec: an older page script, still alive, in the tab
+  const o = await open(at('signup.html')); const tid = await sw.evaluate(async u => (await chrome.tabs.query({})).find(t => t.url === u).id, at('signup.html'));
+  await sw.evaluate(id => chrome.scripting.executeScript({ target: { tabId: id }, func: () => { window.__favillaContent.stop(); window.__favillaContent = { alive: () => true, stop() {} }; } }), tid);
+  await o.pop.reload(); await o.pop.waitForTimeout(600); ok(await o.pop.isEnabled('#pgo') && await o.pop.textContent('#pgo') === 'Make a password', 'an old page script is replaced, the boxes are found');
+  ok(await o.tab.locator('div[data-favilla]').count() === 1, 'and there is one Favilla button in the page'); await close(o);
+  ok(JSON.parse(fs.readFileSync(path.join(ext, 'manifest.json'))).version === /var VER = '([^']+)'/.exec(fs.readFileSync(path.join(ext, 'content.js'), 'utf8'))[1], 'content.js carries the manifest\'s version');
+}
 { // no relay at all; Options
   down = new Set(['nos.lol', 'relay.damus.io', 'relay.primal.net']); const o = await open(at('signin.html')); await o.pop.click('#pgo'); await o.pop.waitForSelector('#rend:not([hidden])', { timeout: 13000 });
   ok(await o.pop.textContent('#rtitle') === 'No connection', 'no relay: no QR, and it says so'); await close(o); down = new Set();

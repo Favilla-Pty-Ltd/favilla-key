@@ -12,7 +12,10 @@
   // this script into tabs that were already open. A copy left from the old
   // version can no longer reach the extension: it is stopped and replaced.
   var prev = window.__favillaContent;
-  if(prev && typeof prev.alive === 'function' && prev.alive()) return;
+  // 0.6.1 (bench 22 Dec): new files on disk without a reload of the extension: the pop-up was new and
+  // this script, still running, was old and alive. A copy of another version is replaced too.
+  var VER = '0.6.1';
+  if(prev && prev.ver === VER && typeof prev.alive === 'function' && prev.alive()) return;
   if(prev && typeof prev.stop === 'function'){ try { prev.stop(); } catch(e){} }
   if(prev === true){   // a 0.5.4 or older copy: take its button off the page
     try { Array.prototype.forEach.call(document.querySelectorAll('body > div[style*="2147483646"]:not([data-favilla])'), function(d){ d.remove(); }); } catch(e){}
@@ -22,7 +25,8 @@
   // DOM is shared, the old copy's variables are not.
   try { Array.prototype.forEach.call(document.querySelectorAll('div[data-favilla]'), function(d){ d.remove(); }); } catch(e){}
   var mo = null, iv = 0;
-  window.__favillaContent = {
+  var me = window.__favillaContent = {
+    ver: VER,
     alive: function(){ try { return !!(chrome.runtime && chrome.runtime.id); } catch(e){ return false; } },
     stop: function(){ try { if(mo) mo.disconnect(); clearInterval(iv); clearTimeout(timer); disarm(); if(btnHost) btnHost.remove(); } catch(e){} },
     linkInfo: function(){ return linkInfo(); }, linkFill: function(d){ return linkFill(d); }   // 0.6.0: the phone link, called by the pop-up only
@@ -340,7 +344,7 @@
   }
 
   chrome.runtime.onMessage.addListener(function(m){
-    if(!m || m.type !== 'favilla-result') return;
+    if(!m || m.type !== 'favilla-result' || window.__favillaContent !== me) return;
     disarm();
     var t = { 1: 'Typed', 2: 'Nothing typed', 3: 'Nothing saved for this site on the KEY', 13: 'Saved on the KEY' }[m.status];
     if(t && (m.status !== 3 || lastExplicit)) chip(t);   // an automatic ask with nothing saved stays silent
@@ -373,7 +377,7 @@
   // leaving a tab lets it ask again when it comes back (only while a login
   // form is still on the page). The KEY lets the newer ask replace the old one.
   document.addEventListener('visibilitychange', function(){
-    if(!window.__favillaContent || !window.__favillaContent.alive()) return;
+    if(window.__favillaContent !== me || !me.alive()) return;   // 0.6.1: a copy that was replaced stays quiet
     if(document.visibilityState === 'hidden'){ asked = ''; codeAsked = ''; disarm(); }
     soon();
   });
