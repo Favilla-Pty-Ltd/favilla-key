@@ -107,7 +107,7 @@ static void vaRestoreScreen(){
 // 0 open; else the HTTP answer was sent.
 // v19 (13 Nov 2026, one door one PIN): the NOSTR life opens no vault record and
 // holds no site index key. These routes answer "gate" (the PWA shows "VAULT mode
-// only"); the relay backup, which carries the records sealed, still runs here.
+// only"). #131 (19 Dec 2026): the relay backup is the VAULT life's too.
 static int vaCheck(){
   if(!fsec::apiCheckAuth2()){ fsec::apiSend(401, "{\"error\":\"Unauthorized\"}"); return 1; }
   if(!wallet.unlocked){ fsec::apiSend(403, "{\"error\":\"Device locked\",\"locked\":true}"); return 1; }
@@ -489,7 +489,7 @@ static void vaultApiTick(){
     if(g_vj.phase == VJP_ASK || g_vj.phase == VJP_WORK){ bool ask = g_vj.phase == VJP_ASK; if(ask) securityUxEnd(); vaJobEnd(-103, "locked"); if(ask) vaRestoreScreen(); }
     return;
   }
-  vpubPendingTick();   // v19: once per unlock, the publishing key copy under the daily layer
+  vpubRetireTick();   // #131: once per unlock, delete the old publishing key copy under the daily PIN
   if(fidoPromptActive()) return;   // a website's prompt has the screen; we draw again after it
   if(g_vj.phase == VJP_WORK){
     if(g_vj.imp && !g_vImp.open){ vaJobEnd(-106, "window"); return; }   // closed on the KEY after the phone sent it
@@ -853,7 +853,8 @@ void vaultApiRegister(){
     if(vaCheck()) return;
     const int unseen = favilla::rk_health_unseen();
     int n = unseen < 24 ? unseen : 24;
-    g_hbDoneNow = 0; g_hbWant = n;
+    if(favilla::rk_health_all_at_once()) n = unseen < 255 ? unseen : 255;   // 15 Dec 2026: as the app's ASSESS
+    g_hbDoneNow = 0; g_hbWant = n; g_hbTotal = n; g_hbBuckets = 0;
     LOG_BOOT("[VAULT] PWA check all: %d entr%s never assessed, %d to open now\n", unseen, unseen == 1 ? "y" : "ies", n);
     fsec::apiSend(200, "{\"unseen\":" + String(unseen) + ",\"opening\":" + String(n) + "}");
   });

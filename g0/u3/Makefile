@@ -43,6 +43,7 @@ REPRO := -ffile-prefix-map=$(abspath $(G0))=g0 -ffile-prefix-map=$(abspath .)=u3
 CFLAGS := $(CPU) $(DEFS) $(INC) $(REPRO) -Os -Wall -ffunction-sections -fdata-sections -fno-common
 ifeq ($(BOOTED),1)
 CFLAGS += -DU3_BOOTED
+CFLAGS += -DFAV_HCHK   # 15 Dec 2026: the breach check's hashes on the signer (g0/src/hchk.h)
 endif
 LIBFLAGS := $(CFLAGS) -Wno-unused-function -Wno-unused-parameter
 

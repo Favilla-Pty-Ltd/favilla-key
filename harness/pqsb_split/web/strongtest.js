@@ -22,14 +22,18 @@ const shot = async (pg, name) => { if (SHOTS) await pg.waitForTimeout(900); if (
   // a deposit of 100,000 sats to it
   const dep = C.hex(new Uint8Array([2, 0, 0, 0, 1, ...new Uint8Array(32).fill(0x11), 0, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 1, 0xa0, 0x86, 1, 0, 0, 0, 0, 0, 34, 0, 32, ...L.program, 0, 0, 0, 0]));
   await t.addVault(W, C.hex(fvpl));
-  ok((await W.textContent('main')).includes('Vault 7 · level 64 · strong'), 'the page takes it and names it a strong vault');
+  ok((await W.textContent('#barName')) === 'Vault 7' && (await W.textContent('#vDetail')).includes('Level 64 · strong'), 'the page takes it and names it a strong vault');
   await t.depositByHand(W, '', dep);
   await W.waitForSelector('#payAddr');
   ok(!(await W.$('#strong')) && await W.isVisible('#askKey') && !(await W.isVisible('#findSpend')) && await W.isVisible('#strongCard'), 'no switch: a strong vault\'s payment goes to the KEY before any search, and the page cannot search first');
   await W.fill('#payAddr', a0); await W.click('#whole'); await W.fill('#payBtc', '0.0006'); await W.click('[data-fee="3"]'); await W.fill('#feeCustom', '1');
   ok(!(await W.isVisible('#chgAddr')) && (await W.textContent('#chgNote')).includes('New strong vault 8'), 'the change goes into new strong vault 8');
   await shot(W, 'strong-1-form');
-  await W.click('#chgAddrPick'); ok(await W.isVisible('#chgAddr') && (await W.textContent('#chgNote')).includes('not quantum-safe'), 'An address instead: the address box, and a plain warning that it is not quantum-safe');
+  ok((await W.textContent('#fromCard')).includes('Vault 7 · level 64 · strong') && (await W.textContent('#fromCard')).includes('100,000 sats') && /^1 sat\/vB · [\d,]+ sats · [\d.]+% of the vault/.test(await W.textContent('#feeSats')), 'Send: the From card names the vault and its amount; the fee says its rate, sats and share: ' + await W.textContent('#feeSats'));
+  await W.fill('#feeCustom', '200'); ok((await W.textContent('#feeSats')).includes('over 150 sat/vB'), 'fee typo guard: a rate over 150 sat/vB is refused');
+  await W.fill('#feeCustom', '60'); ok((await W.textContent('#feeSats')).includes('more than half the vault'), 'fee typo guard: a fee over half the vault is refused');
+  await W.fill('#feeCustom', '1'); ok(!(await W.textContent('#feeSats')).includes('check the fee'), 'a sane fee is taken again');
+  await W.click('#chgAddrPick'); ok(await W.isVisible('#chgAddr') && (await W.textContent('#chgNote')).includes('only as safe as an ordinary key'), 'An address instead: the address box, and a plain warning that it is only as safe as an ordinary key');
   await W.click('#chgVault');
   await W.click('#askKey'); await W.waitForSelector('#apQr img');
   const payParts = await t.grab(W, '#apQr'), fvpn = t.decode(payParts);
@@ -52,6 +56,12 @@ const shot = async (pg, name) => { if (SHOTS) await pg.waitForTimeout(900); if (
   // approved again: the same number, no second record
   await S.click('#simNonceDone'); await S.click('#simApprove'); await t.scanText(S, payParts.join('\n')); await S.waitForSelector('#simEnter1'); await S.click('#simEnter1'); await S.waitForSelector('#simNonceQr img');
   ok(C.hex(t.decode(await t.grab(S, '#simNonceQr')).subarray(5, 37)) === nonceHex && (await S.evaluate(p => __vault.sim().state.ap2[p].length, C.hex(L.program))) === 1, 'the same payment approved again: the same number, one record');
+  // 13 Dec 2026: a different payment for the same vault: warned, confirmed with a second tap, a second record, its own number
+  const otherPay = fvpn.slice(); otherPay[87] ^= 1;
+  await S.click('#simNonceDone'); await S.click('#simApprove'); await t.scanText(S, t.multipart(otherPay).join('\n')); await S.waitForSelector('#simEnterMore');
+  ok((await S.textContent('main')).includes('approved before') && !(await S.$('#simEnter1')), 'another payment: the KEY warns, no plain approve button');
+  await S.click('#simEnterMore'); await S.click('#simEnterMore'); await S.waitForSelector('#simNonceQr img');
+  ok((await S.evaluate(p => __vault.sim().state.ap2[p].length, C.hex(L.program))) === 2 && C.hex(t.decode(await t.grab(S, '#simNonceQr')).subarray(5, 37)) !== nonceHex, 'confirmed: a second record, and its own number');
   // the page: the number, the new vault, the search
   await W.click('#scanNonce'); await t.scanText(W, nonceParts.join('\n')); await W.waitForSelector('#apDone');
   const st = await W.evaluate(() => ({ v: Object.keys(__vault.store().vaults), a: Object.values(__vault.store().appr)[0] }));

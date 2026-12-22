@@ -3,6 +3,7 @@
 // standing in for the ESP32's curve code (vbh_*) and for the G0's k_pub signer.
 #include <cstdio>
 #include <cstring>
+#include <cctype>
 #include <map>
 #include <string>
 #include <vector>
@@ -102,6 +103,29 @@ int main() {
     std::string e6 = ev; size_t q = e6.find("30078"); e6.replace(q, 5, "30079");
     check(favilla::vb_event_check(e6.data(), e6.size(), P, &ca, &cn, &t) != favilla::VB_OK, "another kind: refused");
     check(favilla::vb_event_check("{\"id\":1}", 8, P, &ca, &cn, &t) != favilla::VB_OK && favilla::vb_event_check("not json", 8, P, &ca, &cn, &t) != favilla::VB_OK, "junk: refused"); }
+    // #131: the strict reader. The same event with its members in another order and spaces between
+    // tokens is the same event; anything outside the one shape a backup event has is refused unread.
+    { auto mem = [&](const char* key) { size_t a = ev.find(std::string("\"") + key + "\":"); size_t v = a + strlen(key) + 3; size_t z;
+        if (ev[v] == '"') z = ev.find('"', v + 1) + 1; else if (ev[v] == '[') z = ev.find("]]", v) + 2; else { z = v; while (isdigit((unsigned char)ev[z])) z++; }
+        return ev.substr(v, z - v); };
+      const std::string id = mem("id"), pk = mem("pubkey"), at = mem("created_at"), kd = mem("kind"), tg = mem("tags"), ct = mem("content"), sg = mem("sig");
+      auto build = [&](const std::string& extra, const std::string& tags, const std::string& created) {
+        return std::string(" {\n \"sig\" : ") + sg + " ,\"content\":" + ct + ",\t\"tags\" :" + tags + ",\"kind\": " + kd + ",\"created_at\":" + created + extra + ", \"pubkey\":" + pk + ",\"id\":" + id + " }\r\n"; };
+      auto ok = [&](const std::string& e) { const char* a; size_t b; uint32_t c; return favilla::vb_event_check(e.data(), e.size(), P, &a, &b, &c) == favilla::VB_OK; };
+      std::string r1 = build("", tg, at);
+      { const char* a; size_t b; uint32_t c2;
+        check(favilla::vb_event_check(r1.data(), r1.size(), P, &a, &b, &c2) == favilla::VB_OK && c2 == 1793600000 && a >= r1.data() && a + b <= r1.data() + r1.size() && b == ct.size() - 2 && !memcmp(a, ct.data() + 1, b),
+              "members in another order, spaces between tokens: the same event, content points into the input"); }
+      check(!ok(build(",\"x\":1", tg, at)), "an unknown member: refused");
+      check(!ok(build(",\"kind\":30078", tg, at)), "a member twice: refused");
+      { std::string t2 = tg; size_t q = t2.find("Favilla"); t2.replace(q, 1, "\\u0046"); check(!ok(build("", t2, at)), "an escape in a string: refused (nothing is unescaped before the signature)"); }
+      check(!ok(build("", tg, "0" + at)) && !ok(build("", tg, at + ".0")) && !ok(build("", tg, "1e9")) && !ok(build("", tg, "-1")) && !ok(build("", tg, "99999999999")), "created_at that is not a plain 32-bit number: refused");
+      check(!ok(r1 + "x") && !ok(r1.substr(0, r1.size() - 4)), "bytes after the object, or a cut-off object: refused");
+      { std::string deep(60000, '['); check(!ok("{\"tags\":" + deep) && !ok(deep), "60,000 nested brackets: refused at once (the reader does not nest)"); }
+      { std::string e7 = ev; size_t q = e7.find("\"content\":\"") + 11; e7[q + 3] = '-'; check(!ok(e7), "a character outside base64 in the content: refused"); }
+      { std::string up = ev; size_t q = up.find("\"id\":\"") + 6; for (size_t i = q; i < q + 64; i++) up[i] = (char)toupper((unsigned char)up[i]); check(!ok(up) || up == ev, "upper-case hex: refused"); }
+      { std::string t3 = "[[\"alt\",\"x\"]]"; check(!ok(build("", t3, at)), "no d tag: refused"); }
+    }
   // 5. restore on a wiped KEY (same words): records come back sealed, open, deleted one stays deleted
   { const char* ca; size_t cn; uint32_t t; favilla::vb_event_check(ev.data(), ev.size(), P, &ca, &cn, &t);
     static uint8_t raw[40 * 1024]; size_t rn = 0; mbedtls_base64_decode(raw, sizeof raw, &rn, (const uint8_t*)ca, cn);

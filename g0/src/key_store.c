@@ -20,6 +20,9 @@ static const uint8_t KS_MAGIC[8] = { 'F','A','V','I','L','G','0', 0x03 };   /* v
 #define OFF_GEN     120u         /* v5.1: SE object generation (1 byte, 7 bytes 0x00 pad) */
 #define OFF_END     128u         /* first free doubleword after the record */
 #define REC_DWORDS  (OFF_END / 8u)   /* 16 doublewords written */
+#define OFF_PM      128u         /* PIN mods (13 Dec 2026): marker "FVPM" 01, written by ks_store */
+#define OFF_REF     136u         /* door 1..3 references, 8 bytes each, write-once */
+static const uint8_t PM_MARK[8] = { 'F','V','P','M', 0x01, 0x00, 0xA5, 0x5A };
 
 static void wipe(void *p, size_t n) { volatile uint8_t *v = p; while (n--) *v++ = 0; }
 
@@ -115,14 +118,16 @@ int ks_flash_program(uint32_t addr, const uint8_t *d, size_t n) {
 #error "the vault record page is placed for the G0 image only"
 #endif
 #define KS_PQV_PAGE 0x0801D000u   /* below Emberwill state B; the g0_pqv image is capped below it */
-int ks_pqv_erase(void) {
+#define KS_PQV_PAGES 3u   /* 13 Dec 2026: 0x0801D000, D800, E000 (src/pqv_glue.inc PQV_PAGES) */
+int ks_pqv_erase_page(uint32_t addr) {
+    if (addr < KS_PQV_PAGE || addr >= KS_PQV_PAGE + KS_PQV_PAGES * KS_PAGE_SIZE || (addr & (KS_PAGE_SIZE - 1u))) return -1;
     if (HAL_FLASH_Unlock() != HAL_OK) return -1;
-    int ok = page_erase_locked(KS_PQV_PAGE);
+    int ok = page_erase_locked(addr);
     HAL_FLASH_Lock();
     return ok ? 0 : -1;
 }
 int ks_pqv_program(uint32_t addr, const uint8_t *d, size_t n) {
-    if (addr < KS_PQV_PAGE || addr + n > KS_PQV_PAGE + KS_PAGE_SIZE || (addr & 7u) || (n & 7u)) return -1;
+    if (addr < KS_PQV_PAGE || addr + n > KS_PQV_PAGE + KS_PQV_PAGES * KS_PAGE_SIZE || (addr & 7u) || (n & 7u)) return -1;
     if (HAL_FLASH_Unlock() != HAL_OK) return -1;
     int ok = 1;
     for (size_t i = 0; ok && i < n; i += 8) {
@@ -168,6 +173,10 @@ int ks_store(const uint8_t kse[KS_KSE_LEN], const uint8_t kg0[KS_KG0_LEN], const
         if (HAL_FLASH_Program(FLASH_TYPEPROGRAM_DOUBLEWORD,
                               KS_PAGE_ADDR + i * 8u, dw) != HAL_OK) ok = 0;
     }
+    if (ok) {   /* PIN mods: the marker, so this wallet's inner layers are known to be PIN-keyed */
+        uint64_t dw; memcpy(&dw, PM_MARK, 8);
+        if (HAL_FLASH_Program(FLASH_TYPEPROGRAM_DOUBLEWORD, KS_PAGE_ADDR + OFF_PM, dw) != HAL_OK) ok = 0;
+    }
     HAL_FLASH_Lock();
     wipe(rec, sizeof(rec));
 
@@ -180,6 +189,7 @@ int ks_store(const uint8_t kse[KS_KSE_LEN], const uint8_t kg0[KS_KG0_LEN], const
     if (memcmp(page + OFF_KG0, kg0, KS_KG0_LEN) != 0) return 0;
     if (memcmp(page + OFF_KMODE, kmode, KS_KMODE_LEN) != 0) return 0;
     if (page[OFF_GEN] != gen) return 0;
+    if (!ks_pm_present()) return 0;
     return 1;
 }
 
@@ -282,4 +292,78 @@ int ks_lim_store(uint8_t lim) {
     if (!ok) return 0;
     uint8_t got = 0xFE;
     return ks_lim_load(&got) && got == lim;
+}
+
+/* ---- PIN mods (13 Dec 2026): marker, references, try log (key_store.h) ---- */
+static int dw_erased(const uint8_t *e) { for (int i = 0; i < 8; i++) if (e[i] != 0xFF) return 0; return 1; }
+int ks_pm_present(void) { return ks_present() && memcmp(page + OFF_PM, PM_MARK, 8) == 0; }
+int ks_ref_load(uint8_t door, uint8_t ref[8]) {
+    if (door < 1 || door > 3 || !ks_pm_present()) return 0;
+    const uint8_t *e = page + OFF_REF + (door - 1u) * 8u;
+    if (dw_erased(e)) return 0;
+    memcpy(ref, e, 8);
+    return 1;
+}
+int ks_ref_store(uint8_t door, const uint8_t ref[8]) {
+    if (door < 1 || door > 3 || !ks_pm_present()) return 0;
+    uint32_t a = KS_PAGE_ADDR + OFF_REF + (door - 1u) * 8u;
+    if (!dw_erased(page + OFF_REF + (door - 1u) * 8u)) return memcmp(page + OFF_REF + (door - 1u) * 8u, ref, 8) == 0;
+    uint64_t dw; memcpy(&dw, ref, 8);
+    if (HAL_FLASH_Unlock() != HAL_OK) return 0;
+    int ok = HAL_FLASH_Program(FLASH_TYPEPROGRAM_DOUBLEWORD, a, dw) == HAL_OK;
+    HAL_FLASH_Lock();
+    return ok && memcmp(page + OFF_REF + (door - 1u) * 8u, ref, 8) == 0;
+}
+
+static const uint8_t *plpage = (const uint8_t *)PL_PAGE_ADDR;
+#define PL_SLOTS (KS_PAGE_SIZE / 8u)
+static int pl_rec_ok(const uint8_t *e) {
+    return e[0] == 'P' && e[1] == 'L' && (e[2] == 'T' || e[2] == 'K') && e[3] >= 1 && e[3] <= 3 &&
+           e[4] == 0x5A && e[5] == 0xA5 && (uint8_t)(e[2] ^ e[6]) == 0xFF && (uint8_t)(e[3] ^ e[7]) == 0xFF;
+}
+/* tries per door and the first erased slot (PL_SLOTS if full). A record that is
+ * neither valid nor erased (a torn write) counts as a try for every door: fail
+ * towards fewer tries, never more. */
+static uint32_t pl_scan(uint8_t t[4]) {
+    t[0] = t[1] = t[2] = t[3] = 0;
+    for (uint32_t i = 0; i < PL_SLOTS; i++) {
+        const uint8_t *e = plpage + i * 8u;
+        if (dw_erased(e)) return i;
+        if (!pl_rec_ok(e)) { for (int d = 1; d <= 3; d++) if (t[d] < 255) t[d]++; continue; }
+        if (e[2] == 'K') t[e[3]] = 0; else if (t[e[3]] < 255) t[e[3]]++;
+    }
+    return PL_SLOTS;
+}
+int pl_tries(uint8_t door) { uint8_t t[4]; (void)pl_scan(t); return (door >= 1 && door <= 3) ? t[door] : 255; }
+static int pl_put(uint32_t slot, uint8_t kind, uint8_t door) {
+    uint8_t r[8] = { 'P','L', kind, door, 0x5A, 0xA5, (uint8_t)~kind, (uint8_t)~door };
+    uint64_t dw; memcpy(&dw, r, 8);
+    return HAL_FLASH_Program(FLASH_TYPEPROGRAM_DOUBLEWORD, PL_PAGE_ADDR + slot * 8u, dw) == HAL_OK &&
+           memcmp(plpage + slot * 8u, r, 8) == 0;
+}
+static int pl_append(uint8_t kind, uint8_t door) {
+    uint8_t t[4]; uint32_t slot = pl_scan(t);
+    if (HAL_FLASH_Unlock() != HAL_OK) return 0;
+    int ok = 1;
+    if (slot == PL_SLOTS) {   /* full: erase and write the open tries back first */
+        ok = page_erase_locked(PL_PAGE_ADDR);
+        slot = 0;
+        for (uint8_t d = 1; ok && d <= 3; d++)
+            for (uint8_t n = 0; ok && n < t[d] && n < PL_MAX; n++) ok = pl_put(slot++, 'T', d);
+    }
+    if (ok) ok = pl_put(slot, kind, door);
+    HAL_FLASH_Lock();
+    return ok;
+}
+int pl_try(uint8_t door) { return (door >= 1 && door <= 3) ? pl_append('T', door) : 0; }
+int pl_ok(uint8_t door) {
+    if (door < 1 || door > 3) return 0;
+    if (pl_tries(door) == 0) return 1;   /* nothing to clear: no flash wear on every signature */
+    return pl_append('K', door);
+}
+int pl_erase(void) {
+    if (HAL_FLASH_Unlock() != HAL_OK) return 0;
+    int ok = page_erase_locked(PL_PAGE_ADDR);
+    HAL_FLASH_Lock();
+    return ok;
 }

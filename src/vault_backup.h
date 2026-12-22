@@ -64,6 +64,9 @@ size_t vb_event_json(char* out, size_t cap, const uint8_t id32[32], const char p
 // author == pub32, kind 30078, tags exactly [d favilla-vault] (+ an optional
 // plain alt), the id recomputed, the BIP-340 signature. On success *contentAt
 // and *contentN point into json (base64 text) and *createdAt is set.
+// #131 (19 Dec 2026): read by a small strict scanner (exactly the seven members,
+// no escapes, see vault_backup.cpp); no JSON library sees the bytes, and nothing
+// is used from them before the id and the signature have passed.
 int vb_event_check(const char* json, size_t n, const uint8_t pub32[32], const char** contentAt, size_t* contentN, uint32_t* createdAt);
 
 }  // namespace favilla

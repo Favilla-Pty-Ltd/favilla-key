@@ -55,12 +55,12 @@ def esp32_v3(v3):
     return result(r.stdout), (open(P('v1.bin'), 'rb').read() if os.path.exists(P('v1.bin')) else None)
 
 
-def approve(page, lock, fvpn):
+def approve(page, lock, fvpn, op=3):
     """The KEY's whole approval: the ESP32's check, the G0's APPROVE, the reply to the phone (FVNR) as the firmware
-    frames it. (rc, FVNR or None)."""
+    frames it. (rc, FVNR or None). op 7: a further approval, after the owner held ENTER on the KEY's warning."""
     code, ap, _ = esp32_fvpn(fvpn)
     if code != 0: return ('esp32', code), None
-    rc, pay = glue(page, 3, lock.index, ap)
+    rc, pay = glue(page, op, lock.index, ap)
     if rc != 0: return rc, None
     change = fvpn[86 + 1 + 9 + fvpn[86 + 1 + 8]]
     return 0, b'FVNR' + bytes([1]) + pay[:32] + bytes([change]) + (struct.pack('<H', len(pay) - 32) + pay[32:] if change == phone.CHANGE_VAULT else b'')
@@ -97,6 +97,11 @@ check(esp32_fvpn(bytes(bad))[0] == 5, 'a payment whose amount is not the deposit
 other = phone.deposit(payee(b'elsewhere'), amount, 1, b'favilla strong test')
 check(esp32_fvpn(phone.approve_request(lock, phone.txid_of(other), 1, amount, recipients, other, change=phone.CHANGE_VAULT, change_amount=change_amount))[0] == 4, 'a deposit to another address: refused')
 check(esp32_fvpn(phone.approve_request(lock, prev, 1, amount, [(70_000, payee(b'alice'))], dep, change=phone.CHANGE_VAULT, change_amount=change_amount))[0] == 5, 'a payment and change of more than the vault holds: refused')
+check(esp32_fvpn(phone.approve_request(lock, prev, 1, amount, [(30_000, payee(b'alice'))], dep, change=phone.CHANGE_VAULT, change_amount=10_000))[0] == 6, 'fee typo guard: a fee of more than half the vault (60,000 of 100,000 sats): refused')
+check(esp32_fvpn(phone.approve_request(lock, prev, 1, amount, [(30_000, payee(b'alice'))], dep, change=phone.CHANGE_VAULT, change_amount=20_000))[0] == 0, 'a fee of exactly half the vault: shown')
+big = 1_000_000_000; dep_big = phone.deposit(lock.spk(), big, 1, b'favilla strong test, a big coin')
+check(esp32_fvpn(phone.approve_request(lock, phone.txid_of(dep_big), 1, big, [(big // 2, payee(b'alice'))], dep_big, change=phone.CHANGE_VAULT, change_amount=big // 2 - 210_001))[0] == 6, 'fee typo guard: 210,001 sats (over 150 sat/vB of the largest vault spend): refused')
+check(esp32_fvpn(phone.approve_request(lock, phone.txid_of(dep_big), 1, big, [(big // 2, payee(b'alice'))], dep_big, change=phone.CHANGE_VAULT, change_amount=big // 2 - 210_000))[0] == 0, 'a fee of 210,000 sats: shown')
 check(all(esp32_fvpn(fvpn[:i])[0] == 1 for i in range(0, len(fvpn), 7)), 'every cut payment: refused, nothing read past the end')
 
 rc, fvnr = approve('page.bin', lock, fvpn)
@@ -181,12 +186,20 @@ rc, _ = approve('p3.bin', L3, phone.approve_request(L3, prev3, 0, amount, [(98_8
 check(rc == 0xC4 and records('p3.bin', b'PQA2') == 1, 'another payment of that vault: refused, one approval a vault (each approval is another room of answers)')
 rc, again3 = approve('p3.bin', L3, phone.approve_request(L3, prev3, 0, amount, recipients, dep3, change=phone.CHANGE_ADDR, change_amount=change_amount, change_spk=addr))
 check(rc == 0 and again3 == f_addr and records('p3.bin', b'PQA2') == 1, 'the approved payment again: the same answer, no new record')
+# 13 Dec 2026 (the owner): a second and third approval, each confirmed on the KEY (op 7), never a fourth
+other = lambda v: phone.approve_request(L3, prev3, 0, amount, [(v, payee(b'alice'))], dep3)
+rc, f_b = approve('p3.bin', L3, other(98_800), op=7)
+check(rc == 0 and records('p3.bin', b'PQA2') == 2 and phone.parse_nonce_reply(f_b)[0] != n_addr, 'confirmed on the KEY (op 7): a second payment approved, its own number, two records')
+check(approve('p3.bin', L3, other(98_800))[0] == 0 and records('p3.bin', b'PQA2') == 2, 'that second payment again, by op 3: answered from its record')
+check(approve('p3.bin', L3, other(98_700), op=7)[0] == 0 and records('p3.bin', b'PQA2') == 3, 'a third, confirmed: approved')
+check(approve('p3.bin', L3, other(98_600), op=7)[0] == 0xC5 and records('p3.bin', b'PQA2') == 3, 'a fourth: refused (0xC5), even confirmed')
+check(approve('p3.bin', L3, other(98_600))[0] == 0xC4, 'and by op 3 it is still the warning code, so the KEY can say why')
 host('export', SEED, 2, LEVEL, P('strong2.bin')); L2 = phone.PublicLock(open(P('strong2.bin'), 'rb').read())
 dep2 = phone.deposit(L2.spk(), amount, 0, b'favilla strong test 2')
 rc, f_none = approve('p3.bin', L2, phone.approve_request(L2, phone.txid_of(dep2), 0, amount, [(98_800, payee(b'alice'))], dep2))
 check(rc == 0 and phone.parse_nonce_reply(f_none)[1] == phone.CHANGE_NONE, 'no change, another vault: a nonce for the one output')
-old = bytearray(open(P('p3.bin'), 'rb').read()); i = old.index(b'PQA2'); old[i:i + 4] = b'PQA1'; write('p3old.bin', bytes(old))
-check(glue('p3.bin', 6, 0, b'')[1][2] == 2 and glue('p3old.bin', 6, 0, b'')[1][2] == 1, 'an approval in the old format (PQA1, 10 Dec) keeps nothing: its number is not this image\'s, so it can never be opened')
+old = open(P('p3.bin'), 'rb').read().replace(b'PQA2', b'PQA1'); write('p3old.bin', old)   # every approval in the old format
+check(glue('p3.bin', 6, 0, b'')[1][2] == 2 and glue('p3old.bin', 6, 0, b'')[1][2] == 0, 'an approval in the old format (PQA1, 10 Dec) keeps nothing: its number is not this image\'s, so it can never be opened')
 wrong = bytearray(phone.approve_request(L3, prev3, 0, amount, recipients, dep3)); wrong[6] = 4      # names vault 4, whose program this is not
 check(esp32_fvpn(bytes(wrong))[0] == 0 and glue('p3.bin', 3, 4, esp32_fvpn(bytes(wrong))[1])[0] == 0x80 + 2, 'a payment naming another vault number: the G0 refuses (not that vault\'s program)')
 check(glue('p3.bin', 3, 3, b'\x00' * 20)[0] == 0xC1 and glue('p3.bin', 4, 3, b'', level=80)[0] == 0xC1, 'a malformed approval, and a strong vault asked of the first lock: bad input')
@@ -204,6 +217,10 @@ check(approve('r1.bin', L5, pay5(98_800))[0] == 0xC2 and records('r1.bin', b'PQA
 page_with('r2.bin', 2)
 check(approve('r2.bin', L5, pay5(98_800))[0] == 0 and glue('r2.bin', 6, 0, b'') == (0, bytes([42, 1, 1])), 'two left: approved, and the one left is kept for its opening')
 check(approve('r2.bin', L5, pay5(98_700))[0] == 0xC4 and approve('r2.bin', L5, pay5(98_800))[0] == 0, 'another payment of that vault: refused; the approved one is still answered')
+check(approve('r2.bin', L5, pay5(98_700), op=7)[0] == 0xC2, 'a confirmed second approval with no record free beyond the one kept: refused')
+page_with('r2b.bin', 3)
+check(approve('r2b.bin', L5, pay5(98_800))[0] == 0 and approve('r2b.bin', L5, pay5(98_700), op=7)[0] == 0 and glue('r2b.bin', 6, 0, b'') == (0, bytes([42, 1, 1])),
+      'three left: approved, a confirmed second takes one, the last is kept for the opening')
 page_with('r3.bin', 3)
 check(approve('r3.bin', L5, pay5(98_800))[0] == 0 and approve('r3.bin', L3, phone.approve_request(L3, prev3, 0, amount, [(98_800, payee(b'alice'))], dep3))[0] == 0xC2 and glue('r3.bin', 6, 0, b'') == (0, bytes([42, 2, 1])),
       'three left: one vault approved; another vault\'s approval would leave its opening nowhere: refused, one record kept')

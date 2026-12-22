@@ -744,7 +744,13 @@ the coin is the one the ESP32 has just proven). The G0:
   (`PQA2`: level, index, program, `H`) to its flash page, unless that exact record is already there.
   **One approval a vault** (`0xC4` for any other payment; the same payment again is answered from its
   record): each approved payment is one more room of answers. Until 12 Dec 2026 a vault took three
-  (`PQA1` records); aster2024 showed three roughly triple a searcher's chance, so it is one. Old `PQA1`
+  (`PQA1` records); aster2024 showed three roughly triple a searcher's chance, so it is one.
+  **13 Dec 2026 (the owner):** `0xC4` is no longer the end. The KEY shows a warning (a hacked phone or searching
+  computer gets a slightly better chance: with 2 approvals level 80 acts like 79, with 3 like about 78; only go on if
+  the phone was not compromised) and asks for a HOLD of ENTER and the spend PIN again; then it sends **op 7**, which
+  takes a second and a third approval and refuses a fourth (`0xC5`). The vault still opens once. aster2024's bound
+  assumes one approval, so a vault with more is outside what he checked. Reason: a lost record of the approved payment
+  (the phone's copy dropped, the fee forgotten) no longer strands the vault. Old `PQA1`
   records are no longer read: their nonces are not this image's, so they can never be opened, and they
   keep nothing on the page;
 - returns the nonce, and the change vault's FVPL when there is one.
@@ -891,6 +897,15 @@ One recipient, one change, one nonce: the request for that is 231 of the 248 byt
   only offers "Show the payment to the KEY". The simulator runs the KEY's own code for the approval,
   the nonce, the room and the open (lock "Strong").
 - Not yet tried on a KEY (bench: issue #121).
+
+### 13.6a Vault numbers and record pages (13 Dec 2026)
+
+- Vaults 0 to 99 of each lock and level (was 0 to 9), picked on the KEY with the vault door's fast scroll. A strong
+  vault 98 is the last whose change can go into a vault (99).
+- The never-twice records run over three pages (0x0801D000, D800, E000; 126 records, about 60 strong vault spends).
+  The PIN try log of the PIN mods takes E800 in this image. Each page is formatted when first needed.
+- Switching a KEY between the normal G0 image and the vault test image now needs a wipe and restore (the normal
+  image's PIN try log is the vault image's first record page).
 
 ### 13.7 Changes from aster2024's review (12 Dec 2026)
 

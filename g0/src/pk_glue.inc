@@ -189,10 +189,13 @@ static void pk_master_tag(const uint8_t inner[32], uint8_t tag[32]) {
  * v19: SIG_OUT = inner32 || tag32. */
 static int do_pkmaster(void) {
     if (!g_hash_in_valid || !g_keys_valid || !g_seal_window || g_pk_master_done) return -1;
-    uint8_t iv[16]; pk_iv(iv);
-    struct AES_ctx a; AES_init_ctx_iv(&a, g_kg0, iv);
+    uint8_t iv[16], k3[32];
+    if (door_key(3, k3)) return -1;                        /* PIN mods: keyed by the passkey PIN's P_3 */
+    if (!door_ref_set(3, g_hash_in, 32)) { secure_wipe(k3, 32); return -1; }
+    pk_iv(iv);
+    struct AES_ctx a; AES_init_ctx_iv(&a, k3, iv);
     memcpy(g_sig_out, g_hash_in, 32); AES_CBC_encrypt_buffer(&a, g_sig_out, 32);
-    secure_wipe(&a, sizeof(a)); secure_wipe(iv, 16);
+    secure_wipe(&a, sizeof(a)); secure_wipe(iv, 16); secure_wipe(k3, 32);
     pk_master_tag(g_sig_out, g_sig_out + 32);
     g_pk_master_done = 1;
     return 0;
@@ -235,10 +238,40 @@ static int pk_fetch_master_in(scp03_session_t *s, uint8_t spk[32], uint16_t *sw)
     const int at_v3 = pk_ct_eq16(cur, v3) & pk_ct_eq16(cur + 16, v3 + 16);
     secure_wipe(cur, 32); secure_wipe(v3, 32);
     if (!at_v3) return -1;
-    uint8_t iv[16]; pk_iv(iv);
-    struct AES_ctx a; AES_init_ctx_iv(&a, g_kg0, iv);
+    uint8_t iv[16], k3[32];
+    if (door_key(3, k3)) return -1;                        /* PIN mods: the passkey PIN's P_3 */
+    pk_iv(iv);
+    struct AES_ctx a; AES_init_ctx_iv(&a, k3, iv);
     memcpy(spk, g_pkm_in, 32); AES_CBC_decrypt_buffer(&a, spk, 32);
-    secure_wipe(&a, sizeof(a)); secure_wipe(iv, 16);
+    secure_wipe(&a, sizeof(a)); secure_wipe(iv, 16); secure_wipe(k3, 32);
+    if (!door_check(3, spk, 32)) { secure_wipe(spk, 32); return -1; }   /* a wrong passkey PIN: this chip's own check */
+    return 0;
+}
+
+/* PIN mods (13 Dec 2026): PINCHECK 0x2E, HASH_IN[0] = 3. The ESP32 calls it at
+ * the PASSKEY door, straight after the SE took the passkey PIN, with the master's
+ * copy on PKM_IN, so this chip's own count clears at the door and not only at
+ * the next passkey use. It releases nothing (no master, no signature); it only
+ * says whether the P_3 from the last PINKEY opens the master. SIG_OUT "PINC"
+ * 4 ver 5 rc (0 right | 0xE1 no input | 0xE5 wrong PIN or no reference). */
+static int do_pincheck(void) {
+    memset(g_sig_out, 0, 64);
+    g_sig_out[0] = 'P'; g_sig_out[1] = 'I'; g_sig_out[2] = 'N'; g_sig_out[3] = 'C'; g_sig_out[4] = 1;
+    if (!g_hash_in_valid || g_hash_in[0] != 3 || !g_pkm_valid || !g_keys_valid) { g_sig_out[5] = 0xE1; return 0; }
+    uint8_t t[32], k3[32], iv[16], spk[32];
+    pk_master_tag(g_pkm_in, t);
+    const int tag_ok = pk_ct_eq16(t, g_pkm_in + 32) & pk_ct_eq16(t + 16, g_pkm_in + 48);
+    secure_wipe(t, 32);
+    if (!tag_ok || door_key(3, k3)) { g_sig_out[5] = 0xE5; return 0; }
+    pk_iv(iv);
+    struct AES_ctx a; AES_init_ctx_iv(&a, k3, iv);
+    memcpy(spk, g_pkm_in, 32); AES_CBC_decrypt_buffer(&a, spk, 32);
+    secure_wipe(&a, sizeof(a)); secure_wipe(iv, 16); secure_wipe(k3, 32);
+    g_sig_out[5] = door_check(3, spk, 32) ? 0 : 0xE5;
+    secure_wipe(spk, 32);
+#ifdef U3_UPDATE
+    if (g_sig_out[5] == 0 && g_hash_in[1] == 'U') { g_upd_pin_armed = 1; g_upd_pin_at = HAL_GetTick(); }   /* the VAULT PIN for a signer update */
+#endif
     return 0;
 }
 

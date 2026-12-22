@@ -25,6 +25,7 @@ function simCheckWords(text) {
   if (simWordsFrom(ent) !== w.join(' ')) throw new Error('These words do not pass their checksum: one is wrong or out of order');
   return w.join(' ');
 }
+const simFeeOk = (amount, fee) => fee <= amount && fee <= Math.floor(amount / 2) && fee <= 150 * 1400;   // src/pqv_req.h pqv_fee_ok
 const SIM_ERR = { '-1': 'the request is malformed', '-2': 'it is for another vault (other words, number or level)', '-3': 'its outputs or fee are not acceptable', '-4': 'a position does not pass on the public values alone',
   '-5': 'entries repeat, the pins or tags are not met, or it would leave a forger too many arrangements', '-6': 'this vault was opened for another payment', '-7': 'an internal check failed', '-8': 'the payment would be time-locked',
   '-9': 'the spend was found outside the room the search is kept to', '-10': 'the last output is not the number this KEY gave for the approved payment', '-11': 'this payment was not approved first: use Approve a payment' };
@@ -77,6 +78,13 @@ function pageSim(m) {
     if (p.change === 1) c.append(small(sats(p.changeAmount) + ' change into strong vault ' + (p.index + 1) + ' (made now)'), el('p', 'mono', spkToAddr(unhex(p.changeSpk))));
     if (p.change === 2) c.append(small(sats(p.changeAmount) + ' change to an ordinary address (not quantum-safe)'), el('p', 'mono', spkToAddr(unhex(p.changeSpk))));
     c.append(small('Fee ' + sats(p.fee)));
+    if (p.again) {                             // 13 Dec 2026: a second or third approval, as the KEY: warned, then confirmed
+      const lv = p.level & 0x7f;
+      m.append(c, card(caps('Vault ' + p.index + ' again'), strong('A different payment for this vault was approved before.'),
+        small(`Approving another gives a hacked phone or searching computer a slightly better chance to forge the spend: with 2 approvals level ${lv} acts like ${lv - 1}, with 3 (the most) like about ${lv - 2}.`),
+        small('Only go on if you are sure this phone was not compromised. The vault still opens once, for one of the approved payments.')),
+        sure('ENTER: approve another', 'Tap again to approve another payment for this vault', () => simApprovePay(p, out), 'simEnterMore'), link('Cancel', back, 'simCancel1'), out); return;
+    }
     m.append(c, card(caps('Before the search'), small('Must match the other phone.'), help('A strong vault: the KEY sees the payment before anyone searches. On ENTER it records the approval and gives its number for this exact payment. Later it opens the vault only for this payment, with that number, found inside the room.')),
       btn('ENTER: approve', () => simApprovePay(p, out), 'simEnter1'), link('Cancel', back, 'simCancel1'), out); return;
   }
@@ -97,10 +105,10 @@ function pageSim(m) {
     qr.after(copyCode(v.ans, 'simAnsCopy')); animate(qr, v.ans, 'The KEY\'s answer', 100); return;
   }
   // the menu, as on the KEY: Quantum vault > Show a vault, Sign a vault spend
-  let index = 0, level = 80, kind = 'V2';     // V2: the lock with tags, which a new vault gets; Strong: approved before the search (docs 13); V1: the first lock, for a vault made before
+  let index = 0, level = 80, kind = 'Strong';   // 17 Dec 2026 (the owner): strong vaults only on the KEY. Strong is the default here; V2 and V1 stay in the simulator only to test spending a vault made before
   const row = (label, opts, get, set) => { const r = el('div', 'seg'); r.style.marginTop = '8px'; r.style.gridTemplateColumns = 'repeat(' + opts.length + ',1fr)'; for (const o of opts) { const b = el('button', get() === o ? 'on' : '', label + ' ' + o); b.dataset.pick = label + o; b.onclick = () => { set(o); [...r.children].forEach(x => x.className = x === b ? 'on' : ''); }; r.append(b); } return r; };
   const num = el('select'); num.id = 'simIndex'; for (let i = 0; i < 10; i++) { const o = el('option', '', 'Vault ' + i); o.value = i; num.append(o); } num.onchange = () => { index = Number(num.value); };
-  m.append(card(caps('Show a vault'), small('A number you have not used, and a level.'), help('Pick a vault number you have not used, and its level. Level 88 is 256 times the search of level 80. Lock V2 is the new lock, with about 20 times fewer tries. Strong is a V2 vault that opens only for a payment approved here before the search, and whose change can go into the next strong vault. V1 is for a vault made before 9 Dec.'), num, row('Level', SIM_LEVELS, () => level, x => { level = x; }), row('Lock', ['V2', 'Strong', 'V1'], () => kind, x => { kind = x; }),
+  m.append(card(caps('Show a vault'), small('A number you have not used, and a level.'), help('Pick a vault number you have not used, and its level. Level 88 is 256 times the search of level 80. Strong is what the KEY makes: a vault that opens only for a payment approved here before the search, and whose change can go into the next strong vault. V2 and V1 are older kinds the KEY no longer makes, here only to try spending one made before.'), num, row('Level', SIM_LEVELS, () => level, x => { level = x; }), row('Lock', ['Strong', 'V2', 'V1'], () => kind, x => { kind = x; }),
       ),
     btn('Show the vault', () => { simView = { at: 'show', index, level: level | (kind === 'V1' ? 0 : 0x80), strong: kind === 'Strong' }; render(); }, 'simShow'),
     alt(btn('Approve a payment (strong vault)', () => openScanner({ title: 'The payment to approve', hint: 'Hold this phone\'s camera on the other phone\'s moving code (Show the payment to the KEY).', done: b => simTakePay(b) }), 'simApprove')),
@@ -125,6 +133,7 @@ async function simTake(b) {
     if (sg && !(Array.isArray(sim.ap2[req.program]) ? sim.ap2[req.program] : []).includes(hex(simIo().slice(n, n + 32)))) throw new Error('Refused: ' + SIM_ERR[-11]);
     const s = simIo().slice(0, n), dv = new DataView(s.buffer), outs = [];
     for (let o = 0; o < s[16]; o++) { const at = 17 + 43 * o; outs.push({ value: Number(dv.getBigUint64(at, true)), spk: s.slice(at + 9, at + 9 + s[at + 8]) }); }
+    if (!simFeeOk(Number(dv.getBigUint64(0, true)), Number(dv.getBigUint64(8, true)))) throw new Error('Fee too high: check the fee (the KEY refuses over half the vault, or over 210,000 sats)');
     closeScanner(); simView = { at: 'approve', req, sum: { amount: Number(dv.getBigUint64(0, true)), fee: Number(dv.getBigUint64(8, true)), outs } }; screen = 'sim'; render();
   } catch (e) { scannerMsg('bad', e.message); }
 }
@@ -164,6 +173,7 @@ async function simTakePay(b) {
     if (Number(val) !== amount) throw new Error('The deposit is not the amount the payment gives');
     if (!SIM_LEVELS.includes(level & 0x7f)) throw new Error('Level ' + (level & 0x7f) + ' is not made by a KEY');
     const paid = recipients[0][0] + changeAmount; if (paid > amount) throw new Error('The payment gives out more than the vault holds');
+    if (!simFeeOk(amount, amount - paid)) throw new Error('Fee too high: check the fee (the KEY refuses over half the vault, or over 210,000 sats)');
     if (sim.recs[program]) throw new Error('This vault was already opened. A vault opens once');
     const x = await simLoad(), ap = cat(b.subarray(10, 42), b.subarray(42, 86), b.subarray(87, body)); simIo().set(ap);   // program, the coin, the payment
     const n = x.sim_approve(index, level, ap.length); if (n < 0) throw new Error('Refused: ' + (n === -2 ? 'it is not a strong vault of this KEY (other words, number or level)' : SIM_ERR[n] || 'code ' + n));
@@ -171,8 +181,9 @@ async function simTakePay(b) {
     const hash = hex(r.subarray(0, 32)), nonce = hex(r.subarray(32, 64)), changeLock = change === 1 ? r.slice(64) : null;
     if (change === 1) changeSpk = '0020' + hex(parseLock(changeLock).program);
     const had = Array.isArray(sim.ap2[program]) ? sim.ap2[program] : [];
-    if (!had.includes(hash) && had.length >= 1) throw new Error('Another payment was already approved for this vault. A vault takes one approved payment');
-    closeScanner(); simView = { at: 'pay', pay: { level, index, program, amount, recipients, change, changeAmount, changeSpk, changeLock: changeLock ? hex(changeLock) : null, fee: amount - paid, hash, nonce } }; screen = 'sim'; render();
+    if (!had.includes(hash) && had.length >= 3) throw new Error('Approval limit reached: a vault takes at most 3 approved payments');
+    const again = !had.includes(hash) && had.length >= 1;   // 13 Dec 2026: as the KEY, a warning and a confirm, up to 3
+    closeScanner(); simView = { at: 'pay', pay: { level, index, program, amount, recipients, change, changeAmount, changeSpk, changeLock: changeLock ? hex(changeLock) : null, fee: amount - paid, hash, nonce, again } }; screen = 'sim'; render();
   } catch (e) { scannerMsg('bad', e.message); }
 }
 /* ENTER: the approval is kept (the approval hash, outputs and coin, as the G0's PQA2 record), then the number is shown (FVNR) */

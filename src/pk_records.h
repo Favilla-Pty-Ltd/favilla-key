@@ -196,6 +196,13 @@ bool        rk_idx_get_key(uint8_t out[32]);                 // for wrapping it 
 // health change, or a name finishing loading changes it; a new setup's K_IDX
 // changes it too.
 bool        rk_list_state(uint8_t out[32]);
+// 22 Dec 2026 (bench video, after a restore): every name read and every health
+// score changed the state, so the app read the whole list again each time. While
+// a bit is set, the state uses that byte (names known, or health) as it was when
+// the bit went on; records added, changed or deleted still show. Bit off = one
+// change, one more read. A lock clears both.
+constexpr uint8_t RK_SETTLE_NAMES = 1, RK_SETTLE_HEALTH = 2;
+void        rk_list_settle(uint8_t bit, bool on);
 // rk_list_answer: HMAC-SHA256(K_IDX, "FAVILLA-LIST-ANSWER-v1" || challenge 32).
 bool        rk_list_answer(const uint8_t challenge[32], uint8_t out[32]);
 void        rk_idx_batch(bool on);                           // an import: one write at the end (and when turned off)
@@ -237,7 +244,8 @@ int         rk_health_prefixes(uint8_t (*out)[3], int max);   // distinct prefix
 // 24 Nov 2026: a whole bucket (all its parts) with fewer than this many
 // suffixes is refused: no verdict, returns -1. Real ranges hold hundreds.
 constexpr uint32_t RK_HEALTH_MIN_BUCKET = 100;
-int         rk_health_bucket(const uint8_t prefix[3], const uint8_t* suffixes, int n, bool last = true);   // entries decided, or -1: refused, bucket too small
+bool        rk_health_short_ok();   // the signer takes 5-byte suffixes (G0 v32)
+int         rk_health_bucket(const uint8_t prefix[3], const uint8_t* suffixes, int n, bool last = true, int width = 18);   // width 5 (#142): only the first 5 bytes of each suffix, needs rk_health_short_ok();   // entries decided, or -1: refused, bucket too small
 int         rk_health_pending();                       // entries with a hash in RAM and no breach verdict yet
 // Backfill: open one entry the KEY has never assessed (unknown strength, or no
 // hash in RAM for the breach check). One OPEN from the sitting's budget; false when
@@ -253,6 +261,7 @@ int         rk_health_assess_slot(int slot);
 // verdict is known (nothing to fetch); 0 = not assessed yet; -1 = not a password.
 int         rk_health_prefix_of(int slot, uint8_t prefix[3]);
 int         rk_pw_index_of_id(const uint8_t id8[8]);   // the index of the entry with this id, -1 if none
+bool        rk_health_all_at_once();                   // 15 Dec 2026: no open limit set and the G0 keeps the hashes: Check breaches may score every entry in one go
 int         rk_health_unseen();                        // entries with no hash in RAM and no breach verdict (what the backfill still has to open)
 int         rk_pw_rows(RkRow* out, int max);
 // 11hl (issue #107): per slot, a number shared by entries whose passwords are

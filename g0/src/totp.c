@@ -40,6 +40,7 @@ static void sha1_end(sha1_t *s, uint8_t out[20]) {
     for (int i = 0; i < 5; i++) { out[4*i] = (uint8_t)(s->h[i] >> 24); out[4*i+1] = (uint8_t)(s->h[i] >> 16); out[4*i+2] = (uint8_t)(s->h[i] >> 8); out[4*i+3] = (uint8_t)s->h[i]; }
     wipe(s, sizeof *s);
 }
+void g0_sha1(const uint8_t *msg, size_t n, uint8_t out[20]) { sha1_t s; sha1_init(&s); sha1_add(&s, msg, n); sha1_end(&s, out); wipe(&s, sizeof s); }
 void g0_hmac_sha1(const uint8_t *key, size_t keylen, const uint8_t *msg, size_t n, uint8_t out[20]) {
     uint8_t k[64] = {0}, pad[64], ih[20]; sha1_t s;
     if (keylen > 64) { sha1_init(&s); sha1_add(&s, key, keylen); sha1_end(&s, k); } else memcpy(k, key, keylen);

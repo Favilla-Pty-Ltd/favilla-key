@@ -25,6 +25,13 @@ static uint8_t s_spk[32] = { 0x51,0x52,0x53,0x54,0x55,0x56,0x57,0x58,0x59,0x5a,0
 static void hm(const uint8_t* k, const uint8_t* m, size_t n, uint8_t o[32]){ unsigned int l=32; HMAC(EVP_sha256(), k, 32, m, n, o, &l); }
 static void sub(const uint8_t kv[32], const char* lab, const uint8_t* x, size_t xn, uint8_t o[32]){ uint8_t m[300]; size_t l=strlen(lab); memcpy(m,lab,l); if(xn) memcpy(m+l,x,xn); hm(kv,m,l+xn,o); }
 bool g0_vault_present(){ return g_vaultPresent; }
+// 22 Dec 2026 (#142): the breach check's ops with the signer's own matching code (g0/src/hchk.h).
+// g_hcVer 0 = a signer without them (as before), 30 = HASH and MATCH, 32 = MATCH5 too.
+int g_hcVer = 0, g_hcParts = 0;
+bool g0_match5_present(){ return g_hcVer >= 32; }
+#include <openssl/sha.h>
+static void secure_wipe(void* p, size_t n){ memset(p, 0, n); }
+#include "../g0/src/hchk.h"
 bool g_v15 = true; int g_labelUsed = 0, g_labelCalls = 0;   // v15 model
 bool g0_v15_present(){ return g_v15; }
 bool g0_v17_present(){ return g_v15; }   // 9i: VAULT TOTP (kind 3 records); the host model answers op 7 as an error
@@ -79,6 +86,21 @@ bool g0_vault(uint8_t op, const uint8_t* in, size_t n, uint8_t* out, size_t* out
     size_t pl=ct-pad, k=1u+buf[0]; if(k<pl) k+=1u+buf[k]; else k=pl+1; if(k>pl) return done(0xE6,0);
     g_labelUsed++; int left=400-g_labelUsed; out[0]=(uint8_t)(left>>8); out[1]=(uint8_t)left; memcpy(out+2,in,13); memcpy(out+15,buf,k);
     return done(0,15+k);
+  }
+  if(op==12&&g_hcVer>=30){   // HASH: slot (2) || the sealed record
+    if(n<87||(n-2-69)%16||in[2+12]!=2) return done(0xE1,0);
+    const uint8_t* rec=in+2; size_t rn=n-2; hm(km,rec,rn-32,h); if(memcmp(h,rec+rn-32,32)) return done(0xE6,0);
+    size_t ct=rn-69; uint8_t buf[512];
+    EVP_CIPHER_CTX* c=EVP_CIPHER_CTX_new(); int l1=0,l2=0; EVP_DecryptInit_ex(c,EVP_aes_256_cbc(),nullptr,ke,rec+21); EVP_CIPHER_CTX_set_padding(c,0);
+    EVP_DecryptUpdate(c,buf,&l1,rec+37,(int)ct); EVP_DecryptFinal_ex(c,buf+l1,&l2); EVP_CIPHER_CTX_free(c);
+    size_t k=1u+buf[0]; k+=1u+buf[k]; const uint8_t* pw=buf+k+1; size_t pn=buf[k];   // site, username, password, each with its length
+    uint8_t sha[20]; SHA1(pw,pn,sha); if(hc_put((uint16_t)(in[0]<<8|in[1]),sha,out)) return done(0xE1,0);
+    out[5]=hc_strength(pw,pn); return done(0,6);
+  }
+  if((op==13&&g_hcVer>=30)||(op==15&&g_hcVer>=32)){
+    const size_t w=op==15?HC_SHORT:18; g_hcParts++;
+    if(n<4||(n-4)%w||in[0]>1) return done(0xE1,0);
+    int m=hc_match(in[0],in+1,in+4,(n-4)/w,w,out,511); return m<0?done(0xE4,0):done(0,3u*(size_t)m);
   }
   return done(0xE1,0);
 }

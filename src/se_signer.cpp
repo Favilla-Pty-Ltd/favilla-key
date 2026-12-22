@@ -33,6 +33,7 @@
 #include "mbedtls/md.h"   // 11fu: HMAC for the DM key
 #include "secp256k1.h"   // schnorr_sign (retained for other callers; NOT used for Nostr)
 #include "g0_signer.h"   // isolated Nostr signer — see se_schnorr_sign / se_provision_nostr_scalar
+#include "fresh_table.h"   // 17 Dec 2026 (#87): the latest-copy table's layout (fresh_se.inc)
 void dispAntiExfilFaultForever();   // main.cpp, 27 Oct 2026: SIGNER FAULT screen on an anti-exfil mismatch
 
 namespace favilla {
@@ -63,6 +64,7 @@ uint32_t SE_OBJ_PK_MASTER_P    = genId(0x2000003Bu, SE_GEN_NONE);   // 2 Nov 202
 uint32_t SE_OBJ_VPUB           = genId(0x2000003Cu, SE_GEN_NONE);   // 2 Nov 2026 (phase 3): the vault backup publishing key copy
 uint32_t SE_OBJ_K_IXN          = genId(0x2000003Du, SE_GEN_NONE);   // 3 Nov 2026 (P4-10): AES, wraps the site index key for the NOSTR life (exists only while the gate is open)
 uint32_t SE_OBJ_DM_KEY         = genId(0x2000003Eu, SE_GEN_NONE);   // 11fu (#78): the DM key, from the Nostr key at onboarding
+uint32_t SE_OBJ_FRESH          = genId(0x2000003Fu, SE_GEN_NONE);   // 17 Dec 2026 (#87): the latest-copy table, writable only while MODE_PCR == SPENT
 uint16_t g_lastCreateSessionSW = 0;   // 25 Sep 2026: 6986 at CreateSession = auth object LOCKED (silicon fact #6)
 
 // ============================================================
@@ -1226,6 +1228,7 @@ void se_set_generation(uint8_t g) {
   SE_OBJ_VPUB           = genId(0x2000003Cu, g);
   SE_OBJ_K_IXN          = genId(0x2000003Du, g);
   SE_OBJ_DM_KEY         = genId(0x2000003Eu, g);   // 11fu (#78)
+  SE_OBJ_FRESH          = genId(0x2000003Fu, g);   // 17 Dec 2026 (#87)
   SE_OBJ_PCR_MODE_FWD   = genId(0x20000033u, g);
   g_pcr_unlocked_valid  = false;   // belongs to the previous generation's Door-1 secret
   Serial.printf("[SE051] object generation %s%u (PIN daily 0x%08lX, G0 auth 0x%08lX)\n",
@@ -1256,7 +1259,7 @@ bool se_begin_new_generation() {
   }
   static const uint32_t bases[] = { 0x20000020u, 0x20000022u, 0x20000002u, 0x20000030u, 0x20000035u,
                                     0x20000031u, 0x20000036u, 0x20000003u, 0x70000003u, 0x70000005u,
-                                    0x20000033u, 0x70000007u, 0x2000003Eu };   // 30 Oct 2026: + the passkey PIN; 11fu: + the DM key
+                                    0x20000033u, 0x70000007u, 0x2000003Eu, 0x2000003Fu };   // 30 Oct 2026: + the passkey PIN; 11fu: + the DM key; 17 Dec 2026 (#87): + the latest-copy table (planted there = generation skipped)
   // A pre-v5.1 seed blob in NVS belongs to no wallet from here on: drop it now,
   // not only after the next successful seed_store.
   seed_erase_from_nvs();
@@ -1568,6 +1571,45 @@ bool se_pair_wrap_exists() {
 //
 // V1 policy: session never persists across power cycles. se_init()
 // clears g_pin_session_open on every call.
+// ── PIN mods (13 Dec 2026, firmware issue #128) ──────────────────────────────
+// The SE051's PIN objects hold the G0's stand-in S_d, never the PIN. Every PIN
+// typed for a door goes through the G0 first (g0_pinkey), which also gives the
+// G0 the door's secret for this life (the inner layers need it) and counts the
+// try on its own flash. Once the SE has accepted S_d for a PIN, S_d is kept here
+// for the rest of the life, so the passkey door's many session re-opens cost
+// the G0 no further tries; the PIN itself is held by the callers already. A lock
+// (se_pin_forget_all) drops both copies.
+static uint8_t s_sd[4][8], s_sdPin[4][6], s_sdOk = 0;   // bit d
+int g_pinkey_last_rc = 0;   // the G0's last refusal, for the PIN screens (0xE2 locked, 0xE4 old wallet)
+static uint8_t pinDoorOf(uint32_t obj) {
+  if (obj == SE_OBJ_PIN_DAILY) return 1;
+  if (obj == SE_OBJ_PIN_SPEND) return 2;
+  if (obj == SE_OBJ_PIN_PASSKEY) return 3;
+  return 0;   // bench objects (ec_gate_probe, mode_pcr tests) keep their raw test PINs
+}
+// S_d for this PIN: from the life's cache if the SE already took it, else from the G0.
+static bool pinStandIn(uint8_t door, const char *pin, uint8_t s[8], bool *fromCache) {
+  *fromCache = false;
+  g_pinkey_last_rc = 0;
+  if (!pin || strnlen(pin, 8) != 6) { Serial.println("[SE051] PIN mods: a door PIN is 6 digits"); return false; }
+  if ((s_sdOk & (1u << door)) && !memcmp(s_sdPin[door], pin, 6)) { memcpy(s, s_sd[door], 8); *fromCache = true; return true; }
+  uint8_t tries = 0;
+  int rc = g0_pinkey(door, pin, s, &tries);
+  g_pinkey_last_rc = rc;
+  if (rc == 0) return true;
+  if (rc == 0xE2)      Serial.printf("[SE051] PIN mods: the G0 refuses door %u - %u tries with no success (wipe and restore)\n", door, tries);
+  else if (rc == 0xE4) Serial.println("[SE051] PIN mods: this wallet was made before the PIN mods - wipe and restore");
+  else                 Serial.printf("[SE051] PIN mods: PINKEY door %u failed (rc %d)\n", door, rc);
+  return false;
+}
+static void pinStandInKeep(uint8_t door, const char *pin, const uint8_t s[8]) {
+  memcpy(s_sd[door], s, 8); memcpy(s_sdPin[door], pin, 6); s_sdOk |= (uint8_t)(1u << door);
+}
+void se_pin_forget_all() {
+  mbedtls_platform_zeroize(s_sd, sizeof s_sd); mbedtls_platform_zeroize(s_sdPin, sizeof s_sdPin); s_sdOk = 0;
+  if (g0_present()) g0_pin_forget();
+}
+
 bool se_pin_session_open_obj(uint32_t pinObjId, const char *pin) {
   if (!g_ready) {
     Serial.println("[SE051] se_pin_session_open: SE not ready");
@@ -1613,15 +1655,24 @@ bool se_pin_session_open_obj(uint32_t pinObjId, const char *pin) {
     return false;
   }
 
-  // Verify the PIN against the session.
-  size_t pin_len = strlen(pin);
-  if (!verifySessionUserID(sid, (const uint8_t*)pin, pin_len)) {
+  // Verify against the session. PIN mods: a door PIN reaches the SE only as
+  // the G0's stand-in.
+  const uint8_t door = pinDoorOf(pinObjId);
+  uint8_t sd[8]; bool cached = false;
+  if (door && !pinStandIn(door, pin, sd, &cached)) { closeSessionInternal(sid); return false; }
+  bool verified = door ? verifySessionUserID(sid, sd, 8)
+                       : verifySessionUserID(sid, (const uint8_t*)pin, strlen(pin));
+  if (!verified) {
     // Wrong PIN — close the session immediately so we don't hold a
     // dangling handle. The SE's retry counter has already decremented.
     Serial.println("[SE051] se_pin_session_open: PIN verify failed");
+    if (door && cached) s_sdOk &= (uint8_t)~(1u << door);
+    mbedtls_platform_zeroize(sd, sizeof sd);
     closeSessionInternal(sid);
     return false;
   }
+  if (door && !cached) pinStandInKeep(door, pin, sd);
+  mbedtls_platform_zeroize(sd, sizeof sd);
 
   // Success — store the session id, flag, and which object it auths.
   memcpy(g_session_id, sid, 8);
@@ -1705,6 +1756,16 @@ bool se_pin_provision_obj(uint32_t pinObjId, const uint8_t *pin, size_t pin_len)
     Serial.println("[SE051] se_pin_provision: invalid pin");
     return false;
   }
+  // PIN mods: the object holds the G0's stand-in, never the PIN (the G0 must
+  // already hold this wallet's keys: se_g0_deliver_keys runs first).
+  const uint8_t door = pinDoorOf(pinObjId);
+  uint8_t sd[8]; char p6[7] = {0};
+  if (door) {
+    bool cached;
+    if (pin_len != 6) { Serial.println("[SE051] se_pin_provision: a door PIN is 6 digits"); return false; }
+    memcpy(p6, pin, 6);
+    if (!pinStandIn(door, p6, sd, &cached)) { mbedtls_platform_zeroize(p6, sizeof p6); return false; }
+  }
 
   // Delete any existing PIN object so this is idempotent (re-provisioning
   // during PIN change or new-device-after-restore). Anonymous delete may
@@ -1737,10 +1798,11 @@ bool se_pin_provision_obj(uint32_t pinObjId, const uint8_t *pin, size_t pin_len)
   // place as dead weight; the next onboarding uses the next generation.
   const bool anonDelete = false;
 
-  if (!writeUserIDWithPolicy(pinObjId,
-                              pin, pin_len,
-                              PIN_MAX_ATTEMPTS,
-                              policy, pp)) {
+  bool wrote = door ? writeUserIDWithPolicy(pinObjId, sd, 8, PIN_MAX_ATTEMPTS, policy, pp)
+                    : writeUserIDWithPolicy(pinObjId, pin, pin_len, PIN_MAX_ATTEMPTS, policy, pp);
+  if (wrote && door) pinStandInKeep(door, p6, sd);
+  mbedtls_platform_zeroize(sd, sizeof sd); mbedtls_platform_zeroize(p6, sizeof p6);
+  if (!wrote) {
     Serial.println("[SE051] se_pin_provision: WriteUserID failed");
     return false;
   }
@@ -2688,6 +2750,27 @@ bool se_provision_recovery_auth() {
   return ok;
 }
 
+// PIN mods (13 Dec 2026): the G0 gets this wallet's keys BEFORE the PIN objects
+// are written, because the stand-ins are made from K_G0. Needs the generation,
+// the parked K_SE (se_provision_recovery_auth) and S (mode_btc_secret_begin).
+// K_SE stays parked for the G0's SE auth object (se_provision_g0_identity).
+static bool g_g0_keys_early = false;
+bool se_g0_deliver_keys() {
+  if (!g_ready || !g0_present()) { Serial.println("[SE051] g0 keys: SE or G0 not ready"); return false; }
+  if (g_gen == SE_GEN_NONE) { Serial.println("[SE051] g0 keys: no object generation chosen"); return false; }
+  if (!g_kse_pending_valid) { Serial.println("[SE051] g0 keys: no parked K_SE - se_provision_recovery_auth() first"); return false; }
+  if (!g_mode_secret_pending_valid) { Serial.println("[SE051] g0 keys: no BTC secret - mode_btc_secret_begin() first"); return false; }
+  uint8_t kg0[G0_KG0_LEN];
+  if (!se_random(kg0, sizeof(kg0))) { Serial.println("[SE051] g0 keys: TRNG failed"); return false; }
+  bool ok = g0_set_keys(g_kse_pending, kg0, g_mode_secret_pending, g_gen);
+  mbedtls_platform_zeroize(kg0, sizeof(kg0));
+  if (!ok) { Serial.println("[SE051] g0 keys: the G0 did not confirm"); return false; }
+  g_g0_keys_early = true;
+  g_mode_secret_delivered = true;   // the seed key may be created against this value
+  Serial.println("[SE051] G0 keys delivered (before the PIN objects: PIN mods)");
+  return true;
+}
+
 bool se_provision_g0_identity() {
   if (!g_ready) { Serial.println("[SE051] g0 identity: SE not ready"); return false; }
   if (!g_pin_session_open || g_session_obj != SE_OBJ_PIN_DAILY) {
@@ -2704,8 +2787,8 @@ bool se_provision_g0_identity() {
     Serial.println("[SE051] g0 identity: no object generation chosen - call se_begin_new_generation() first (v5.1)");
     return false;
   }
-  if (!g_mode_secret_pending_valid) {
-    Serial.println("[SE051] g0 identity: no pending BTC secret - call mode_btc_secret_begin() first");
+  if (!g_g0_keys_early) {
+    Serial.println("[SE051] g0 identity: the G0 has no keys yet - se_g0_deliver_keys() first (PIN mods)");
     return false;
   }
   // Both keys from the SE's certified TRNG. The G0B1 has no TRNG of its own
@@ -2719,11 +2802,7 @@ bool se_provision_g0_identity() {
   }
   memcpy(kse, g_kse_pending, G0_KSE_LEN);
   mbedtls_platform_zeroize(g_kse_pending, sizeof(g_kse_pending)); g_kse_pending_valid = false;
-  if (!se_random(kg0, sizeof(kg0))) {
-    Serial.println("[SE051] g0 identity: TRNG failed");
-    mbedtls_platform_zeroize(kse, sizeof(kse)); mbedtls_platform_zeroize(kg0, sizeof(kg0));
-    return false;
-  }
+  memset(kg0, 0, sizeof(kg0));   // PIN mods: K_G0 went to the G0 in se_g0_deliver_keys and is not kept here
 
   bool ok = false;
   do {
@@ -2780,12 +2859,9 @@ bool se_provision_g0_identity() {
       if (!d1) break;
     }
 
-    // 3. G0 side. Must acknowledge with SHA256(K_SE||K_G0||S).
-    if (!g0_set_keys(kse, kg0, g_mode_secret_pending, g_gen)) {   // v5.1: + the generation these objects live in
-      Serial.println("[SE051] g0 identity: G0 did not confirm keys");
-      break;
-    }
+    // 3. G0 side: PIN mods, done before the PIN objects (se_g0_deliver_keys).
     ok = true;
+    g_g0_keys_early = false;
     g_mode_secret_delivered = true;   // v3: the seed key may now be created against this value
     Serial.println("[SE051] G0 identity provisioned (SE auth object + PCR + G0 keys + BTC secret S)");
   } while (0);
@@ -3025,6 +3101,10 @@ bool se_ecdh(const uint8_t /*peer_pubkey33*/[33],
 // Same linkage rationale as se_attest.inc: needs the anonymous-namespace
 // helpers and g_session_id, so it is included here inside namespace favilla.
 #include "mode_pcr.inc"
+
+// Latest-copy table (17 Dec 2026, #87): its SE object. Needs the mode latch
+// values above.
+#include "fresh_se.inc"
 
 // Passkey door bench check 1 (29 Oct 2026): EC-key PCR gate probe. Compiles
 // to nothing unless FAVILLA_BENCH_PROBES is defined (bench env only).

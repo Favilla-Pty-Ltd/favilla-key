@@ -20,7 +20,9 @@
  *                     [16..19]=running version [20..51]=M. The ESP32 shows the
  *                     version and the first bytes of M and asks for ENTER.
  *   UPD_COMMIT  0x43  M again (the staged bytes must not have changed since
- *                     PREPARE), then wait up to 30 s for a fresh ENTER press,
+ *                     PREPARE), a right PINCHECK for an update (the VAULT PIN,
+ *                     checked by this chip, HASH_IN[1] = 'U') in the 60 s
+ *                     before, used once (14 Dec 2026), then wait up to 30 s for a fresh ENTER press,
  *                     then write the install record. SIG_OUT "UPDC" [5]=rc
  *   UPD_RESTART 0x44  only after a COMMIT this power-on life: reset this chip
  *                     (the ESP32 reads UPDC first). The bootloader installs.
@@ -31,7 +33,7 @@
  * rc: 0 ok, 0xE1 bad request, 0xE2 erase failed, 0xE3 write failed or target not
  *     erased, 0xE4 header not valid, 0xE5 below the floor, 0xE6 changed since
  *     PREPARE (or no PREPARE), 0xE7 no ENTER press in time, 0xE8 aborted (RESET),
- *     0xE9 install record did not read back.
+ *     0xE9 install record did not read back, 0xEA no VAULT PIN checked just before.
  * ========================================================================== */
 #include "boot_image.h"
 
@@ -52,6 +54,13 @@ static uint32_t upd_le32(const uint8_t *p) { return (uint32_t)p[0] | ((uint32_t)
 static void upd_put32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24); }
 static void upd_out(char c3, uint8_t rc) { g_sig_out[0] = 'U'; g_sig_out[1] = 'P'; g_sig_out[2] = 'D'; g_sig_out[3] = (uint8_t)c3; g_sig_out[4] = 1; g_sig_out[5] = rc; }
 static uint32_t upd_floor(void) { return ((TAMP->BKP11R >> 16) == 0x4642u) ? TAMP->BKP12R : 0; }   /* what the bootloader read this start */
+/* The VAULT PIN for this COMMIT (main.c, UPD_PIN_MS): one right PINCHECK marked
+ * for an update, at most UPD_PIN_MS before, used once. 1 = armed. */
+static int upd_pin_take(void) {
+    const int ok = g_upd_pin_armed && (uint32_t)(HAL_GetTick() - g_upd_pin_at) <= UPD_PIN_MS;
+    g_upd_pin_armed = 0;
+    return ok;
+}
 static uint32_t upd_running_ver(void) { return ((TAMP->BKP11R >> 16) == 0x4642u) ? TAMP->BKP10R : 0; }
 
 /* ---- ENTER on PA8 (KEYPQ1): active low, external 10k pull-up, BAT54WS
@@ -158,6 +167,7 @@ static int do_upd(uint8_t cmd) {
     case G0_CMD_UPD_COMMIT: {
         uint8_t m[32]; uint32_t v = 0; upd_out('C', 0);
         if (!g_upd_prepared || !upd_measure(m, &v) || v != g_upd_ver || memcmp(m, g_upd_m, 32)) { g_sig_out[5] = 0xE6; return 0; }
+        if (!upd_pin_take()) { g_sig_out[5] = 0xEA; return 0; }   /* 14 Dec 2026: no VAULT PIN checked by this chip just before */
         const int p = upd_wait_fresh_enter(UPD_ENTER_MS);
         if (p <= 0) { g_sig_out[5] = p < 0 ? 0xE8 : 0xE7; return 0; }
         uint8_t rec[BI_CTRL_LEN]; memset(rec, 0, sizeof rec);

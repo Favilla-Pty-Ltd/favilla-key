@@ -57,11 +57,17 @@
 #define PQV_IN_LEN      256u
 #define PQV_OUT_MAX     (9u + 32u + PQV_EXPORT_MAX)
 #define PQV_REC_PAGE    0x0801D000u   /* must be writable under the MPU: main.c mpu_init, g_mpu_srd 0x03 in this image */
+#ifndef PQV_PAGES
+#define PQV_PAGES       3u            /* 13 Dec 2026: 0x0801D000, D800 and E000 (Emberwill's pages, free in this image;
+                                       * the PIN try log has E800). Each page carries its own magic. */
+#endif
+#define PQV_PAGE_ADDR(k) (PQV_REC_PAGE + (uint32_t)(k) * 0x800u)
 #ifndef PQV_MAP                                  /* host tests map the page onto RAM */
 #define PQV_MAP(a)      ((const uint8_t *)(uintptr_t)(a))
 #endif
 #define PQV_REC_LEN     48u
-#define PQV_REC_SLOTS   ((2048u - 8u) / PQV_REC_LEN)
+#define PQV_REC_SLOTS   ((2048u - 8u) / PQV_REC_LEN)          /* 42 a page */
+#define PQV_REC_TOTAL   (PQV_PAGES * PQV_REC_SLOTS)
 
 static uint8_t g_pqv_in[PQV_IN_LEN]; static volatile uint8_t g_pqv_in_valid = 0;
 static uint8_t g_pqv_out[PQV_OUT_MAX]; static uint16_t g_pqv_out_len = 0; static volatile uint16_t g_pqv_off = 0;
@@ -76,20 +82,26 @@ static void pqv_glue_wipe(void) {
 /* ---- the record page */
 static const uint8_t PQV_PAGE_MAGIC[8] = { 'P','Q','V','R','E','C','0','1' };
 static int pqv_blank(const uint8_t *p, size_t n) { for (size_t i = 0; i < n; i++) if (p[i] != 0xFF) return 0; return 1; }
-static const uint8_t *pqv_page(void) { return PQV_MAP(PQV_REC_PAGE); }
-/* 0 ready, -1 failed. Formats a blank page, or a page holding anything else (leftovers of an older,
- * larger image), once. */
+/* Record i of PQV_REC_TOTAL, across the pages. A page whose magic is not written reads as blank records. */
+static uint32_t pqv_rec_addr(unsigned i) { return PQV_PAGE_ADDR(i / PQV_REC_SLOTS) + 8u + (uint32_t)(i % PQV_REC_SLOTS) * PQV_REC_LEN; }
+static const uint8_t *pqv_rec(unsigned i) { return PQV_MAP(pqv_rec_addr(i)); }
+static int pqv_page_fmt(unsigned k) { return !memcmp(PQV_MAP(PQV_PAGE_ADDR(k)), PQV_PAGE_MAGIC, 8); }
+/* 0 ready, -1 failed. Formats each blank page, or a page holding anything else (leftovers of an older,
+ * larger image, or Emberwill's pages from the normal image), once. */
 static int pqv_page_ready(void) {
-    const uint8_t *p = pqv_page();
-    if (!memcmp(p, PQV_PAGE_MAGIC, 8)) return 0;
-    if (!pqv_blank(p, 2048) && ks_pqv_erase() != 0) return -1;
-    return ks_pqv_program(PQV_REC_PAGE, PQV_PAGE_MAGIC, 8) == 0 && !memcmp(p, PQV_PAGE_MAGIC, 8) ? 0 : -1;
+    for (unsigned k = 0; k < PQV_PAGES; k++) {
+        const uint8_t *p = PQV_MAP(PQV_PAGE_ADDR(k));
+        if (pqv_page_fmt(k)) continue;
+        if (!pqv_blank(p, 2048) && ks_pqv_erase_page(PQV_PAGE_ADDR(k)) != 0) return -1;
+        if (ks_pqv_program(PQV_PAGE_ADDR(k), PQV_PAGE_MAGIC, 8) != 0 || !pqv_page_fmt(k)) return -1;
+    }
+    return 0;
 }
 /* The record of (level, number, program): 1 found (request hash copied), 0 not found. *free_slot: the first blank slot or -1. */
 static int pqv_rec_find(uint8_t level, uint32_t index, const uint8_t prog[32], uint8_t req[32], int *free_slot) {
-    const uint8_t *p = pqv_page() + 8;
     *free_slot = -1;
-    for (unsigned i = 0; i < PQV_REC_SLOTS; i++, p += PQV_REC_LEN) {
+    for (unsigned i = 0; i < PQV_REC_TOTAL; i++) {
+        const uint8_t *p = pqv_rec(i);
         if (pqv_blank(p, PQV_REC_LEN)) { if (*free_slot < 0) *free_slot = (int)i; continue; }
         const int v1 = !memcmp(p, "PQR1", 4);
         if (!v1 && memcmp(p, "PQR2", 4)) continue;                /* a torn write: skipped, never reused */
@@ -100,9 +112,10 @@ static int pqv_rec_find(uint8_t level, uint32_t index, const uint8_t prog[32], u
 }
 /* The approvals of a strong vault: how many, and 1 in *has if `hash` is among them. *free_slot as above. */
 static int pqv_appr_count(uint8_t level, uint32_t index, const uint8_t prog[32], const uint8_t hash[32], int *has, int *free_slot) {
-    const uint8_t *p = pqv_page() + 8; int n = 0;
+    int n = 0;
     *free_slot = -1; *has = 0;
-    for (unsigned i = 0; i < PQV_REC_SLOTS; i++, p += PQV_REC_LEN) {
+    for (unsigned i = 0; i < PQV_REC_TOTAL; i++) {
+        const uint8_t *p = pqv_rec(i);
         if (pqv_blank(p, PQV_REC_LEN)) { if (*free_slot < 0) *free_slot = (int)i; continue; }
         if (memcmp(p, "PQA2", 4)) continue;
         uint32_t ix = p[8] | (uint32_t)p[9] << 8 | (uint32_t)p[10] << 16 | (uint32_t)p[11] << 24;
@@ -115,15 +128,16 @@ static int pqv_appr_count(uint8_t level, uint32_t index, const uint8_t prog[32],
  * vault could be approved and then never opened on this KEY. A page not formatted yet counts as all blank. */
 static int pqv_rec_same(const uint8_t *a, const uint8_t *b) { return a[4] == b[4] && !memcmp(a + 8, b + 8, 4) && !memcmp(a + 44, b + 44, 4); }
 static void pqv_page_room(int *blank, int *owed) {
-    const uint8_t *base = pqv_page() + 8; *blank = 0; *owed = 0;
-    if (memcmp(pqv_page(), PQV_PAGE_MAGIC, 8)) { *blank = (int)PQV_REC_SLOTS; return; }
-    for (unsigned i = 0; i < PQV_REC_SLOTS; i++) {
-        const uint8_t *p = base + i * PQV_REC_LEN;
+    *blank = 0; *owed = 0;
+    for (unsigned i = 0; i < PQV_REC_TOTAL; i++) {
+        if (!pqv_page_fmt(i / PQV_REC_SLOTS)) { (*blank)++; continue; }   /* a page not formatted yet: all blank */
+        const uint8_t *p = pqv_rec(i);
         if (pqv_blank(p, PQV_REC_LEN)) { (*blank)++; continue; }
         if (memcmp(p, "PQA2", 4)) continue;
         int first = 1, opened = 0;
-        for (unsigned j = 0; j < PQV_REC_SLOTS; j++) {
-            const uint8_t *r = base + j * PQV_REC_LEN;
+        for (unsigned j = 0; j < PQV_REC_TOTAL; j++) {
+            if (!pqv_page_fmt(j / PQV_REC_SLOTS)) continue;
+            const uint8_t *r = pqv_rec(j);
             if (j < i && !memcmp(r, "PQA2", 4) && pqv_rec_same(r, p)) first = 0;
             if (!memcmp(r, "PQR2", 4) && pqv_rec_same(r, p)) opened = 1;
             if (!memcmp(r, "PQR1", 4) && r[4] == p[4] && !memcmp(r + 8, p + 8, 4)) opened = 1;
@@ -138,7 +152,7 @@ static int pqv_rec_write_as(const char *magic, int slot, uint8_t level, uint32_t
     memcpy(r, magic, 4); r[4] = level; memcpy(r + 44, prog, 4);
     r[8] = (uint8_t)index; r[9] = (uint8_t)(index >> 8); r[10] = (uint8_t)(index >> 16); r[11] = (uint8_t)(index >> 24);
     memcpy(r + 12, req, 32);
-    uint32_t a = PQV_REC_PAGE + 8u + (uint32_t)slot * PQV_REC_LEN;
+    uint32_t a = pqv_rec_addr((unsigned)slot);
     if (ks_pqv_program(a + 8, r + 8, PQV_REC_LEN - 8) != 0) return -1;   /* the body first */
     if (ks_pqv_program(a, r, 8) != 0) return -1;                         /* then the magic */
     return memcmp(PQV_MAP(a), r, PQV_REC_LEN) ? -1 : 0;
@@ -154,8 +168,9 @@ static void pqv_out(uint8_t op, uint8_t rc, const uint8_t *p, size_t n) {
 /* APPROVE (op 3): a payment of a strong vault, before any search. The recipient and the change are hashed as the
  * spend will carry them, the approval is recorded, and the payment's nonce is returned, with the public lock of the
  * next strong vault when the change goes there. Nothing is recorded for a vault that is already opened. */
-static int do_pqv_approve(uint8_t level, uint32_t index, size_t rl) {
-    const uint8_t op = 3, *q = g_pqv_in + 8; size_t k = 32;
+#define PQV_APPR_MAX 3   /* 13 Dec 2026 (the owner): a 2nd and 3rd approval, each confirmed on the KEY (op 7) */
+static int do_pqv_approve(uint8_t level, uint32_t index, size_t rl, int more) {
+    const uint8_t op = more ? 7 : 3, *q = g_pqv_in + 8; size_t k = 32;
     uint8_t outs[2 * 43]; size_t on = 0, sl;
     if (k + 44 > rl) goto bad;
     const uint8_t *cprev = q + 32;               /* the coin: prev txid 32 | vout u32 | amount u64 */
@@ -196,9 +211,16 @@ static int do_pqv_approve(uint8_t level, uint32_t index, size_t rl) {
     const int n = pqv_appr_count(level, index, prog, oh, &has, &slot);
     uint8_t wrc = 0;
     int blank = 0, owed = 0; pqv_page_room(&blank, &owed);
-    /* one approval a vault: the same payment again is answered from its record; another payment is refused.
-     * An approval needs two records beyond those kept for other vaults (this one, and the opening to come). */
-    if (!has) { if (n >= 1) wrc = 0xC4; else if (slot < 0 || blank - owed < 2) wrc = 0xC2; else if (pqv_rec_write_as("PQA2", slot, level, index, prog, oh) != 0) wrc = 0xC3; }
+    /* The same payment again is answered from its record. Another payment: refused by op 3 (0xC4), so the KEY can
+     * warn; taken by op 7, which the KEY sends only after the owner held ENTER on that warning, up to PQV_APPR_MAX
+     * (0xC5). A first approval needs two records beyond those kept for other vaults (this one, and the opening to
+     * come); a further one only its own, since the opening is already kept for this vault. */
+    if (!has) {
+        if (n >= 1 && !more) wrc = 0xC4;
+        else if (n >= (int)PQV_APPR_MAX) wrc = 0xC5;
+        else if (slot < 0 || blank - owed < (n ? 1 : 2)) wrc = 0xC2;
+        else if (pqv_rec_write_as("PQA2", slot, level, index, prog, oh) != 0) wrc = 0xC3;
+    }
     if (wrc) { secure_wipe(&g_pqv_lock, sizeof g_pqv_lock); secure_wipe(nkey, 32); secure_wipe(g_pqv_out, sizeof g_pqv_out); pqv_out(op, wrc, NULL, 0); return 0; }
     memcpy(g_pqv_lock.nkey, nkey, 32); memcpy(g_pqv_lock.program, prog, 32);      /* the nonce is the spent vault's, not the change vault's */
     pqv_nonce(&g_pqv_lock, oh, g_pqv_out + 9);
@@ -221,16 +243,16 @@ static int do_pqv(void) {
     if (op == 0) { pqv_out(0, 0, (const uint8_t *)"PQV1", 4); return 0; }
     if (op == 6) {                              /* ROOM: the records in all, blank, and kept for approved vaults. No seed, nothing secret. */
         int blank = 0, owed = 0; pqv_page_room(&blank, &owed);
-        const uint8_t r[3] = { (uint8_t)PQV_REC_SLOTS, (uint8_t)blank, (uint8_t)owed };
+        const uint8_t r[3] = { (uint8_t)PQV_REC_TOTAL, (uint8_t)blank, (uint8_t)owed };
         pqv_out(6, 0, r, 3); return 0;
     }
     uint8_t D[PQV_H_MAX];
-    const int strong = op >= 3 && op <= 5;
-    if (op < 1 || op > 5 || !pqv_layout(level, D) || (level & 0x7F) == PQV_LEVEL_TEST || rl > PQV_IN_LEN - 8 || ((op == 2 || op == 5) && rl < 42)
-        || (strong && !(level & PQV_TAGS)) || (op == 3 && rl < 32 + 44 + 9 + 22 + 1)) {
+    const int strong = (op >= 3 && op <= 5) || op == 7;
+    if (op < 1 || (op > 5 && op != 7) || !pqv_layout(level, D) || (level & 0x7F) == PQV_LEVEL_TEST || rl > PQV_IN_LEN - 8 || ((op == 2 || op == 5) && rl < 42)
+        || (strong && !(level & PQV_TAGS)) || ((op == 3 || op == 7) && rl < 32 + 44 + 9 + 22 + 1)) {
         pqv_out(op, 0xC1, NULL, 0); return 0;
     }
-    if (op == 3) return do_pqv_approve(level, index, rl);
+    if (op == 3 || op == 7) return do_pqv_approve(level, index, rl, op == 7);
     /* OPEN: the record is checked before the seed is fetched, so a full page costs no PIN burn */
     pqv_record_t rec = {0}; int slot = -1, had = 0;
     if (op == 2 || op == 5) {

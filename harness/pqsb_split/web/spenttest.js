@@ -43,5 +43,10 @@ const { chromium } = require('playwright'); const V = require('../vectors.json')
   ok((await p.textContent('#stray0')).includes('STUCK') && !!(await p.$('#coin0')), 'the Coins tab lists the vault\'s coin and the stuck one');
   await p.click('#back'); await p.waitForSelector('[data-vault]');
   ok((await p.textContent('[data-vault]')).includes('2 coins: only one can be spent'), 'and the card on the home page says so');
+  // the same coin once the vault has been spent: a plain warning that it is stuck and exposed
+  await p.click('[data-vault]'); spent = true; await p.evaluate(() => __vault.askAgain()); await p.waitForTimeout(800);
+  await p.click('#vRead'); await p.waitForTimeout(1500);
+  const sc = (await p.$('#strayCard')) ? await p.textContent('#strayCard') : '';
+  ok((await p.textContent('#vChip')) === 'SPENT' && sc.includes('1 coin paid in after this vault was opened') && sc.includes('4,321 sats is stuck') && sc.includes('openings are on the chain') && sc.includes('Never pay into a spent vault'), 'a coin on a spent vault: stuck, exposed, never pay in again: ' + sc.slice(0, 120));
   await b.close(); console.log(t.fails() ? t.fails() + ' FAILED' : 'SPENT PASSED'); process.exit(t.fails() ? 1 : 0);
 })();

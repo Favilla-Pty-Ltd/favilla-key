@@ -195,7 +195,7 @@ static void pqv_glue_wipe(void);   /* vault TEST image, src/pqv_glue.inc */
 #define G0_CMD_AE_FINISH    0x1D   /* any pending kind: AE_T = t; SIG_OUT = sig64 (Nostr) or BTC_OUT (Bitcoin) */
 #define G0_CMD_BTCSIGN_INIT 0x1E   /* BIP-143 input: BTC_IN = request, SEED_IN/ENT_IN = inner packet, AE_IN = zeros(32) || h; BTC_OUT "BSIG" v3 with R0 */
 #define G0_CMD_MSGSIGN_INIT 0x1F   /* BIP-137 message: same registers; BTC_OUT "MSIG" v2 with R0 */
-#define G0_CMD_VSIGN_INIT   0x29   /* v14 vault backup (vpub_glue.inc): AE_IN = event id || h; SIG_OUT = R0 (33); AE_FINISH as Nostr */
+#define G0_CMD_VSIGN_INIT   0x29   /* RETIRED v31 (19 Dec 2026, issue #131): replaced by VAULT op 14 VSIGN in the PASSKEY life. Not accepted by commit_write, no handler. Id never reused. */
 #define MSGSIGN_VER        1   /* extend SE_OBJ_PCR_UNLOCK with junk over this chip's session: Door 1 locked */
 #define G0_REG_STORE_IN    0x18   /* v5.1: W, exactly STORE_IN_LEN (97) = kind(1) || outer blob(96) */
 #define G0_REG_AE_IN       0x19   /* anti-exfil: W, exactly AE_IN_LEN (64) = msg32 || h32 (msg32 is zero for the Bitcoin kinds) */
@@ -220,7 +220,7 @@ static void pqv_glue_wipe(void);   /* vault TEST image, src/pqv_glue.inc */
 #define KG0_LEN 32
 #define KMODE_LEN 32                                /* S — the BTC-door secret (16 Sep 2026) */
 #define KEYS_LEN (KSE_LEN + KG0_LEN + KMODE_LEN + 1)   /* v5.1: 81 = K_SE || K_G0 || S || gen over REG 0x12 */
-#define SELFTEST_VER 28  /* v28 (3 Dec 2026, KEY 11ic, issue #111): VAULT op 11 FOLDER, the sealed folder answers from K_vault (seed), PASSKEY life with the master readable, error 0xEF, no new bytes; v27 (26 Nov 2026, KEY 11fu/11fv, issue #78): CACHEKEY (0x06) retired, no handler, refused at the CMD write; the DM cache key comes from the SE (ESP32 /api/dm/answer); no new bytes; v26 (26 Nov 2026, KEY 11fd, audit #79): level 2 only with BOR off or its falling level at 0 or 1 (rdp_bor_ok, 0xE8), RDP STATE adds the option word; SCP03 compares MACs and the card cryptogram in constant time; v25 (25 Nov 2026, KEY 11eu): the owner's readout lock (rdp_glue.inc): VAULT op 10 RDPLOCK (level 1 or 2, gated as SETLIM: straight after a right UVCHECK, PASSKEY life, the master readable) writes the option bytes for the next power-on, never lower; command RDP 0x2A: STATE, and IMAGE = SHA-256 of the G0's own firmware.bin bytes; byte 26 is now the boot snapshot; v24 (25 Nov 2026, KEY 11ep): the vault limit is the owner's (Settings > Vault > Open limit): VAULT op 8 LIMIT reads it, op 9 SETLIM sets it straight after a right UVCHECK, kept in the key page's tail, default no limit (OPEN/TAG uncounted, VAULT_OUT byte 7 = 0xFF), stricter at once, looser from the next power-on, error 0xED; v23 (23 Nov 2026, KEY 11dr): v23 (23 Nov 2026, KEY 11dr): RK_MAX 400 - LABEL 800 per power-on life (kept in pairs in BKP1R), import window 450 SEALs, no new bytes; v22 (23 Nov 2026): SETKEYS refused in the life that ran WIPEKEYS (BKP1R bit 10, audit #60), no new bytes; v21 (22 Nov 2026): SETKEYS only while the door is UNSET (audit #53), no new bytes; v20 (20 Nov 2026): Emberwill ceremony check - EM_CER_INIT also returns the sighash and, on a transaction's first input, the unsigned transaction; EM_SET returns the ceremony tip; no signature leaves before release; v19 (13 Nov 2026, one door one PIN): the passkey master opens only from the passkey session (PKM_IN 0x25, PKMASTER returns inner || tag), PKSIGN and VAULT in a PASSKEY life only, VSIGN reads VPUB under the daily wrap, byte 26 = RDP level; v18: hedged nonces for the passkey (P-256) and Bitcoin (ECDSA, including Ember) signatures, 7 Nov 2026, no new bytes; v17: v17: VAULT op TOTP (a code from a kind 3 record; OPEN refuses kind 3, the secret never leaves), 7 Nov 2026, no new bytes; v16: PKSIGN signs P-256 in the G0 (p256-m, RFC 6979), the SE051 never sees a site key; PKSIGN budget per sitting; word list front-coded; LTO (7 Nov 2026), no new bytes; v15: VAULT op IMPORT (the import window, Vault spec 7f P4-4) and op LABEL (P4-8), life token word 2 in BKP1R, 3 Nov 2026, no new bytes; v14: VAULT op PUBSEAL + VSIGN_INIT 0x29 (vault backup publishing key, 2 Nov 2026), WIPEALL 15 objects (+VPUB); v13: PKSIGN and VAULT also in a PASSKEY life (K_PK / K_PKN copies), vault budget C+ (2 Nov 2026), no new bytes; v12: VAULT (2 Nov 2026), no new bytes; v11: UVSET / UVCHECK / UVCLEAR (31 Oct 2026); v10: PKSIGN / PKSCRUB present (restorable passkeys, 30 Oct 2026), no new bytes;  v9: bytes 24..25 = PASSKEY one-shot + generic doors present, byte 19 may read 3 (30 Oct 2026); v8: byte 23 = anti-exfil present (27 Oct 2026); v4: bytes 16..18 = live one-shot arms + keys_valid (23 Sep 2026); v5: byte 19 = door (24 Sep 2026); v6: byte 20 = SE ENA level, byte 21 = deep-sleep (SE-cut) entries (13 Oct 2026) */
+#define SELFTEST_VER 32  /* v32 (22 Dec 2026, issue #142): VAULT op 15 MATCH5, the breach check's lists by the first 5 bytes of each suffix, no new bytes; v31 (19 Dec 2026, issue #131): vault backups are signed in the PASSKEY life - VAULT op 14 VSIGN (k_pub from K_vault), VSIGN_INIT 0x29 retired, PUBSEAL seals nothing, SE_OBJ_VPUB never read, no new bytes; v30 (15 Dec 2026): VAULT ops HASH 12 and MATCH 13 (hchk.h), the breach check's SHA-1s stay on the G0; SLEEP keeps the door secrets (a dim), no new bytes; v29 (13 Dec 2026, issue #128, PIN mods): PINKEY 0x2C / PINFORGET 0x2D / PINCHECK 0x2E, the inner layers keyed by the door PINs, the PIN try log page, no new SELFTEST bytes; v28 (3 Dec 2026, KEY 11ic, issue #111): VAULT op 11 FOLDER, the sealed folder answers from K_vault (seed), PASSKEY life with the master readable, error 0xEF, no new bytes; v27 (26 Nov 2026, KEY 11fu/11fv, issue #78): CACHEKEY (0x06) retired, no handler, refused at the CMD write; the DM cache key comes from the SE (ESP32 /api/dm/answer); no new bytes; v26 (26 Nov 2026, KEY 11fd, audit #79): level 2 only with BOR off or its falling level at 0 or 1 (rdp_bor_ok, 0xE8), RDP STATE adds the option word; SCP03 compares MACs and the card cryptogram in constant time; v25 (25 Nov 2026, KEY 11eu): the owner's readout lock (rdp_glue.inc): VAULT op 10 RDPLOCK (level 1 or 2, gated as SETLIM: straight after a right UVCHECK, PASSKEY life, the master readable) writes the option bytes for the next power-on, never lower; command RDP 0x2A: STATE, and IMAGE = SHA-256 of the G0's own firmware.bin bytes; byte 26 is now the boot snapshot; v24 (25 Nov 2026, KEY 11ep): the vault limit is the owner's (Settings > Vault > Open limit): VAULT op 8 LIMIT reads it, op 9 SETLIM sets it straight after a right UVCHECK, kept in the key page's tail, default no limit (OPEN/TAG uncounted, VAULT_OUT byte 7 = 0xFF), stricter at once, looser from the next power-on, error 0xED; v23 (23 Nov 2026, KEY 11dr): v23 (23 Nov 2026, KEY 11dr): RK_MAX 400 - LABEL 800 per power-on life (kept in pairs in BKP1R), import window 450 SEALs, no new bytes; v22 (23 Nov 2026): SETKEYS refused in the life that ran WIPEKEYS (BKP1R bit 10, audit #60), no new bytes; v21 (22 Nov 2026): SETKEYS only while the door is UNSET (audit #53), no new bytes; v20 (20 Nov 2026): Emberwill ceremony check - EM_CER_INIT also returns the sighash and, on a transaction's first input, the unsigned transaction; EM_SET returns the ceremony tip; no signature leaves before release; v19 (13 Nov 2026, one door one PIN): the passkey master opens only from the passkey session (PKM_IN 0x25, PKMASTER returns inner || tag), PKSIGN and VAULT in a PASSKEY life only, VSIGN reads VPUB under the daily wrap, byte 26 = RDP level; v18: hedged nonces for the passkey (P-256) and Bitcoin (ECDSA, including Ember) signatures, 7 Nov 2026, no new bytes; v17: v17: VAULT op TOTP (a code from a kind 3 record; OPEN refuses kind 3, the secret never leaves), 7 Nov 2026, no new bytes; v16: PKSIGN signs P-256 in the G0 (p256-m, RFC 6979), the SE051 never sees a site key; PKSIGN budget per sitting; word list front-coded; LTO (7 Nov 2026), no new bytes; v15: VAULT op IMPORT (the import window, Vault spec 7f P4-4) and op LABEL (P4-8), life token word 2 in BKP1R, 3 Nov 2026, no new bytes; v14: VAULT op PUBSEAL + VSIGN_INIT 0x29 (vault backup publishing key, 2 Nov 2026), WIPEALL 15 objects (+VPUB); v13: PKSIGN and VAULT also in a PASSKEY life (K_PK / K_PKN copies), vault budget C+ (2 Nov 2026), no new bytes; v12: VAULT (2 Nov 2026), no new bytes; v11: UVSET / UVCHECK / UVCLEAR (31 Oct 2026); v10: PKSIGN / PKSCRUB present (restorable passkeys, 30 Oct 2026), no new bytes;  v9: bytes 24..25 = PASSKEY one-shot + generic doors present, byte 19 may read 3 (30 Oct 2026); v8: byte 23 = anti-exfil present (27 Oct 2026); v4: bytes 16..18 = live one-shot arms + keys_valid (23 Sep 2026); v5: byte 19 = door (24 Sep 2026); v6: byte 20 = SE ENA level, byte 21 = deep-sleep (SE-cut) entries (13 Oct 2026) */
 #define SESSIONTEST_VER 1
 #define RELAY_MAX 512
 #define SEED_IN_LEN 96                 /* v5: inner CT(64) || "FVI5" || zero(28). (v3 was the SE blob IV_lo|CT_lo|IV_hi|CT_hi.) */
@@ -255,7 +255,6 @@ static void secure_wipe(void *p, size_t n) {
     volatile uint8_t *v = (volatile uint8_t *)p;
     while (n--) *v++ = 0;
 }
-static void kg0_iv(uint8_t iv[16]);
 static void entropy_mix(const uint8_t *d, size_t n);
 static void put16(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
 
@@ -460,7 +459,7 @@ typedef struct {
     uint8_t  msg[32];     /* event id / BIP-143 sighash / BIP-137 digest */
     uint8_t  pub33[33];   /* Bitcoin kinds: the leaf pubkey, for the release checks */
     uint8_t  btc_kind;    /* BTCSIGN request kind byte, echoed in BTC_OUT[6] */
-    uint8_t  vault;       /* v14: a VSIGN_INIT signature (k_pub); pub33[0..31] = its x-only key */
+    uint8_t  vault;       /* v14: a backup signature (k_pub; from v31 started by VAULT op VSIGN); pub33[0..31] = its x-only key */
     uint32_t t0;          /* HAL_GetTick() at INIT */
 } ae_pending_t;
 static ae_pending_t g_ae;
@@ -600,7 +599,6 @@ static int is_key_op(uint8_t cmd) {
     case G0_CMD_DOORKEYS: case G0_CMD_BTCSIGN_INIT: case G0_CMD_MSGSIGN_INIT:
     case 0x22:   /* G0_CMD_PKSIGN (pk_glue.inc, included below) */
     case 0x28:   /* G0_CMD_VAULT (vault_glue.inc): AES / HMAC under K_vault on ESP32-chosen data (review 2 Nov 2026) */
-    case G0_CMD_VSIGN_INIT:   /* v14: Schnorr with k_pub (vpub_glue.inc), review 2 Nov 2026 */
     case 0x31: case 0x32: case 0x33: case 0x39:   /* Emberwill EM_SET / EM_CER_INIT / EM_CER_FIN / EM_PULSE (ember_glue.inc) */
 #ifdef FAV_PQV
     case 0x2B:   /* G0_CMD_PQV (pqv_glue.inc): the vault TEST image */
@@ -629,6 +627,120 @@ static int relay_xfer(void *ctx, const uint8_t *apdu, size_t alen,
     if (n < 2 || n > rcap) { secure_wipe(g_relay_in, sizeof(g_relay_in)); return -3; }
     memcpy(rsp, g_relay_in, n); *rlen = n;
     secure_wipe(g_relay_in, n); secure_wipe(g_relay_out, 2 + alen); g_relay_out_len = 0;
+    return 0;
+}
+
+/* ===========================================================================
+ * PIN mods (13 Dec 2026, firmware issue #128). The SE051 never holds a PIN:
+ * PINKEY turns the typed PIN into the stand-in S_d it stores, and keeps the
+ * door secret P_d for this power-on life. The inner layers of the Nostr scalar
+ * (door 1), the seed and entropy container (door 2) and the passkey master
+ * (door 3) are keyed by K_d = HMAC(K_G0, "favilla-door-inner" | d | P_d), so a
+ * stand-in read out of the SE opens nothing here. Each PINKEY is written to the
+ * try log first (key_store.c); a door's count clears only when this chip's own
+ * check after an unwrap passes (the door reference), never on the SE's word.
+ * ======================================================================== */
+#define G0_CMD_PINKEY    0x2C   /* HASH_IN = door(1..3) || 6 ASCII digits || zeros; SIG_OUT "PINK" */
+#define G0_CMD_PINFORGET 0x2D   /* forget every P_d (lock, sleep) */
+#define G0_CMD_PINCHECK  0x2E   /* the passkey PIN checked against the master's inner layer (pk_glue.inc) */
+static uint8_t g_psec[4][32];
+static uint8_t g_psec_ok = 0;   /* bit d: P_d held */
+#ifdef U3_UPDATE
+/* Signer updates need the VAULT PIN (14 Dec 2026, issue #112 ruling): a right PINCHECK
+ * marked for an update (HASH_IN[1] = 'U') arms one UPD_COMMIT for UPD_PIN_MS. The
+ * check is this chip's own (door 3's write-once reference), not the SE's or the
+ * ESP32's word. Consumed by the COMMIT, dropped by PINFORGET (lock, sleep). */
+#define UPD_PIN_MS 60000u
+static uint8_t g_upd_pin_armed = 0; static uint32_t g_upd_pin_at = 0;
+#endif
+#ifdef FAV_HCHK
+#include "hchk.h"   /* 15 Dec 2026: the breach check's hashes, RAM only, forgotten with the door secrets */
+#endif
+static void psec_forget(void) {
+    secure_wipe(g_psec, sizeof(g_psec)); g_psec_ok = 0;
+#ifdef FAV_HCHK
+    hc_wipe();
+#endif
+#ifdef U3_UPDATE
+    g_upd_pin_armed = 0;
+#endif
+}
+static void pin_mac(const char *label, uint8_t d, const uint8_t pin[6], uint8_t out[32]) {
+    uint8_t k[32], m[6 + 1 + 6];
+    hmac_sha256(g_kg0, KG0_LEN, (const uint8_t *)"favilla-pin-key", 15, k);   /* K_PIN */
+    memcpy(m, label, 6); m[6] = d; memcpy(m + 7, pin, 6);
+    hmac_sha256(k, 32, m, sizeof m, out);
+    secure_wipe(k, 32); secure_wipe(m, sizeof m);
+}
+static int door_key(uint8_t d, uint8_t out[32]) {
+    if (d < 1 || d > 3 || !(g_psec_ok & (1u << d)) || !g_keys_valid) return -1;
+    uint8_t m[18 + 1 + 32];
+    memcpy(m, "favilla-door-inner", 18); m[18] = d; memcpy(m + 19, g_psec[d], 32);
+    hmac_sha256(g_kg0, KG0_LEN, m, sizeof m, out);
+    secure_wipe(m, sizeof m);
+    return 0;
+}
+/* 8 bytes of SHA-256("FVR" d || secret): the door's reference (key_store.h). */
+static void door_ref(uint8_t d, const uint8_t *sec, size_t n, uint8_t ref[8]) {
+    uint8_t h[32]; uint8_t tag[4] = { 'F', 'V', 'R', d };
+    sha256_ctx c; sha256_init(&c); sha256_update(&c, tag, 4); sha256_update(&c, sec, n); sha256_final(&c, h);
+    memcpy(ref, h, 8); secure_wipe(h, 32);
+}
+/* 1 if sec matches the door's stored reference (constant time); then the try
+ * count clears. 0 for a mismatch or no reference: the caller fails closed. */
+static int door_check(uint8_t d, const uint8_t *sec, size_t n) {
+    uint8_t r[8], want[8]; if (!ks_ref_load(d, want)) return 0;
+    door_ref(d, sec, n, r);
+    uint8_t x = 0; for (int i = 0; i < 8; i++) x |= (uint8_t)(r[i] ^ want[i]);
+    secure_wipe(r, 8);
+    if (x) return 0;
+    (void)pl_ok(d);
+    return 1;
+}
+/* At the onboarding seal: the reference is written once; a different secret
+ * for a door that already has one is refused. */
+static int door_ref_set(uint8_t d, const uint8_t *sec, size_t n) {
+    uint8_t r[8]; door_ref(d, sec, n, r);
+    int ok = ks_ref_store(d, r);
+    secure_wipe(r, 8);
+    if (ok) (void)pl_ok(d);
+    return ok;
+}
+/* PINKEY. SIG_OUT: "PINK" 4 ver(1) 5 rc (0 ok | 0xE0 no keys | 0xE1 bad input |
+ * 0xE2 locked: PL_MAX tries with no success | 0xE3 try not written | 0xE4 this
+ * wallet was made before the PIN mods: wipe and restore) 6 door 7 tries used
+ * (this one included) 8..15 S_d. */
+static int do_pinkey(void) {
+    memset(g_sig_out, 0, 64);
+    g_sig_out[0] = 'P'; g_sig_out[1] = 'I'; g_sig_out[2] = 'N'; g_sig_out[3] = 'K'; g_sig_out[4] = 1;
+    uint8_t d = g_hash_in[0], ok = g_hash_in_valid && d >= 1 && d <= 3;
+    for (int i = 1; ok && i < 7; i++) if (g_hash_in[i] < '0' || g_hash_in[i] > '9') ok = 0;
+    for (int i = 7; ok && i < 32; i++) if (g_hash_in[i]) ok = 0;
+    g_sig_out[6] = ok ? d : 0;
+    if (!g_keys_valid)     { g_sig_out[5] = 0xE0; return 0; }
+    if (!ks_pm_present())  { g_sig_out[5] = 0xE4; return 0; }
+    if (!ok)               { g_sig_out[5] = 0xE1; return 0; }
+    int t = pl_tries(d);
+    g_sig_out[7] = (uint8_t)t;
+    if (t >= (int)PL_MAX)  { g_sig_out[5] = 0xE2; return 0; }
+    if (!pl_try(d))        { g_sig_out[5] = 0xE3; return 0; }   /* the try is on flash before anything is answered */
+    g_sig_out[7] = (uint8_t)(t + 1);
+    uint8_t s[32];
+    pin_mac("FVPIN1", d, g_hash_in + 1, s); memcpy(g_sig_out + 8, s, 8); secure_wipe(s, 32);
+    pin_mac("FVPIN2", d, g_hash_in + 1, g_psec[d]); g_psec_ok |= (uint8_t)(1u << d);
+    return 0;
+}
+
+/* PIN mods: the scalar's inner layer is keyed by K_1 (door 1), its IV from K_1. */
+static int inner1_crypt(uint8_t buf[32], int encrypt) {
+    uint8_t k[32], h[32], iv[16];
+    if (door_key(1, k)) return -1;
+    {   static const uint8_t label[] = "favilla-g0-wrap-iv";
+        sha256_ctx c; sha256_init(&c); sha256_update(&c, k, 32); sha256_update(&c, label, sizeof(label) - 1);
+        sha256_final(&c, h); memcpy(iv, h, 16); secure_wipe(h, 32); }
+    struct AES_ctx a; AES_init_ctx_iv(&a, k, iv);
+    if (encrypt) AES_CBC_encrypt_buffer(&a, buf, 32); else AES_CBC_decrypt_buffer(&a, buf, 32);
+    secure_wipe(&a, sizeof(a)); secure_wipe(iv, sizeof(iv)); secure_wipe(k, 32);
     return 0;
 }
 
@@ -665,12 +777,10 @@ static int fetch_scalar_se(uint8_t scalar[32], uint32_t obj, uint8_t *diag) {
     step = 6; rc = scp03_cipher_oneshot(&s, SE_OBJ_AES_WRAP_DAILY, 1, blob + 16, blob, inner);
     if (rc) { scp03_close(&s); goto out; }
     step = 7; rc = scp03_close(&s);                    /* a close failure is reported, not fatal */
-    {   /* inner = AES-256-CBC(K_G0, IV=kg0_iv, scalar) — same as kg0_seal() */
-        uint8_t iv[16]; kg0_iv(iv);
-        struct AES_ctx a; AES_init_ctx_iv(&a, g_kg0, iv);
-        memcpy(scalar, inner, 32); AES_CBC_decrypt_buffer(&a, scalar, 32);
-        secure_wipe(&a, sizeof(a)); secure_wipe(iv, 16);
-    }
+    /* PIN mods: inner = AES-256-CBC(K_1, scalar); then this chip's own check
+     * that the daily PIN behind P_1 was the right one (door reference). */
+    memcpy(scalar, inner, 32);
+    if (inner1_crypt(scalar, 0) || !door_check(1, scalar, 32)) { step = 0xE5; rc = -106; secure_wipe(scalar, 32); goto out; }
     if (!rc) step = 0;
 out:
     if (diag) {
@@ -707,25 +817,6 @@ static int accepting(void) {
 /* ---------------------------------------------------------------------------
  * Crypto primitives on the (RAM-resident, step 2) scalar
  * ------------------------------------------------------------------------- */
-
-/* IV for the K_G0 wrap is derived from K_G0 so the sealed value stays 32
- * bytes and the SE wrap path is unchanged. Not secret; binds the IV to the
- * key so two devices with different K_G0 never share an IV. */
-static void kg0_iv(uint8_t iv[16]) {
-    uint8_t h[32];
-    static const uint8_t label[] = "favilla-g0-wrap-iv";
-    sha256_ctx c; sha256_init(&c);
-    sha256_update(&c, g_kg0, KG0_LEN); sha256_update(&c, label, sizeof(label) - 1);
-    sha256_final(&c, h);
-    memcpy(iv, h, 16); secure_wipe(h, sizeof(h));
-}
-
-static void kg0_seal(const uint8_t scalar[32], uint8_t ct[32]) {
-    uint8_t iv[16]; kg0_iv(iv);
-    struct AES_ctx a; AES_init_ctx_iv(&a, g_kg0, iv);
-    memcpy(ct, scalar, 32); AES_CBC_encrypt_buffer(&a, ct, 32);
-    secure_wipe(&a, sizeof(a)); secure_wipe(iv, sizeof(iv));
-}
 
 /* Every scalar op goes through the SE session (step 4). The scalar exists in
  * G0 RAM only for the few ms between unwrap and use, then is wiped by the
@@ -1290,11 +1381,14 @@ static int wipekeys_gate(void) {
  * new secret has to be delivered. Distinct from the scalar's kg0_iv() domain.
  * AES-256-CBC over the 64-byte seed, fixed IV per device (one key, one
  * plaintext — a fixed IV is fine, as for the scalar). */
-static void kseed_key(uint8_t key[32]) {
+/* PIN mods: from K_2 (door 2, the spend PIN) instead of K_G0. */
+static int kseed_key(uint8_t key[32]) {
     static const uint8_t label[] = "favilla-g0-seedwrap-key";
+    uint8_t k2[32]; if (door_key(2, k2)) return -1;
     sha256_ctx c; sha256_init(&c);
-    sha256_update(&c, g_kg0, KG0_LEN); sha256_update(&c, label, sizeof(label) - 1);
-    sha256_final(&c, key);
+    sha256_update(&c, k2, 32); sha256_update(&c, label, sizeof(label) - 1);
+    sha256_final(&c, key); secure_wipe(k2, 32);
+    return 0;
 }
 static void kseed_iv(const uint8_t key[32], uint8_t iv[16]) {
     static const uint8_t label[] = "favilla-g0-seedwrap-iv";
@@ -1302,28 +1396,32 @@ static void kseed_iv(const uint8_t key[32], uint8_t iv[16]) {
     sha256_update(&c, key, 32); sha256_update(&c, label, sizeof(label) - 1);
     sha256_final(&c, h); memcpy(iv, h, 16); secure_wipe(h, 32);
 }
-static void seed_inner_crypt(uint8_t buf64[64], int encrypt) {
-    uint8_t key[32], iv[16]; kseed_key(key); kseed_iv(key, iv);
+static int seed_inner_crypt(uint8_t buf64[64], int encrypt) {
+    uint8_t key[32], iv[16]; if (kseed_key(key)) return -1; kseed_iv(key, iv);
     struct AES_ctx a; AES_init_ctx_iv(&a, key, iv);
     if (encrypt) AES_CBC_encrypt_buffer(&a, buf64, 64); else AES_CBC_decrypt_buffer(&a, buf64, 64);
     secure_wipe(&a, sizeof(a)); secure_wipe(key, 32); secure_wipe(iv, 16);
+    return 0;
 }
 
 /* v4: the entropy container's inner layer uses its own key domain so a seed
  * blob and an entropy blob can never be confused: decrypting one with the
  * other's key yields noise, and the container carries a magic that noise
  * will not reproduce. */
-static void kent_key(uint8_t key[32]) {
+static int kent_key(uint8_t key[32]) {
     static const uint8_t label[] = "favilla-g0-entwrap-key";
+    uint8_t k2[32]; if (door_key(2, k2)) return -1;   /* PIN mods: door 2 */
     sha256_ctx c; sha256_init(&c);
-    sha256_update(&c, g_kg0, KG0_LEN); sha256_update(&c, label, sizeof(label) - 1);
-    sha256_final(&c, key);
+    sha256_update(&c, k2, 32); sha256_update(&c, label, sizeof(label) - 1);
+    sha256_final(&c, key); secure_wipe(k2, 32);
+    return 0;
 }
-static void ent_inner_crypt(uint8_t buf64[64], int encrypt) {
-    uint8_t key[32], iv[16]; kent_key(key); kseed_iv(key, iv);   /* iv label is keyed by the key, so it differs too */
+static int ent_inner_crypt(uint8_t buf64[64], int encrypt) {
+    uint8_t key[32], iv[16]; if (kent_key(key)) return -1; kseed_iv(key, iv);   /* iv label is keyed by the key, so it differs too */
     struct AES_ctx a; AES_init_ctx_iv(&a, key, iv);
     if (encrypt) AES_CBC_encrypt_buffer(&a, buf64, 64); else AES_CBC_decrypt_buffer(&a, buf64, 64);
     secure_wipe(&a, sizeof(a)); secure_wipe(key, 32); secure_wipe(iv, 16);
+    return 0;
 }
 
 /* v5 FETCH (15 Oct 2026). pkt: the 96-byte SEED_IN/ENT_IN inner packet =
@@ -1383,7 +1481,11 @@ static int fetch_blob_se(const uint8_t *pkt, int ent, uint8_t seed[64], int *ste
     }
     step = 8; rc = scp03_close(&s);
     memcpy(seed, pkt, 64);
-    if (ent) ent_inner_crypt(seed, 0); else seed_inner_crypt(seed, 0);
+    /* PIN mods: K_2 needs the spend PIN's P_2; a seed is checked here against
+     * the door 2 reference (an entropy container by its magic, in get_seed). */
+    if ((ent ? ent_inner_crypt(seed, 0) : seed_inner_crypt(seed, 0)) || (!ent && !door_check(2, seed, 64))) {
+        step = 0xE5; rc = -106; goto out;
+    }
     if (!rc) step = 0;
     goto out;
 close:
@@ -1412,7 +1514,7 @@ static int do_seedseal(void) {
     if (!g_seed_in_valid || !g_keys_valid) return -1;
     if (ss_present() || !g_seal_window) return -1;
     memcpy(g_sig_out, g_seed_in, 64);
-    seed_inner_crypt(g_sig_out, 1);
+    if (seed_inner_crypt(g_sig_out, 1) || !door_ref_set(2, g_seed_in, 64)) { secure_wipe(g_sig_out, 64); return -1; }   /* PIN mods */
     pend_set(SS_KIND_SEED);
     return 0;
 }
@@ -1530,7 +1632,7 @@ static int do_entseal(void) {
     g_sig_out[0] = ENT_MAGIC0; g_sig_out[1] = ENT_MAGIC1; g_sig_out[2] = ENT_MAGIC2; g_sig_out[3] = ENT_MAGIC3;
     g_sig_out[4] = wc;
     memcpy(g_sig_out + 5, g_ent_in + 1, 32);
-    ent_inner_crypt(g_sig_out, 1);
+    if (ent_inner_crypt(g_sig_out, 1)) { secure_wipe(g_sig_out, 64); return -1; }   /* PIN mods: needs P_2 */
     pend_set(SS_KIND_ENTROPY);
     return 0;
 }
@@ -1588,7 +1690,8 @@ static uint8_t get_seed(uint8_t seed[64], int *step, uint8_t d[8]) {
         if (fetch_blob_se(g_ent_in, 1, cont, step, d) != 0) { secure_wipe(cont, 64); return (uint8_t)*step; }
         int rc = derive_from_container(cont, g_pass, g_pass_len, seed);
         secure_wipe(cont, 64);
-        if (rc) { secure_wipe(seed, 64); return 0xE5; }     /* not an entropy container (wrong blob for this key) */
+        if (rc) { secure_wipe(seed, 64); return 0xE5; }     /* not an entropy container (wrong blob for this key, or a wrong spend PIN) */
+        (void)pl_ok(2);                                      /* PIN mods: the magic is this door's check */
         em_glue_tier1(0);                                    /* Emberwill tier-1 life: spend PIN */
         return 0;
     }
@@ -1796,7 +1899,7 @@ static int do_sign_init(void) {
     return rc;
 }
 
-/* v14: AE_FINISH's release check for a vault signature (VSIGN_INIT,
+/* v14: AE_FINISH's release check for a vault signature (VAULT op VSIGN,
  * vpub_glue.inc): it verifies against the key that made it, kept with the
  * pending operation in g_ae.pub33[0..31]. 1 = release. */
 static int ae_vault_verify(const uint8_t sig[64]) {
@@ -1894,7 +1997,10 @@ static int do_ecdh(void) {
 
 static int do_provision(void) {
     if (!g_hash_in_valid || !g_keys_valid) return -1;
-    kg0_seal(g_hash_in, g_sig_out);                  /* 32 bytes of CT on SIG_OUT */
+    /* PIN mods: needs the daily PIN's P_1 (PINKEY door 1) and writes the door 1
+     * reference; a second, different scalar for this wallet is refused. */
+    memcpy(g_sig_out, g_hash_in, 32);
+    if (inner1_crypt(g_sig_out, 1) || !door_ref_set(1, g_hash_in, 32)) { secure_wipe(g_sig_out, 64); return -1; }
     /* No RAM copy kept (step 4): the sealed blob goes to the SE and every later
      * read comes back through the session. The plaintext scalar dies with
      * g_hash_in in finish(). */
@@ -1939,6 +2045,7 @@ static int do_setkeys(void) {
     memcpy(g_kg0, g_keys_in + KSE_LEN, KG0_LEN);
     memcpy(g_kmode, g_keys_in + KSE_LEN + KG0_LEN, KMODE_LEN);
     g_keys_valid = 1; g_recover_gone = 0;   /* a new identity has its own recovery object */
+    psec_forget(); (void)pl_erase();       /* PIN mods: a new identity starts with no door secrets and no tries */
     g_pk_scratch_own = 0; g_pk_dirty = 0; g_pk_master_done = 0;   /* restorable passkeys: new generation, new window */
     uv_clear();                                                   /* user verification: new keys, new PIN */
     g_true_pk_ok = 0;                        /* 19 Oct 2026: new identity, new cached pubkey */
@@ -1985,6 +2092,7 @@ static void wipe_keys(void) {
     secure_wipe(g_pass, sizeof(g_pass)); g_pass_len = 0; g_pass_valid = 0;   /* v4: a wipe forgets the passphrase too */
     uv_clear();   /* user verification ref (31 Oct 2026) */
     ks_erase();   /* STEP 5: a wallet wipe must not leave keys in flash */
+    psec_forget(); (void)pl_erase();   /* PIN mods */
     gen_set(0xFF);
     ss_erase();   /* v5.1: nor the seed blob (useless without the SE objects, but a wipe is a wipe) */
     secure_wipe(g_pend_ihash, 32); g_pend_valid = 0;
@@ -2133,7 +2241,7 @@ static void mpu_init(void) {
      * is capped at 118,784 bytes (ends below 0x0801D000), so only 0x0801C000..0x0801CFFF stays read-only. */
     g_mpu_srd = 0x03;
 #else
-    g_mpu_srd = 0x07;
+    g_mpu_srd = 0x03;   /* 13 Dec 2026, PIN mods: the PIN try log page 0x0801D000 is read/write too; the image is capped below it (118,784) */
 #endif
     mpu_region(1, 0x0801C000u, MPU_REGION_SIZE_16KB,  MPU_REGION_FULL_ACCESS, MPU_INSTRUCTION_ACCESS_DISABLE,
                MPU_ACCESS_CACHEABLE, MPU_ACCESS_NOT_BUFFERABLE, MPU_ACCESS_NOT_SHAREABLE);
@@ -2229,9 +2337,9 @@ static void commit_write(size_t n) {
         case G0_CMD_DOORPASSKEY: case G0_CMD_MODEDOOR:   /* generic doors, 30 Oct 2026 */
         case G0_CMD_PKSIGN: case G0_CMD_PKSCRUB: case G0_CMD_PKMASTER:   /* restorable passkeys, 30 Oct 2026 */
         case G0_CMD_UVSET: case G0_CMD_UVCHECK: case G0_CMD_UVCLEAR:     /* user verification, 31 Oct 2026 */
+        case G0_CMD_PINKEY: case G0_CMD_PINFORGET: case G0_CMD_PINCHECK: /* PIN mods, 13 Dec 2026 */
         case G0_CMD_RDP:                                                 /* v25: readout lock */
         case G0_CMD_VAULT:                                               /* vault records, 2 Nov 2026 */
-        case G0_CMD_VSIGN_INIT:                                          /* v14: vault backup signature */
         case G0_CMD_ENTSEAL: case G0_CMD_WIPEALL: case G0_CMD_SLEEPDEEP:
         case G0_CMD_SEEDSTORE: case G0_CMD_SEEDGET: case G0_CMD_DOOR1LOCK:
         case G0_CMD_SIGN_INIT: case G0_CMD_AE_FINISH: case G0_CMD_BTCSIGN_INIT: case G0_CMD_MSGSIGN_INIT:   /* anti-exfil, 27 Oct 2026 */
@@ -2456,7 +2564,6 @@ static int door_permits(uint8_t cmd) {
         return g_door == DOOR_BTC || g_door == DOOR_PASSKEY;
     case G0_CMD_SIGN_INIT: case G0_CMD_ECDH: case G0_CMD_PUBKEY:
     case G0_CMD_PROVISION: case G0_CMD_SESSIONTEST:
-    case G0_CMD_VSIGN_INIT:                        /* v14: vault backups are signed in the NOSTR life (radio), never PASSKEY */
         /* Nostr side: only in an unset or NOSTR life. 30 Oct 2026: was
          * "!= DOOR_BTC", which would have let them run in a PASSKEY life. */
         return g_door == DOOR_UNSET || g_door == DOOR_NOSTR;
@@ -2467,7 +2574,8 @@ static int door_permits(uint8_t cmd) {
          * opens with the passkey PIN alone (pk_fetch_master_in). */
         return g_door == DOOR_PASSKEY;
     case G0_CMD_AE_FINISH:                         /* finishes whatever INIT the door already admitted */
-        return (g_ae.kind == AE_KIND_SCHNORR) ? (g_door == DOOR_UNSET || g_door == DOOR_NOSTR)
+        return (g_ae.kind == AE_KIND_SCHNORR) ? (g_ae.vault ? g_door == DOOR_PASSKEY   /* v31: a backup signature, started by VAULT op VSIGN */
+                                                            : (g_door == DOOR_UNSET || g_door == DOOR_NOSTR))
              : (g_ae.kind == AE_KIND_NONE)    ? 1          /* nothing pending: refused in do_ae_finish */
              : (g_door == DOOR_BTC);
     default:
@@ -2486,7 +2594,6 @@ static void door_autocommit(uint8_t cmd) {
     switch (cmd) {
     case G0_CMD_SIGN_INIT: case G0_CMD_ECDH: case G0_CMD_PUBKEY:
     case G0_CMD_SESSIONTEST: case G0_CMD_EM_PULSE:
-    case G0_CMD_VSIGN_INIT:                        /* v19: PKSIGN and VAULT are PASSKEY-only, so they never commit NOSTR */
         g_door = DOOR_NOSTR; life_save(); break;
     default: break;
     }
@@ -2666,8 +2773,8 @@ int main(void) {
         uint8_t cmd = g_cmd_pending;
         if (cmd == 0) { __WFI(); continue; }
         g_cmd_pending = 0;
-        if (cmd == G0_CMD_SLEEP)     { ae_wipe(); em_glue_abort(); enter_stop_mode(0); continue; }  /* returns on wake; no result to send. Stop entry forgets a pending INIT (and a ceremony). */
-        if (cmd == G0_CMD_SLEEPDEEP) { ae_wipe(); em_glue_abort(); enter_stop_mode(1); continue; }  /* same, with the SE cut until the wake */
+        if (cmd == G0_CMD_SLEEP)     { ae_wipe(); em_glue_abort(); enter_stop_mode(0); continue; }   /* PIN mods, 15 Dec 2026: the door secrets stay. The ESP32 sends SLEEP on every screen dim inside an unlocked life and keeps its PIN, so forgetting here left a dimmed PASSKEY life with no P_3 (0xE3 on the next site). A lock sends PINFORGET; deep sleep sends PINFORGET first (ESP32) and SLEEPDEEP forgets too */  /* returns on wake; no result to send. Stop entry forgets a pending INIT (and a ceremony). */
+        if (cmd == G0_CMD_SLEEPDEEP) { ae_wipe(); em_glue_abort(); psec_forget(); enter_stop_mode(1); continue; }  /* same, with the SE cut until the wake */
         secure_wipe(g_sig_out, sizeof(g_sig_out));       /* previous result is gone */
         secure_wipe(g_btc_out, sizeof(g_btc_out));
         if (selftest_ok != 0) { finish(-1); continue; }   /* broken crypto never signs */
@@ -2700,7 +2807,6 @@ int main(void) {
         if (em_cmd(cmd)) { rc = do_em(cmd); if (is_key_op(cmd) && ++g_blind_ops >= BLIND_EVERY) ctx_reblind(); finish(rc); continue; }   /* Emberwill */
         switch (cmd) {
         case G0_CMD_SIGN_INIT:   rc = do_sign_init();   break;   /* anti-exfil, 27 Oct 2026 */
-        case G0_CMD_VSIGN_INIT:  rc = do_vsign_init();  break;   /* v14: vault backup, anti-exfil as SIGN_INIT */
         case G0_CMD_AE_FINISH:   rc = do_ae_finish();   break;
         case G0_CMD_PROVISION: rc = do_provision(); break;
         case G0_CMD_ECDH:      rc = do_ecdh();      break;
@@ -2730,6 +2836,9 @@ int main(void) {
         case G0_CMD_PKSIGN:      rc = do_pksign();      break;   /* restorable passkeys, 30 Oct 2026 */
         case G0_CMD_PKSCRUB:     rc = do_pkscrub();     break;
         case G0_CMD_PKMASTER:    rc = do_pkmaster();    break;   /* onboarding seal window only */
+        case G0_CMD_PINKEY:      rc = do_pinkey();      break;   /* PIN mods, 13 Dec 2026 */
+        case G0_CMD_PINFORGET:   psec_forget(); rc = 0; break;
+        case G0_CMD_PINCHECK:    rc = do_pincheck();    break;
         case G0_CMD_UVSET:       rc = do_uvset();       break;   /* user verification, 31 Oct 2026 */
         case G0_CMD_UVCHECK:     rc = do_uvcheck();     break;
         case G0_CMD_UVCLEAR:     rc = do_uvclear();     break;

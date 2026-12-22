@@ -1,7 +1,7 @@
 #!/bin/bash
 # 2 Nov 2026 host test for vault records (VAULT, vault_glue.inc). Run from the project root.
 set -e
-MBT=${MBT:-../mbt/src}
+MBT=${MBT:-../mbt/src}; [ -d "$MBT/include" ] || MBT=${MBT%/src}
 python3 - <<'PY'
 import re
 src=open("src/main.c").read()
@@ -33,10 +33,12 @@ for kind in ("REG","CMD"):
     dup={hex(k):v for k,v in ids.items() if len(v)>1 and not (kind=="CMD" and k==0x1B)}
     assert not dup, "%s id used twice: %s" % (kind, dup)
 m=re.search(r"#define RX_MAX \(1 \+ 2 \+ (\d+)\)", src); assert 1+2+int(m.group(1)) >= 1+514, "RX_MAX must hold a VAULT_IN write"
-open("/tmp/extracted_pk.inc","w").write(grab("static void kg0_iv(uint8_t iv[16]) {", "/* Every scalar op goes through"))
 ik=grab("static int is_key_op(uint8_t cmd) {", "\n}\n")
 assert "case 0x28:" in ik, "VAULT gets the key-op jitter (review)"
-assert "case G0_CMD_VSIGN_INIT:" in ik, "VSIGN_INIT gets the key-op jitter and counts toward re-blinding (v14 review)"
+assert "G0_CMD_VSIGN_INIT" not in ik and "G0_CMD_VSIGN_INIT" not in cwall and "do_vsign_init" not in src, "v31: VSIGN_INIT 0x29 is retired: not accepted, no handler (the backup is signed by VAULT op 14, which has the jitter as 0x28)"
+i=dp.index("case G0_CMD_AE_FINISH:"); seg=dp[i:dp.index("default:", i)]
+assert "g_ae.vault ? g_door == DOOR_PASSKEY" in seg, "v31: a backup signature is finished in a PASSKEY life only"
+assert "SE_OBJ_VPUB" not in open("src/vpub_glue.inc").read().split("* ====")[-1], "v31: the daily-PIN copy of the publishing key is never read"
 lw=grab("static void latch_write(void) {", "\n}\n")
 assert "s_rx_n <= RX_MAX" in lw, "an overlong write must not be cut down to a valid one"
 ml=src[src.index("door_autocommit(cmd);   /* 19 Oct")-200:src.index("door_autocommit(cmd);   /* 19 Oct")]

@@ -88,8 +88,26 @@ static void krec(const uint8_t kse[16], uint8_t out[16]) {
     uint8_t h[32]; sha256_ctx c; sha256_init(&c); sha256_update(&c, kse, 16); sha256_update(&c, label, sizeof(label) - 1); sha256_final(&c, h);
     memcpy(out, h, 16);
 }
+/* PIN mods (13 Dec 2026): the SE's PIN object holds the G0's stand-in S_d (kept
+ * here as hex), never the PIN. An honest ESP32 asks the G0 (PINKEY) for S_d
+ * every time a PIN is typed, which also gives the G0 its door secret P_d. */
+static int g_pinkey_rc;
+static int pin_door(uint32_t pinobj) { int g = (int)((pinobj >> 8) & 0xFF); return pinobj == PIN_D(g) ? 1 : pinobj == PIN_S(g) ? 2 : pinobj == PIN_P(g) ? 3 : 0; }
+static int pinkey_hex(int door, const char *pin, char hex[17]) {
+    uint8_t in[32] = {0}; in[0] = (uint8_t)door; memcpy(in + 1, pin, strlen(pin) < 6 ? strlen(pin) : 6);
+    hreset(); hw(G0_REG_HASH_IN, in, 32); hcmd(G0_CMD_PINKEY);
+    g_pinkey_rc = (g_sig_out[0] == 'P' && g_sig_out[1] == 'I') ? g_sig_out[5] : -1;
+    if (g_pinkey_rc != 0) { hex[0] = 0; return 0; }
+    for (int i = 0; i < 8; i++) sprintf(hex + 2 * i, "%02x", g_sig_out[8 + i]);
+    return 1;
+}
+/* the SE's own check: what reaches it is compared with what it holds */
+static int pin_ok_s(uint32_t pinobj, const char *s) { fse_obj_t *p = fse_find(pinobj); return p && p->kind == FSE_K_PIN && strcmp((char *)p->val, s) == 0; }
 /* a PIN session op by the ESP32: principal = the PIN object, PIN checked */
-static int pin_ok(uint32_t pinobj, const char *pin) { fse_obj_t *p = fse_find(pinobj); return p && p->kind == FSE_K_PIN && strcmp((char *)p->val, pin) == 0; }
+static int pin_ok(uint32_t pinobj, const char *pin) {
+    char hx[17]; if (!pinkey_hex(pin_door(pinobj), pin, hx)) return 0;
+    return pin_ok_s(pinobj, hx);
+}
 static int pin_extend(uint32_t pinobj, const char *pin, uint32_t pcr, const uint8_t e[32]) {
     if (!pin_ok(pinobj, pin)) return 0;
     fse_obj_t *o = fse_find(pcr); if (!o || o->kind != FSE_K_PCR) return 0;
@@ -120,6 +138,7 @@ static void g0_power_on(int power) {
      * each boot; g_vlt_refills it never sets, so without this line the refill
      * count carried across a power cycle (24 Nov 2026). */
     g_mode_reset_arm = 0; g_mode_btc_arm = 0; g_mode_pk_arm = 0; g_pass_budget = 0; g_vlt_refills = 0;
+    psec_forget();   /* PIN mods: door secrets are RAM only */
     if (power) fake_flash_regs.OPTR = fake_ob_optr;   /* v25: a power-on loads the option bytes (a pin reset here does not: the firmware never launches OBL) */
     fake_rcc.CSR = power ? RCC_CSR_PWRRSTF : RCC_CSR_PINRSTF;
     if (power) { fake_tamp.BKP0R = 0; fake_tamp.BKP1R = 0; }   /* VDD gone: backup domain gone too (no VBAT) */
@@ -134,15 +153,19 @@ static int onboard_x(wallet_t *w, int attacker) {
     consts(nostrc, armc); fse_neutral(n);
     fse_obj_t *o;
     o = fse_create(O_REC(g), FSE_K_AUTH); if (!o) return -20; krec(w->kse, o->val); pol(o, O_REC(g), FSE_R_DELETE);
-    o = fse_create(PIN_D(g), FSE_K_PIN); if (!o) return -20; strcpy((char *)o->val, w->dpin); pol(o, PIN_D(g), FSE_R_READ | FSE_R_WRITE | FSE_R_DELETE);
-    o = fse_create(PIN_S(g), FSE_K_PIN); if (!o) return -20; strcpy((char *)o->val, w->spin); pol(o, PIN_S(g), FSE_R_READ | FSE_R_WRITE | FSE_R_DELETE);
-    o = fse_create(PIN_P(g), FSE_K_PIN); if (!o) return -20; strcpy((char *)o->val, w->ppin); pol(o, PIN_P(g), FSE_R_READ | FSE_R_WRITE | FSE_R_DELETE);
+    /* PIN mods: the keys go to the G0 first, so it can make the stand-ins */
+    uint8_t k[KEYS_LEN]; memcpy(k, w->kse, 16); memcpy(k + 16, w->kg0, 32); memcpy(k + 48, w->S, 32); k[80] = (uint8_t)g;
+    hreset(); hw(G0_REG_KEYS_IN, k, KEYS_LEN); if (hcmd(G0_CMD_SETKEYS) != G0_ST_SIG_READY) { printf("  onboard: SETKEYS refused\n"); return -2; }
+    {   char hx[17];
+        if (!pinkey_hex(1, w->dpin, hx)) { printf("  onboard: PINKEY 1 rc %d\n", g_pinkey_rc); return -21; }
+        o = fse_create(PIN_D(g), FSE_K_PIN); if (!o) return -20; strcpy((char *)o->val, hx); pol(o, PIN_D(g), FSE_R_READ | FSE_R_WRITE | FSE_R_DELETE);
+        if (!pinkey_hex(2, w->spin, hx)) { printf("  onboard: PINKEY 2 rc %d\n", g_pinkey_rc); return -21; }
+        o = fse_create(PIN_S(g), FSE_K_PIN); if (!o) return -20; strcpy((char *)o->val, hx); pol(o, PIN_S(g), FSE_R_READ | FSE_R_WRITE | FSE_R_DELETE);
+        if (!pinkey_hex(3, w->ppin, hx)) { printf("  onboard: PINKEY 3 rc %d\n", g_pinkey_rc); return -21; }
+        o = fse_create(PIN_P(g), FSE_K_PIN); if (!o) return -20; strcpy((char *)o->val, hx); pol(o, PIN_P(g), FSE_R_READ | FSE_R_WRITE | FSE_R_DELETE); }
     o = fse_create(O_MODE(g), FSE_K_PCR); if (!o) return -20; sha256((const uint8_t *)"created", 7, o->val);   /* a fresh PCR is not at the reset base */
     pol(o, PIN_D(g), FSE_R_READ | FSE_R_WRITE); pol(o, PIN_S(g), FSE_R_READ | FSE_R_WRITE); pol(o, PIN_P(g), FSE_R_READ | FSE_R_WRITE);
     pol(o, O_G0(g), FSE_R_READ | FSE_R_WRITE | FSE_R_DELETE); pol(o, O_REC(g), FSE_R_DELETE);
-    /* G0 keys */
-    uint8_t k[KEYS_LEN]; memcpy(k, w->kse, 16); memcpy(k + 16, w->kg0, 32); memcpy(k + 48, w->S, 32); k[80] = (uint8_t)g;
-    hreset(); hw(G0_REG_KEYS_IN, k, KEYS_LEN); if (hcmd(G0_CMD_SETKEYS) != G0_ST_SIG_READY) { printf("  onboard: SETKEYS refused\n"); return -2; }
     o = fse_create(O_G0(g), FSE_K_AUTH); if (!o) return -20; memcpy(o->val, w->kse, 16); pol(o, O_REC(g), FSE_R_DELETE);
     o = fse_create(O_PCRU(g), FSE_K_PCR); if (!o) return -20; fse_neutral(o->val); pol(o, O_G0(g), FSE_R_WRITE);
     o = fse_create(O_D1S(g), FSE_K_BIN); if (!o) return -20; o->len = 48; pol(o, PIN_D(g), FSE_R_READ); pol(o, O_REC(g), FSE_R_DELETE);

@@ -224,12 +224,6 @@ static void pkTripwire(){
 }
 
 static const uint32_t PK_AUTOLOCK_MS = 10UL * 60UL * 1000UL;   // no press and no sign-in for 10 min -> PIN again
-static const int      PK_SEND_MAX    = 9;                      // never send the SE's 10th attempt (brick guard rule)
-static int  g_pkFails = 0;
-
-static void pkFailsLoad(){ Preferences p; if(p.begin("pkdoor", true, NVSPART_SEC)){ g_pkFails = p.getInt("fails", 0); p.end(); } if(g_pkFails < 0) g_pkFails = 0; }
-static void pkFailsSave(){ Preferences p; if(p.begin("pkdoor", false, NVSPART_SEC)){ p.putInt("fails", g_pkFails); p.end(); } }
-
 static void passkeyEnterInPlace(const char* why){
   g_passkeyLife = true;
   deviceMode = MODE_OFFLINE; effectiveMode = MODE_OFFLINE;   // every radio bring-up branch keys off this
@@ -265,6 +259,16 @@ static void passkeyLock(const char* why){
 // Page language as onboarding: tracked label, ember mark, one Archivo Bold 28
 // headline, Archivo 13 grey lines, tracked footer.
 static const char* g_pkNote = nullptr; static uint16_t g_pkNoteCol = 0;   // drawn by pkPage when set (only pkHome sets it)
+// 16 Dec 2026 (Josh): the home screen's status is two icons bottom-left
+// (Bluetooth, battery) instead of a line of words. -1 none, else the rune's colour.
+static int32_t g_pkHomeBt = -2;   // -2: not the home screen; -1: home, no Bluetooth this life
+static void pkHomeStatus(){
+  const int cy = 222;   // the corner words' centre line (MENU)
+  const int x = g_pkHomeBt >= 0 ? 34 : 12;   // the pill's left edge: after the rune (x 14 to 24), 10 px gap
+  battDrawInline(x + 24 + (battIsChargingNow() ? 9 : 0), cy);   // charging, the bolt goes to its right
+  // The rune last: the pill's clear reaches 12 px to its left (16 Dec 2026, bench: it cut the rune).
+  if(g_pkHomeBt >= 0) drawModeBluetooth(8, cy - FAN_FULL_H/2, (uint16_t)g_pkHomeBt);
+}
 static const char* g_pkAskNo = nullptr; static const char* g_pkAskYes = nullptr;   // 11cw: pkAsk's corner answers
 static void pkPage(const char* label, const char* head, const char* l1, const char* l2, const char* foot, uint16_t footCol = C_EB_BRASS){
   wp::stop();   // 11cg: a moving wait page ends when any VAULT page replaces it
@@ -280,6 +284,7 @@ static void pkPage(const char* label, const char* head, const char* l1, const ch
   if(l2) spr.drawString(l2, 120 - spr.textWidth(l2)/2, 152);
   fEndHard();
   if(g_pkNote) uiTrackLabel(g_pkNote, 120, 176, g_pkNoteCol);   // 4 Nov 2026 (phase 6): the home screen's Bluetooth line
+  if(g_pkHomeBt > -2) pkHomeStatus();   // 16 Dec 2026: icons in its place, home screen only
   // 11cy: a lone "ENTER TO ..." / "ENTER FOR ..." footer becomes the word alone in
   // ENTER's corner (bottom-right), like every other screen's answers.
   if(foot && !strncmp(foot, "ENTER TO ", 9)) uiCornerAnswers(nullptr, foot + 9);
@@ -304,20 +309,55 @@ static void pkWorking(const char* label, const char* head, const char* l1, const
   snprintf(p.foot, sizeof p.foot, "%s", foot ? foot : ""); p.footCol = footCol;
   wp::show();
 }
+static int g_namesGot = 0, g_namesOf = 0;   // names still being read after a restore (pwBgLabel); g_namesOf 0 = no line
 static void pkHome(){
-  char l2[40];
-  int n = favilla::rk_count();   // 11dq: the passkeys the Passkeys page lists (was the old FIDO index slots, often 0)
-  snprintf(l2, sizeof l2, n == 1 ? "1 passkey on this key." : "%d passkeys on this key.", n);
+  // 16 Dec 2026 (Josh: "too much info"): Ready and one line. The passkey count
+  // is on the Passkeys page; Bluetooth and the battery are icons bottom-left.
+  struct HomeGuard { ~HomeGuard(){ g_pkHomeBt = -2; } } hg;
+  g_pkHomeBt = -1;
 #ifdef FAVILLA_BLE_KBD
-  // 4 Nov 2026 (phase 6): a Bluetooth life says so on the home screen, always.
-  struct NoteGuard { ~NoteGuard(){ g_pkNote = nullptr; } } ng;
-  if(g_btLife){ const bool c = blek::ready(); g_pkNote = c ? "PHONE CONNECTED" : blek::s_up ? "BLUETOOTH ON" : blek::s_paused ? "BLUETOOTH PAUSED" : blek::starting() ? "BLUETOOTH STARTING" : "BLUETOOTH FAILED"; g_pkNoteCol = c ? C_EB_BRASS : C_EB_GREY; }
-  else if(g_passkeyLife && g_btCrumbs.stage > 100){ g_pkNote = "BLUETOOTH SKIPPED"; g_pkNoteCol = C_EB_GREY; }
+  if(g_btLife){ g_pkHomeBt = blek::ready() ? C_FOOT_INK : (blek::s_up || blek::s_paused || blek::starting()) ? C_FOOT_DIM : C_RED; }
 #endif
 #ifdef FAVILLA_PK_RESTORABLE
-  if(g0_pk2b_present()){ pkPage("VAULT", "Ready", "Sign in on your computer.", l2, "ENTER FOR MENU", C_EB_GREY); return; }
+  char nl[40]; nl[0] = 0; if(g_namesOf > 0) snprintf(nl, sizeof nl, "Reading names, %d of %d.", g_namesGot, g_namesOf);
+  if(g0_pk2b_present()){ pkPage("VAULT", "Ready", "Sign in with your device.", nl[0] ? nl : nullptr, "ENTER FOR MENU", C_EB_GREY); return; }
 #endif
-  pkPage("VAULT", "Ready", "Sign in on your computer.", l2, "HOLD BOTH LEFT TO SLEEP", C_EB_GREY);
+  pkPage("VAULT", "Ready", "Sign in with your device.", nullptr, "HOLD BOTH LEFT TO SLEEP", C_EB_GREY);
+}
+// 16 Dec 2026 (Josh, bench video: "we need some kind of brief animation and
+// explanation, feels a little disconnected"): after ENTER on a website's prompt,
+// the ember works while the G0 signs and the reply goes out, then a short
+// result page names the site, then home. A new prompt cuts it short.
+static void pkAfterApprove(uint32_t seq){
+  // Only the prompts that lead to a passkey being made or used: "Register with",
+  // "Sign in to" and the PIN for either. "Already registered", "No room for" and
+  // the like end there, and the restorable warning is followed by its own prompt.
+  const char* w = fido::g_up.what;
+  const bool reg = !strncmp(w, "Register", 8), sign = !strncmp(w, "Sign in", 7), pin = !strncmp(w, "PIN for", 7);
+  if(!reg && !sign && !pin) return;
+  char site[64]; snprintf(site, sizeof site, "%s", fido::g_up.rp);
+  fEndHard(); spr.loadFont(FONT_Archivo_Regular_13); pkFitText(site, sizeof site, 216, false); fEndHard();
+  pkWorking("VAULT", reg ? "Saving" : sign ? "Signing in" : "One moment", site, reg ? "Making the passkey." : sign ? "Sending it to your device." : nullptr);
+  const uint32_t t0 = millis();
+  while(fido::g_upDone.seq != seq && millis() - t0 < 10000){
+    if(fido::g_up.state == 1) return;   // the site asked again (a second step): show that
+    esp_task_wdt_reset(); pumpInputs(); pkSerialTick(); pkTripwire(); delay(20);
+  }
+  if(fido::g_upDone.seq != seq) return;   // no word in 10 s: back to Ready, nothing claimed
+  const bool ok = fido::g_upDone.st == 0;
+  const bool r = fido::g_upDone.reg;
+  LOG_BOOT("[FIDO] %s %s: status 0x%02X\n", r ? "registration" : "sign-in", ok ? "sent" : "not sent", (unsigned)fido::g_upDone.st);
+  if(ok) pkPage("VAULT", r ? "Passkey saved" : "Signed in", site, r ? "Finish on your device." : "Sent to your device.", nullptr);
+  else   pkPage("VAULT", r ? "Not saved" : "Not signed in", site, "It did not finish. Try again.", nullptr);
+  spr.fillRect(98, 36, 44, 44, C_BG);                       // the ember's place: a tick or a cross
+  if(ok) uiBigTick(120, 57, C_GREEN);
+  else { spr.drawWideLine(110, 47, 130, 67, 3, C_RED, C_BG); spr.drawWideLine(130, 47, 110, 67, 3, C_RED, C_BG); }
+  dispPush();
+  const uint32_t t1 = millis();
+  while(millis() - t1 < (ok ? 1400u : 2500u)){
+    if(fido::g_up.state == 1) return;
+    esp_task_wdt_reset(); pumpInputs(); pkSerialTick(); pkTripwire(); delay(20);
+  }
 }
 // Hold a screen with nothing to do but sleep (setup problems, PIN locked).
 static void pkHoldForever(){
@@ -345,6 +385,18 @@ static bool pkWinOpenHook(){
   return ok;
 }
 static void pkWinCloseHook(){ g0_pkm_clear(); I2C_LOCK(); favilla::se_pk_window_close(g_pkPinHeld ? g_pkPin : nullptr); I2C_UNLOCK(); }   // review (H1): no PIN, no SE attempt: wedge instead
+// PIN mods (13 Dec 2026, #128): at the PASSKEY door, once the SE has taken the PIN,
+// open one window, hand the master's copy to the G0 and let it check the PIN
+// against the inner layer (PINCHECK). Its try count then clears at the door,
+// not only at the next passkey use. No copy yet (the first login) = nothing to
+// check; the count clears at the first use instead.
+static void pkPinCheckAtDoor(){
+  if(!g0_doorpin_present()) return;
+  if(!pkWinOpenHook()) return;
+  int rc = g0_pincheck(3);
+  pkWinCloseHook();
+  LOG_BOOT("[PASSKEY] G0 PIN check at the door: %s\n", rc == 0 ? "right (count clear)" : rc < 0 ? "no answer" : "not checked (no copy yet, or refused)");
+}
 // S4 = A: the copy is written at the first PASSKEY login after setup.
 // v19: one copy only, the PASSKEY one (no NOSTR copy, no question).
 static void pk2bFirstLogin(){
@@ -364,34 +416,32 @@ static void pk2bFirstLogin(){
   if(ok && burned){ pk2bPendingErase(); g_pkrMasterSeen = -1; g_pkrMasterSeenP = -1; }
   LOG_BOOT("[PK2B] first PASSKEY login: PASSKEY copy %s, %lu ms\n", ok ? "written" : "NOT written (kept for the next login)", (unsigned long)(millis() - t0));
 }
-// Phase 3 (2 Nov 2026): the vault backup publishing key copy. Made once, in
-// one window, at a PASSKEY login: the G0 derives k_pub from the master
-// (PUBSEAL) and hands back only k_pub sealed under K_G0, its public key and the
-// check value. v19: the sealed bytes wait in nvs_sec ("vseal") until the next
-// NOSTR life, which wraps them under the daily key into SE_OBJ_VPUB inside the
-// daily session (vpubPendingWrite in main.cpp). The PASSKEY life never
-// holds the daily PIN, and the daily PIN never opens the master.
+// The vault backup publishing key's public half and check value ("vpub",
+// "vchk"). Onboarding stores them; this fills them in when they are missing or
+// a backup signature did not verify against them ("vfix"): the G0 derives
+// k_pub from the master (PUBSEAL) and hands back its public key and the check
+// value. #131 (19 Dec 2026): nothing sealed is kept and nothing goes to the
+// NOSTR life; the G0 works the key out again each time it signs (VSIGN).
 static void vpubEnsure(){
+  if(vpubSealPending()){ vpubSealErase(); LOG_BOOT("[VAULT] sealed publishing key left by an older build: erased\n"); }
   if(!g0_vpub_present() || !g0_pk2b_present() || !g_pkPinHeld) return;
-  bool have, master; { I2C_LOCK(); have = favilla::se_vpub_present(); master = favilla::se_pkr_ready_passkey(); I2C_UNLOCK(); }
-  uint8_t p[32], c[8]; bool keys = vbKeysLoad(p, c);
-  bool fix = vbFixPending();
-  if(vpubSealPending() && keys && !fix) return;   // v19: waiting for the NOSTR life
-  if((have && keys && !fix) || !master) return;
-  if(fix) have = false;   // review: re-make the copy (se_vpub_write replaces the old object)
+  uint8_t p[32], c[8]; const bool keys = vbKeysLoad(p, c);
+  const bool fix = vbFixPending();
+  if(keys && !fix) return;
+  bool master; { I2C_LOCK(); master = favilla::se_pkr_ready_passkey(); I2C_UNLOCK(); }
+  if(!master) return;
   uint32_t t0 = millis(); uint8_t out[80]; size_t on = 0; uint8_t res = 0xFF; bool ok;
   pkPage("VAULT", "Setting up", "Preparing relay backups", "for your passkeys.", nullptr);
   g0_window_batch_begin();   // one window for PUBSEAL
   ok = g0_vault(G0_VAULT_PUBSEAL, nullptr, 0, out, &on, &res, nullptr) && res == 0 && on == 72;
   g0_window_batch_end();     // the close hook burns V_3
-  if(ok && !have) ok = vpubSealSave(out);   // v19: the NOSTR life writes SE_OBJ_VPUB from it
   if(ok){
     if(keys && (memcmp(p, out + 32, 32) || memcmp(c, out + 64, 8))) LOG_BOOT("[VAULT] WARN: the stored backup key differed from the G0's - replaced with the G0's\n");
     vbKeysSave(out + 32, out + 64);
     if(fix) vbFixSet(false);
   }
   mbedtls_platform_zeroize(out, sizeof out);
-  LOG_BOOT("[VAULT] publishing key %s (%s), %lu ms\n", ok ? "ready" : "NOT made (tried again at the next login)", have ? "public key only" : "sealed, written to the SE at the next NOSTR unlock", (unsigned long)(millis() - t0));
+  LOG_BOOT("[VAULT] publishing key (public half) %s, %lu ms\n", ok ? "read from the G0" : "NOT read (tried again at the next login)", (unsigned long)(millis() - t0));
 }
 // Menu from the home screen: ENTER. Same page language as the picker: tracked
 // label at the top, house list cards at y 52 with a pitch of 46, footer labels.
@@ -733,6 +783,7 @@ static const char PW_OLD_TAG[] = " (old)";
 static bool pwIsOld(const char* site){ size_t n = strlen(site), t = sizeof PW_OLD_TAG - 1; return n > t && !strcmp(site + n - t, PW_OLD_TAG); }
 static void pwOldBase(const char* site, char* out, size_t cap){ size_t n = strlen(site); if(pwIsOld(site)) n -= sizeof PW_OLD_TAG - 1; snprintf(out, cap, "%.*s", (int)n, site); }
 static void totpShow(const favilla::RkTotp& t, uint32_t& lp);   // below (the CODES page)
+static void totpAdd(uint32_t& lp, const favilla::RkLabel* forL);   // below (ADD A CODE)
 static bool pwChange(int i, const favilla::RkLabel& L, uint32_t& lp);   // below (after the generator)
 static bool pwPickUser(char* user, size_t cap, uint32_t& lp);           // below
 #ifdef FAVILLA_BLE_KBD
@@ -744,8 +795,8 @@ static bool pwTypeOrScan(const char* title, const char* what, char* out, size_t 
 // The code linked to this entry, shown (UP, or MORE > ONE-TIME CODE).
 static void pwShowCode(const favilla::RkLabel& L, uint32_t& lp){
   const int ts = favilla::rk_pw_totp_slot(L.slot);
-  if(ts < 0){ pkPageMsg("ONE-TIME CODE", "No code is linked to this login.", "Add it in CODES (ADD A CODE), then pick this account."); pwWaitBack(lp); return; }
   if(!g0_v17_present()){ pkPageMsg("ONE-TIME CODE", "The signer chip needs the v17 firmware.", "It computes the codes so the secret never leaves it."); pwWaitBack(lp); return; }
+  if(ts < 0){ totpAdd(lp, &L); return; }   // 16 Dec 2026 (Josh): no code yet: straight to ADD A CODE, for this login
   favilla::RkTotp* T = (favilla::RkTotp*)heap_caps_malloc(sizeof(favilla::RkTotp) * favilla::RK_MAX, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   if(!T){ pkPageMsg("ONE-TIME CODE", "Out of memory.", nullptr); pwWaitBack(lp); return; }
   const int n = favilla::rk_totp_rows(T, favilla::RK_MAX); int k = -1;
@@ -1454,7 +1505,8 @@ static void pwNew(uint32_t& lp, const char* presetSite = nullptr, const char* pr
     uiHoldFooter("HOLD ENTER: SAVE, TYPE", "Saved on the signer before it is typed", hold, C_EB_BRASS);
     dispPush();
   };
-  // Save (or replace the password in the entry saved already), then type. 0 not done, 1 typed.
+  // Save (or replace the password in the entry saved already), then type. 0 not done, 1 typed,
+  // 2 went to CHANGE PASSWORD, 3 saved with nothing typed (11ij).
   auto saveType = [&](bool& confirmTyped) -> int {
     if(slot < 0 && siteTyped[0]){   // the same site and username saved already: that is a change, not a new account
       const int ex = pwFindExact(siteTyped, e->user);
@@ -1466,7 +1518,15 @@ static void pwNew(uint32_t& lp, const char* presetSite = nullptr, const char* pr
         return 0;
       }
     }
-    const int dest = pwDest("NEW ACCOUNT", lp); if(dest < 0) return 0;
+    // 11ij (21 Dec 2026, the owner, issue #133): with nowhere to type, the page used to stop
+    // here and what had been set up was lost. It now offers to save the login alone;
+    // it is typed later from the login's own page.
+    int dest = -1; bool saveOnly = false;
+    if(typer::choose() == typer::NONE){
+      pkAsk("NEW ACCOUNT", "Nowhere to type", "Nothing is taking the KEY's", "typing. Save it anyway?", "LEAVE", "SAVE ONLY");
+      if(!totpYesNo(lp)) return 0;
+      saveOnly = true;
+    } else { dest = pwDest("NEW ACCOUNT", lp); if(dest < 0) return 0; }
     if(!made){
       if(!pwMakePass(sel, own, ownLen, e)){ pkPageMsg("NEW ACCOUNT", "Could not make a password.", "The secure element's random number generator did not answer. Nothing was made."); pwWaitBack(lp); return 0; }
       made = true;
@@ -1477,12 +1537,13 @@ static void pwNew(uint32_t& lp, const char* presetSite = nullptr, const char* pr
     }
     e->policy = (e->policy & ~pwgen::POLICY_PENDING) | (siteTyped[0] ? 0 : pwgen::POLICY_PENDING);
     e->slot = slot;
-    pkPage("NEW ACCOUNT", "Saving", "Sealing it on the signer", "before it is typed.", nullptr);
+    pkPage("NEW ACCOUNT", "Saving", "Sealing it on the signer", saveOnly ? "Nothing will be typed." : "before it is typed.", nullptr);
     int r; r = RK_PIN(favilla::rk_pw_save(e, &slot));
     LOG_BOOT("[PW] new account: %s (%s, %d characters), %s slot %d: %s\n", sel >= PW_TYPE_IT ? "own password" : "made", PW_PRESETS[sel].name, (int)strlen(e->pass), e->slot < 0 ? "saved in" : "replaced in", slot, favilla::rk_err_name(r));
-    if(r){ if(e->slot < 0) slot = -1; pkPageMsg("NEW ACCOUNT", "Not saved, so not typed.", pwOpenErr(r)); pwWaitBack(lp); return 0; }
+    if(r){ if(e->slot < 0) slot = -1; pkPageMsg("NEW ACCOUNT", saveOnly ? "Not saved." : "Not saved, so not typed.", pwOpenErr(r)); pwWaitBack(lp); return 0; }
     e->slot = slot; g_pwNewSaved = true;
     if(e->user[0]){ const int ar = favilla::rk_ub_add(e->user); if(ar && ar != favilla::RK_E_FULL) LOG_BOOT("[PW] usernames book: %s\n", favilla::rk_err_name(ar)); }
+    if(saveOnly){ LOG_BOOT("[PW] new account slot %d saved without typing: nothing was taking keystrokes\n", slot); return 3; }
     const bool known = g_pwForm & chan::FORM_KNOWN;
     const bool withUser = e->user[0] && (!known || (g_pwForm & chan::FORM_USER));
     const bool conf = known && (g_pwForm & chan::FORM_CONFIRM);
@@ -1511,6 +1572,15 @@ static void pwNew(uint32_t& lp, const char* presetSite = nullptr, const char* pr
         while(btn2.stable == LOW){ btn2.poll(); delay(5); }
         bool confirmTyped = false; const int got = saveType(confirmTyped); lp = millis();
         if(got == 2) return;   // went to CHANGE PASSWORD
+        if(got == 3){   // 11ij: saved, nothing typed. One page to say so, then out: the entry is kept.
+          char l2[96]; snprintf(l2, sizeof l2, "%s%s%s", name, e->user[0] ? ", " : "", e->user);
+          pwResultPage("NEW ACCOUNT", "Saved", "Nothing was typed.", l2, "ENTER: DONE", nullptr, "Type it later from its page.");
+          clearButtonPending();
+          for(;;){ pumpInputs(); btn3.poll(); btn4.poll(); pkSerialTick(); pkTripwire();
+            if(tickSleepGesture() || pkMenuLeave(lp)) return;
+            if(btn2.isPressed() || btn4.isPressed()) return;
+            delay(10); }
+        }
         if(got == 1){   // Saved (screen 3)
           char l2[96]; snprintf(l2, sizeof l2, "%s%s%s", name, e->user[0] ? ", " : "", e->user);
           for(;;){
@@ -1897,6 +1967,12 @@ static int pwChangeFor(const char* site, const char* user, uint32_t& lp, bool qu
 // prefer: entry indices to read first (the rows on screen), may be null.
 static bool g_pwBgDone = false; static uint32_t g_pwBgT0 = 0, g_pwBgDoneAt = 0, g_pwBgHold = 5000; static int g_pwBgCount = 0;
 static void pwBgReset(){ g_pwBgDone = false; g_pwBgT0 = 0; g_pwBgCount = 0; }
+// 22 Dec 2026 (bench video, after a restore): many names to read at once. The home
+// screen says so (g_namesOf > 0), and the app is told of one change at the end.
+static bool g_pwBgPause = false;   // a list is going out page by page: no new names between its pages
+static void pwBgSettled(){ g_namesOf = 0; favilla::rk_list_settle(favilla::RK_SETTLE_NAMES, false); }
+static void vaultNamesAfterImport(){ pwBgReset(); }   // main.cpp, after a merge
+static bool pwBgUserHere(){ return digitalRead(BTN1_GPIO) == LOW || digitalRead(BTN2_GPIO) == LOW || digitalRead(BTN3_GPIO) == LOW || digitalRead(BTN4_GPIO) == LOW || fido::g_up.state == 1; }
 static bool pwBgLabel(uint32_t quietSince, const int* prefer, int np){
   if(g_pwBgDone && millis() - g_pwBgDoneAt < g_pwBgHold) return false;   // look again now and then: a lock empties the cache, an entry may be new
   g_pwBgDone = false; g_pwBgHold = 5000;
@@ -1908,10 +1984,14 @@ static bool pwBgLabel(uint32_t quietSince, const int* prefer, int np){
   const uint32_t q = millis() - quietSince;
   if(q < 600) return false;
   if(!g_pkPinHeld || !favilla::rk_ready() || !g0_v15_present()) return false;
-  int left = favilla::rk_label_left(); if(left >= 0 && left < 20) { g_pwBgDone = true; g_pwBgDoneAt = millis(); return false; }   // keep the last labels for the screens
+  int left = favilla::rk_label_left(); if(left >= 0 && left < 20) { g_pwBgDone = true; g_pwBgDoneAt = millis(); pwBgSettled(); return false; }   // keep the last labels for the screens
   int pick = -1;
   for(int k = 0; k < np && pick < 0; k++) if(prefer[k] >= 0 && !favilla::rk_pw_site_known(prefer[k])) pick = prefer[k];
   const int n = favilla::rk_pw_count();
+  { int known = 0; for(int i = 0; i < n; i++) known += favilla::rk_pw_site_known(i) ? 1 : 0;
+    if(known < n) favilla::rk_list_settle(favilla::RK_SETTLE_NAMES, true);
+    if(n - known >= 8) g_namesOf = n;   // a handful is over before it can be read
+    g_namesGot = known; }
   if(pick < 0 && q < 3000){ bool any = false; for(int i = 0; i < n && !any; i++) any = !favilla::rk_pw_site_known(i); if(any) return false; }   // off screen: wait for a longer pause
   for(int i = 0; i < n && pick < 0; i++) if(!favilla::rk_pw_site_known(i)) pick = i;
   // 4 Nov 2026 (bench, Josh: the username list for a new password still took ~7 s):
@@ -1922,15 +2002,23 @@ static bool pwBgLabel(uint32_t quietSince, const int* prefer, int np){
     int ord[12]; const int no = favilla::rk_pw_order(ord, 12); favilla::RkRow rw;
     for(int k = 0; k < no && pick < 0; k++) if(favilla::rk_pw_row(ord[k], &rw) && !rw.userKnown) pick = ord[k];
   }
+  if(g_namesGot >= n) g_namesOf = 0;
+  if(pick < 0 && q >= 3000) pwBgSettled();   // nothing left to read: the app may read the list now
   if(pick < 0){
     if(g_pwBgCount) favilla::rk_idx_flush();   // P4-10: the names just read go into the index
     if(g_pwBgCount) LOG_BOOT("[PW] background labels: %d read in %lu ms, all %d ready | labels left this life %d\n", g_pwBgCount, (unsigned long)(millis() - g_pwBgT0), n, favilla::rk_label_left());
     g_pwBgDone = true; g_pwBgDoneAt = millis(); g_pwBgCount = 0; g_pwBgT0 = 0; return false;
   }
   if(!g_pwBgT0) g_pwBgT0 = millis();
-  favilla::RkLabel L; int r; { g0_window_batch_begin(); r = favilla::rk_pw_label(pick, &L); g0_window_batch_end(); }
+  // Four under one secure-element session when nobody is at the buttons (the
+  // session was most of each name's time); a press or a website ends it early.
+  favilla::RkLabel L; int r;
+  { g0_window_batch_begin(); r = favilla::rk_pw_label(pick, &L);
+    for(int more = 3, i = 0; !r && q >= 3000 && more > 0 && i < n && !pwBgUserHere(); i++)
+      if(!favilla::rk_pw_site_known(i)){ r = favilla::rk_pw_label(i, &L); if(!r) g_pwBgCount++; more--; }
+    g0_window_batch_end(); }
   mbedtls_platform_zeroize(&L, sizeof L);
-  if(r){ LOG_BOOT("[PW] background labels stopped: %s, G0 0x%02X %s\n", favilla::rk_err_name(r), favilla::rk_last_res(), favilla::rk_hint()); g_pwBgDone = true; g_pwBgDoneAt = millis(); g_pwBgHold = 60000; return false; }   // a refusal: try again in a minute, not every pass
+  if(r){ LOG_BOOT("[PW] background labels stopped: %s, G0 0x%02X %s\n", favilla::rk_err_name(r), favilla::rk_last_res(), favilla::rk_hint()); g_pwBgDone = true; g_pwBgDoneAt = millis(); g_pwBgHold = 60000; pwBgSettled(); return false; }   // a refusal: try again in a minute, not every pass
   g_pwBgCount++;
   return true;
 }
@@ -1944,7 +2032,7 @@ static int g_pwPrefer[5] = {-1, -1, -1, -1, -1}; static int g_pwPreferN = 0;
 static uint32_t g_pwBgGen = 0, g_pwLastPress = 0;
 static bool g_pwBgBusy = false;
 static void pwBgTick(){
-  if(g_pwBgBusy || !g_passkeyLife) return;
+  if(g_pwBgBusy || g_pwBgPause || !g_passkeyLife) return;
   if(btn1.stable == LOW || btn1.pending || btn2.stable == LOW || btn2.pending || btn3.stable == LOW || btn3.pending || btn4.stable == LOW || btn4.pending) { g_pwLastPress = millis(); return; }
   if(fido::g_up.state == 1) return;
   g_pwBgBusy = true;
@@ -2502,10 +2590,10 @@ static void runPasswordsPage(uint32_t& lp){
       spr.drawFastVLine(TX, TY, TH, C_EB_LINE); spr.fillRect(TX - 1, ty, 3, thumb, C_EB_BRASS);
     }
     if(hRep){
-      uiTrackLabel("LET GO TO STOP", 120, 196, C_EB_BRASS);
+      // 16 Dec 2026 (Josh): no "LET GO TO STOP"; the count alone, between the two lines' places.
       char t[32];
       if(sel >= H && sel < n + H) snprintf(t, sizeof t, "%d OF %d", sel - H + 1, n); else t[0] = 0;
-      if(t[0]) uiTrackLabel(t, 120, 216, C_EB_GREY);
+      if(t[0]) uiTrackLabel(t, 120, 206, C_EB_GREY);
     } else {
       uiTrackLabel("ENTER TO OPEN", 120, 196, C_EB_BRASS);
       uiTrackLabel("BACK TO LEAVE", 120, 216, C_EB_GREY);
@@ -2788,6 +2876,84 @@ static void totpShow(const favilla::RkTotp& t, uint32_t& lp){
     }
   }
 }
+// 16 Dec 2026 (Josh): ADD A CODE as its own step, so a login with no code can
+// offer it straight from its ONE-TIME CODE row. forL set: the code is for that
+// login (no "which account" step); null: picked from the QR, as in CODES.
+static void totpAdd(uint32_t& lp, const favilla::RkLabel* forL){
+  otpauth::Entry* e = (otpauth::Entry*)heap_caps_malloc(sizeof(otpauth::Entry), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if(!e){ pkPageMsg("ADD A CODE", "Out of memory.", nullptr); pwWaitBack(lp); return; }
+  // 11x (11 Nov 2026, Josh: "some sites dont do QR they have words"): SCAN QR or
+  // TYPE the setup key (base32, 6 digits every 30 s; other settings need a QR,
+  // which the PWA and the extension can make from the key).
+  int how = -1;
+  char forLine[64] = {0};
+  if(forL){ snprintf(forLine, sizeof forLine, "For %s", forL->site); fEndHard(); spr.loadFont(FONT_Archivo_Regular_13); pkFitText(forLine, sizeof forLine, 216, false); fEndHard(); }
+  { int sel = 0;
+    for(;;){
+      spr.fillSprite(C_BG);
+      pwHead("ADD A CODE", forL ? forLine : "Scan the setup QR, or type its key");
+      ppCard(46,  62, "SCAN QR", "The site's setup QR",       sel == 0, C_EB_BRASS, ppIconQr);
+      ppCard(114, 62, "TYPE",    "The key shown as letters",  sel == 1, C_EB_BRASS, ppIconKeys);
+      dispPush(); clearButtonPending();
+      int act = 0;
+      while(!act){ pumpInputs(); btn3.poll(); btn4.poll(); pkSerialTick(); pkTripwire();
+        if(tickSleepGesture() || pkMenuLeave(lp) || btn4.isPressed()){ act = 3; break; }
+        if(btn1.isPressed() || btn3.isPressed()){ sel ^= 1; act = 1; } else if(btn2.isPressed()) act = 2;
+        delay(10); }
+      if(act == 1) continue;
+      if(act == 2) how = sel;
+      break;
+    } }
+  bool got = false;
+  if(how == 0) got = totpScan(e) == 0;
+  else if(how == 1){
+    memset(e, 0, sizeof *e); e->digits = 6; e->period = 30;
+    char key[PP_MAX + 1]; int kn = 0;
+    for(;;){
+      memset(key, 0, sizeof key); kn = 0;
+      if(!ppPicker("SETUP KEY", C_EB_BRASS, key, &kn) || kn <= 0) break;
+      const int r = otpauth::b32(key, (size_t)kn, e->secret, otpauth::SECRET_MAX, &e->secretN);
+      mbedtls_platform_zeroize(key, sizeof key);
+      if(r == otpauth::OK && e->secretN >= 5){ got = true; break; }
+      pkPageMsg("SETUP KEY", "That is not a setup key.", r == otpauth::BAD_SECRET ? "Only the letters A to Z and the digits 2 to 7." : "It is too short. Check it against the site.");
+      pwWaitBack(lp);
+    }
+    mbedtls_platform_zeroize(key, sizeof key);
+    lp = millis();
+  }
+  if(got){
+    // 11v: which account it belongs to, picked from the QR's issuer and account label
+    int pw = -1; char st[favilla::RK_SITE_MAX + 1], us[favilla::RK_PW_FIELD_MAX + 1];
+    int pr;
+    if(forL){   // 16 Dec 2026: from a login's ONE-TIME CODE: it is for this account
+      pw = forL->slot; snprintf(st, sizeof st, "%s", forL->site); snprintf(us, sizeof us, "%s", forL->user[0] ? forL->user : e->acct); pr = 1;
+    } else pr = totpPickAccount(e->site, e->acct, &pw, st, sizeof st, us, sizeof us, lp);
+    if(pr == 0 && !e->site[0]){   // typed, no account picked: the site has to be named
+      char nm[PP_MAX + 1] = {0}; int nn = 0;
+      if(ppPicker("NAME THE SITE", C_EB_BRASS, nm, &nn) && nn > 0) snprintf(e->site, sizeof e->site, "%.*s", (int)(nn < (int)otpauth::FIELD_MAX ? nn : (int)otpauth::FIELD_MAX), nm);
+      else pr = -1;
+      lp = millis();
+    }
+    if(pr >= 0){
+      const char* site = pr == 1 ? st : e->site; const char* acct = pr == 1 ? us : e->acct;
+      char l1[64], l2[64]; snprintf(l1, sizeof l1, "%s", site); snprintf(l2, sizeof l2, "%s", acct[0] ? acct : "no account name");
+      fEndHard(); spr.loadFont(FONT_Archivo_Regular_13); pkFitText(l1, sizeof l1, 216, false); pkFitText(l2, sizeof l2, 216, false); fEndHard();   // the font pkPage draws its lines in
+      pkAsk("ADD A CODE", "Save it?", l1, l2, "CANCEL", "SAVE");
+      if(totpYesNo(lp)){
+        pkPage("ADD A CODE", "Working", "Sealing the secret", "in the signer chip.", nullptr);
+        int ts = -1;
+        const int r = favilla::rk_totp_save(site, acct, e->secret, e->secretN, e->digits, e->period, &ts);
+        LOG_BOOT("[OTP] code saved: %s (%d digits, %d s)\n", r == 0 ? "ok" : favilla::rk_err_name(r), (int)e->digits, (int)e->period);
+        if(r == 0 && pr == 1 && ts >= 0){ const int lr = favilla::rk_totp_link(ts, pw); LOG_BOOT("[OTP] linked to the account: %s\n", lr == 0 ? "ok" : favilla::rk_err_name(lr)); }
+        pkPageMsg("ADD A CODE", r == 0 ? "Saved." : "Not saved.", r == 0 ? "Enter a code from it on the site to finish turning two-step on." : favilla::rk_err_name(r));
+        pwWaitBack(lp);
+      }
+    }
+    mbedtls_platform_zeroize(st, sizeof st); mbedtls_platform_zeroize(us, sizeof us);
+  } else if(cameraRunning == false){ /* BACK or 30 s, or the camera error was shown */ }
+  mbedtls_platform_zeroize(e, sizeof *e); free(e);
+  lp = millis();
+}
 static void runCodesPage(uint32_t& lp){
   if(!g_pkPinHeld || !favilla::rk_ready()){ pkPageMsg("CODES", "Unlock the KEY to see them.", nullptr); pwWaitBack(lp); return; }
   if(!g0_v17_present()){ pkPageMsg("CODES", "The signer chip needs the v17 firmware.", "It computes the codes so the secret never leaves it."); pwWaitBack(lp); return; }
@@ -2832,73 +2998,7 @@ static void runCodesPage(uint32_t& lp){
     lp = millis();
     if(act == 1) continue;
     if(sel > 0){ totpShow(T[sel - 1], lp); lp = millis(); continue; }
-    otpauth::Entry* e = (otpauth::Entry*)heap_caps_malloc(sizeof(otpauth::Entry), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if(!e){ pkPageMsg("CODES", "Out of memory.", nullptr); pwWaitBack(lp); continue; }
-    // 11x (11 Nov 2026, Josh: "some sites dont do QR they have words"): SCAN QR or
-    // TYPE the setup key (base32, 6 digits every 30 s; other settings need a QR,
-    // which the PWA and the extension can make from the key).
-    int how = -1;
-    { int sel = 0;
-      for(;;){
-        spr.fillSprite(C_BG);
-        pwHead("ADD A CODE", "Scan the setup QR, or type its key");
-        ppCard(46,  62, "SCAN QR", "The site's setup QR",       sel == 0, C_EB_BRASS, ppIconQr);
-        ppCard(114, 62, "TYPE",    "The key shown as letters",  sel == 1, C_EB_BRASS, ppIconKeys);
-        dispPush(); clearButtonPending();
-        int act = 0;
-        while(!act){ pumpInputs(); btn3.poll(); btn4.poll(); pkSerialTick(); pkTripwire();
-          if(tickSleepGesture() || pkMenuLeave(lp) || btn4.isPressed()){ act = 3; break; }
-          if(btn1.isPressed() || btn3.isPressed()){ sel ^= 1; act = 1; } else if(btn2.isPressed()) act = 2;
-          delay(10); }
-        if(act == 1) continue;
-        if(act == 2) how = sel;
-        break;
-      } }
-    bool got = false;
-    if(how == 0) got = totpScan(e) == 0;
-    else if(how == 1){
-      memset(e, 0, sizeof *e); e->digits = 6; e->period = 30;
-      char key[PP_MAX + 1]; int kn = 0;
-      for(;;){
-        memset(key, 0, sizeof key); kn = 0;
-        if(!ppPicker("SETUP KEY", C_EB_BRASS, key, &kn) || kn <= 0) break;
-        const int r = otpauth::b32(key, (size_t)kn, e->secret, otpauth::SECRET_MAX, &e->secretN);
-        mbedtls_platform_zeroize(key, sizeof key);
-        if(r == otpauth::OK && e->secretN >= 5){ got = true; break; }
-        pkPageMsg("SETUP KEY", "That is not a setup key.", r == otpauth::BAD_SECRET ? "Only the letters A to Z and the digits 2 to 7." : "It is too short. Check it against the site.");
-        pwWaitBack(lp);
-      }
-      mbedtls_platform_zeroize(key, sizeof key);
-      lp = millis();
-    }
-    if(got){
-      // 11v: which account it belongs to, picked from the QR's issuer and account label
-      int pw = -1; char st[favilla::RK_SITE_MAX + 1], us[favilla::RK_PW_FIELD_MAX + 1];
-      int pr = totpPickAccount(e->site, e->acct, &pw, st, sizeof st, us, sizeof us, lp);
-      if(pr == 0 && !e->site[0]){   // typed, no account picked: the site has to be named
-        char nm[PP_MAX + 1] = {0}; int nn = 0;
-        if(ppPicker("NAME THE SITE", C_EB_BRASS, nm, &nn) && nn > 0) snprintf(e->site, sizeof e->site, "%.*s", (int)(nn < (int)otpauth::FIELD_MAX ? nn : (int)otpauth::FIELD_MAX), nm);
-        else pr = -1;
-        lp = millis();
-      }
-      if(pr >= 0){
-        const char* site = pr == 1 ? st : e->site; const char* acct = pr == 1 ? us : e->acct;
-        char l1[64], l2[64]; snprintf(l1, sizeof l1, "%s", site); snprintf(l2, sizeof l2, "%s", acct[0] ? acct : "no account name");
-        fEndHard(); spr.loadFont(FONT_Archivo_Regular_13); pkFitText(l1, sizeof l1, 216, false); pkFitText(l2, sizeof l2, 216, false); fEndHard();   // the font pkPage draws its lines in
-        pkAsk("ADD A CODE", "Save it?", l1, l2, "CANCEL", "SAVE");
-        if(totpYesNo(lp)){
-          pkPage("ADD A CODE", "Working", "Sealing the secret", "in the signer chip.", nullptr);
-          int ts = -1;
-          const int r = favilla::rk_totp_save(site, acct, e->secret, e->secretN, e->digits, e->period, &ts);
-          LOG_BOOT("[OTP] code saved: %s (%d digits, %d s)\n", r == 0 ? "ok" : favilla::rk_err_name(r), (int)e->digits, (int)e->period);
-          if(r == 0 && pr == 1 && ts >= 0){ const int lr = favilla::rk_totp_link(ts, pw); LOG_BOOT("[OTP] linked to the account: %s\n", lr == 0 ? "ok" : favilla::rk_err_name(lr)); }
-          pkPageMsg("ADD A CODE", r == 0 ? "Saved." : "Not saved.", r == 0 ? "Enter a code from it on the site to finish turning two-step on." : favilla::rk_err_name(r));
-          pwWaitBack(lp);
-        }
-      }
-      mbedtls_platform_zeroize(st, sizeof st); mbedtls_platform_zeroize(us, sizeof us);
-    } else if(cameraRunning == false){ /* BACK or 30 s, or the camera error was shown */ }
-    mbedtls_platform_zeroize(e, sizeof *e); free(e);
+    totpAdd(lp, nullptr);
     lp = millis();
   }
 }
@@ -3160,6 +3260,7 @@ static const char* suCodeText(int rc){
     case 0xE7: return "No press in time. Nothing was installed.";
     case 0xE8: return "Stopped. Nothing was installed.";
     case 0xE9: return "The approval did not write.";
+    case 0xEA: return "The signer did not see the PIN. Nothing was installed.";
     default:   return "The signer did not answer. Nothing was installed.";
   }
 }
@@ -3211,6 +3312,20 @@ static void runSignerUpdatePage(uint32_t& lp){
   if(rc || sv != ver || memcmp(sm, m, 32)){   // the signer's own reading must be exactly the image this firmware carries
     LOG_BOOT("[SIGNER] prepare: 0x%X, v%u\n", (unsigned)rc, (unsigned)sv);
     pkPageMsg("SIGNER UPDATE", rc ? suCodeText(rc) : "The copy did not match. Nothing was installed.", nullptr); pwWaitBack(lp); return; }
+  // 14 Dec 2026 (issue #112 ruling): the VAULT PIN, checked by the signer itself. The pad checks it
+  // here first; then PINKEY with it and PINCHECK against the master's copy arm one COMMIT for 60 s.
+  { char pin[PIN_NEW_LEN + 1] = {0};
+    struct WipePin { char* p; ~WipePin(){ mbedtls_platform_zeroize(p, PIN_NEW_LEN + 1); } } wp{pin};
+    const int p = vaultLimitPin("To update the signer", pin);
+    lp = millis();
+    if(p == 0) return;   // BACK on the pad: the copy stays staged, nothing approved
+    if(p != 1){ pkPageMsg("SIGNER UPDATE", "Not installed.", "The PIN could not be checked here. Lock and unlock the KEY, then try again."); pwWaitBack(lp); return; }
+    pkWorking("SIGNER UPDATE", "Checking the PIN", nullptr, nullptr);
+    uint8_t s[8]; int c = g0_pinkey(3, pin, s, nullptr); mbedtls_platform_zeroize(s, sizeof s);
+    if(c == 0){ c = -1; if(pkWinOpenHook()){ c = g0_pincheck(3, true); pkWinCloseHook(); } }
+    LOG_BOOT("[SIGNER] VAULT PIN for the update: %s (%d)\n", c == 0 ? "the signer checked it" : "not checked", c);
+    if(c != 0){ pkPageMsg("SIGNER UPDATE", "Not installed.", "The signer did not take the PIN."); pwWaitBack(lp); return; }
+  }
   { char tag[32]; snprintf(tag, sizeof tag, "VERSION %u", (unsigned)ver);
     suFingerprint(tag, m, "Compare with the release notes", "ENTER"); }
   clearButtonPending();
@@ -3289,19 +3404,159 @@ static void runOpenLimitPage(uint32_t& lp){
     pwWaitBack(lp);
   }
 }
+// ── #131 (19 Dec 2026, the owner: "vault only, for UX"): VAULT > Backup ───────
+// Back up now and Restore, here and nowhere else. The paired Favilla app is the
+// courier: it fetches the relay's copy (VAULT_PUT, merged on this KEY), collects
+// the signed event (VAULT_GET) and reports the relay's answer (VAULT_DONE). The
+// KEY signs with the vault's own key, in this life, with the VAULT PIN in. The
+// jobs run on this page's loop while it is up (vpPumpRun), as on the home loop.
+static void runVaultBackupPage(uint32_t& lp){
+  int sel = 0;
+  for(;;){
+    if(pkLeaveNow()) return;
+    char st1[64], st2[64]; uint32_t lt = 0; uint16_t ln = 0;
+    const bool dirty = favilla::rk_dirty();
+    if(vbLastLoad(&lt, &ln)){ time_t tt = (time_t)lt; struct tm tmv; localtime_r(&tt, &tmv); char mon[8]; strftime(mon, sizeof mon, "%b", &tmv);
+      snprintf(st1, sizeof st1, "Last backup %d %s %d", tmv.tm_mday, mon, tmv.tm_year + 1900); snprintf(st2, sizeof st2, "%u entries%s", (unsigned)ln, dirty ? ", changes since" : ""); }
+    else { snprintf(st1, sizeof st1, "Not backed up yet"); snprintf(st2, sizeof st2, "%s", favilla::VB_RELAY); }
+    auto draw = [&](){
+      wp::stop();
+      fEnd(); spr.fillSprite(C_BG);
+      uiTrackLabel("BACKUP", 120, 14, C_EB_BRASS);
+      fEndHard(); spr.loadFont(FONT_Archivo_Regular_13);
+      spr.setTextColor(C_EB_INK);  spr.drawString(st1, 120 - spr.textWidth(st1) / 2, 40);
+      spr.setTextColor(C_EB_GREY); spr.drawString(st2, 120 - spr.textWidth(st2) / 2, 60);
+      fEndHard();
+      uiListCard(12, 98, 216, 42, sel == 0, C_EB_BRASS, "Back up now", "Through the Favilla app", 24);
+      uiListCard(12, 144, 216, 42, sel == 1, C_EB_BRASS, "Restore", "The app fetches it", 24);
+      uiTrackLabel("ENTER TO RUN", 120, 196, C_EB_BRASS);
+      uiTrackLabel("BACK TO LEAVE", 120, 216, C_EB_GREY);
+      dispPush();
+    };
+    draw(); clearButtonPending();
+    int choice = -1;
+    while(choice < 0){
+      pumpInputs(); btn3.poll(); btn4.poll(); pkSerialTick(); pkTripwire(); vpPumpRun();
+      if(tickSleepGesture() || pkLeaveNow() || favilla::se_passkey_wedged() || millis() - lp > 60000UL) return;
+      if(btn1.stable == LOW || btn2.stable == LOW || btn3.stable == LOW || btn4.stable == LOW) lp = millis();
+      if(btn4.isPressed()) return;
+      if(btn1.isPressed() || btn3.isPressed()){ sel ^= 1; draw(); }
+      if(btn2.isPressed()) choice = sel;
+      delay(10);
+    }
+    lp = millis();
+    const bool restore = choice == 1;
+    char l1[96], l2[128]; favilla::RkImport st{}; int nrec = 0; int r = VBR_RELAY;
+    auto stepsPage = [&](bool waitingForApp){
+      wp::steps("BACKUP", waitingForApp ? "Open Favilla" : restore ? "Restoring" : "Backing up");
+      if(restore){
+        wp::step(0, wp::NOW,  "The app fetches it", waitingForApp ? "open the app on your phone" : favilla::VB_RELAY);
+        wp::step(1, wp::TODO, "Checked and merged", "on this KEY");
+      } else {
+        wp::step(0, wp::NOW,  "Checking the relay", waitingForApp ? "open the app on your phone" : "the app fetches its copy");
+        wp::step(1, wp::TODO, "Sealed and sent", "through the Favilla app");
+        wp::step(2, wp::TODO, "Relay keeps it", favilla::VB_RELAY);
+      }
+      snprintf(wp::P.foot, sizeof wp::P.foot, "BACK TO STOP");
+      wp::show();
+    };
+    bool stopped = false, left = false;
+    // 1. the app's link: in VAULT mode it is there only while the app is in use
+    if(!g_pkPinHeld) r = VBR_LOCKED;
+    else {
+      if(!vpLinkUp()){
+        stepsPage(true);
+        const uint32_t t0 = millis(); uint32_t wk = 0;
+        while(!vpLinkUp() && millis() - t0 < 60000UL){
+          pumpInputs(); btn3.poll(); btn4.poll(); pkSerialTick(); pkTripwire();
+#ifdef FAVILLA_BLE_KBD
+          if(g_btLife && blek::s_up && (!wk || millis() - wk > 5000UL)){ wk = millis(); blek::wake(15000); }   // findable, as a press on the home screen
+#endif
+          if(btn4.isPressed()){ stopped = true; break; }
+          if(tickSleepGesture() || pkLeaveNow() || favilla::se_passkey_wedged()){ left = true; break; }
+          delay(20);
+        }
+        (void)wk;
+      }
+      if(stopped || left){ }
+      else if(!vpLinkUp()) r = VBR_NOWIFI;
+      else {
+        stepsPage(false);
+        // 2. ask, then follow the courier: its PUT, each chunk it collects, the relay's answer
+        if(!vpAsk(restore ? 2 : 1)) r = VBR_RELAY;
+        else {
+          const uint32_t t0 = millis(); uint32_t shown = 0xFFFFFFFF, wk = 0;
+          while(millis() - t0 < 90000UL){
+            pumpInputs(); btn3.poll(); btn4.poll(); pkSerialTick(); pkTripwire(); vpPumpRun();
+#ifdef FAVILLA_BLE_KBD
+            if(g_btLife && blek::s_up && millis() - wk > 5000UL){ wk = millis(); blek::wake(15000); }   // the link is held while the courier works
+#endif
+            if(btn4.isPressed()){ stopped = true; break; }
+            if(tickSleepGesture() || pkLeaveNow() || favilla::se_passkey_wedged()){ left = true; break; }
+            if(restore){ if(g_vpMergeR >= 0){ r = g_vpMergeR; st = g_vpMergeSt; break; } }
+            else {
+              if(g_vpMergeR > 0 && g_vpMergeR != VBR_NOTFOUND && g_vpMergeR != VBR_OLDER){ r = g_vpMergeR; st = g_vpMergeSt; break; }   // could not merge the relay's copy: not publishing over it
+              if(g_vpStageR > 0){ r = g_vpStageR; break; }
+              if(g_vpDone >= 0){ r = g_vpDone == 0 ? VBR_OK : g_vpDone == 1 ? VBR_REFUSED : VBR_RELAY; nrec = g_vpNrec; if(g_vpDone == 1) strlcpy(g_vbOkMsg, g_vpDoneMsg, sizeof g_vbOkMsg); break; }
+            }
+            // where the courier is, repainted only when it changes
+            const size_t inT = g_vpInTotal, inN = g_vpInN, fN = g_vpFrameN; const uint32_t to = g_vpSentTo;
+            uint32_t key; char sub[34] = "";
+            if(restore){
+              const int pc = inT ? (int)(inN * 100 / inT) : 0;
+              key = (uint32_t)pc;
+              if(inT) snprintf(sub, sizeof sub, "%d%%  of %u KB", pc, (unsigned)((inT + 1023) / 1024));
+              if(key != shown){ shown = key; if(sub[0]) wp::setStep(0, wp::NOW, sub); wp::P.bar = inT ? pc / 100.0f : -1.0f; wp::show(); }
+            } else {
+              const int stage = (fN && to >= fN) ? 3 : (g_vpStageR == 0 && fN) ? 2 : (g_vpMergeR >= 0) ? 2 : 1;
+              const int pc = fN ? (int)((uint64_t)to * 100 / fN) : 0;
+              key = (uint32_t)(stage * 1000 + pc);
+              if(key != shown){
+                shown = key;
+                for(int i = 0; i < 3; i++) wp::setStep(i, i + 1 < stage ? wp::DONE : i + 1 == stage ? wp::NOW : wp::TODO);
+                if(stage == 2 && fN){ snprintf(sub, sizeof sub, "%d%%  of %u KB", pc, (unsigned)((fN + 1023) / 1024)); wp::setStep(1, wp::NOW, sub); wp::P.bar = pc / 100.0f; }
+                else if(stage == 2){ wp::setStep(1, wp::NOW, "sealing on the KEY"); wp::P.bar = -1.0f; }
+                else if(stage == 3){ wp::setStep(1, wp::DONE, "through the Favilla app"); wp::setStep(2, wp::NOW, "waiting for its answer"); wp::P.bar = -1.0f; }
+                wp::show();
+              }
+            }
+            delay(10);
+          }
+          g_vpWant = 0;
+        }
+      }
+    }
+    wp::stop(); lp = millis(); g_vbCheckAt = 0;
+    if(left) return;
+    if(stopped) continue;
+    if(r == VBR_OK){   // 11cg: good news closes by itself; anything else waits for a press
+      char line[44];
+      if(restore) snprintf(line, sizeof line, "%d added, %d removed", st.added, st.removed);
+      else snprintf(line, sizeof line, "%d entries on the relay", nrec);
+      wp::done("BACKUP", restore ? "Restored" : "Backed up", line);
+      lp = millis(); continue;
+    }
+    vbResultText(r, restore, &st, nrec, l1, sizeof l1, l2, sizeof l2);
+    pkPageMsg("BACKUP", l1, l2[0] ? l2 : nullptr); pwWaitBack(lp);
+  }
+}
 static uint32_t pkMenu(){
   int sel = 0; uint32_t lp = millis();
-  const int N = 4;   // 9i: Passkeys, Passwords, Codes, Settings
+  const int N = 5;   // 9i: Passkeys, Passwords, Codes, Settings. #131: Backup
   for(;;){
     if(pkLeaveNow()) return lp;   // 6c: no flash of this menu on the way out
     auto draw = [&](){   // 11cy: plain rows
       static int off = 0;
-      char d0[24], d1[24], d2[24];
+      char d0[24], d1[24], d2[24], d3[24];
       { int nk = favilla::rk_count(); snprintf(d0, sizeof d0, nk == 1 ? "1 saved" : "%d saved", nk); }
       { int np = favilla::rk_pw_count(); snprintf(d1, sizeof d1, np == 1 ? "1 saved" : "%d saved", np); }
       { int nc = favilla::rk_totp_count(); snprintf(d2, sizeof d2, nc == 1 ? "1 code" : "%d codes", nc); }
-      const char* nm[N] = { "Passkeys", "Passwords", "Codes", "Settings" };
-      const char* vl[N] = { d0, d1, d2, nullptr };   // statuses, so they sit on the right
+      { uint32_t lt = 0; uint16_t ln = 0;   // #131: where the backup stands
+        if(favilla::rk_dirty()) snprintf(d3, sizeof d3, "Changes waiting");
+        else if(vbLastLoad(&lt, &ln)){ time_t tt = (time_t)lt; struct tm tmv; localtime_r(&tt, &tmv); char mon[8]; strftime(mon, sizeof mon, "%b", &tmv); snprintf(d3, sizeof d3, "%d %s", tmv.tm_mday, mon); }
+        else snprintf(d3, sizeof d3, "Not yet"); }
+      const char* nm[N] = { "Passkeys", "Passwords", "Codes", "Backup", "Settings" };
+      const char* vl[N] = { d0, d1, d2, d3, nullptr };   // statuses, so they sit on the right
       uiRows("VAULT", nm, vl, N, sel, off);
       dispPush();
     };
@@ -3320,6 +3575,7 @@ static uint32_t pkMenu(){
     if(choice == 0){ runPasskeysPage(); lp = millis(); continue; }
     if(choice == 1){ runPasswordsPage(lp); lp = millis(); continue; }
     if(choice == 2){ runCodesPage(lp); lp = millis(); continue; }
+    if(choice == 3){ runVaultBackupPage(lp); lp = millis(); continue; }
     pkSettings(lp); lp = millis();
   }
 }
@@ -3693,7 +3949,9 @@ static uint8_t phoneAskGate(){   // on the NimBLE task: cheap flags only
 }
 struct PhoneAskReg { PhoneAskReg(){ blek::s_reqGate = phoneAskGate; } };
 static PhoneAskReg s_phoneAskReg;
+static void pwCodeAfterFill(int idx, uint32_t& lp);   // 16 Dec 2026: below, after ble_app.inc
 static void phoneAskRun(uint32_t& lp){
+  int codeIdx = -1;   // 16 Dec 2026: the entry just sent or typed, for its linked code
   char site[chan::FIELD_MAX + 1], user[chan::FIELD_MAX + 1] = {0};
   bool fill = false; uint8_t peer[7] = {0}, mode = 0;
   if(!blek::reqTake(site, sizeof site, &fill, user, sizeof user, peer, &mode)) return;   // 9d: FILL may name the account
@@ -3759,6 +4017,7 @@ static void phoneAskRun(uint32_t& lp){
                 snprintf(g_lastFill.site, sizeof g_lastFill.site, "%s", L.site); snprintf(g_lastFill.user, sizeof g_lastFill.user, "%s", L.user); }
         mbedtls_platform_zeroize(&L, sizeof L);
       }
+      if(r == 1 && g_pwAskIdx >= 0) codeIdx = g_pwAskIdx;
       g_btPreferPhone = was; g_typeUsbOnly = false; res = r;
       LOG_BOOT("[BT] phone sign-in ask: %s\n", r == 1 ? (fill ? "sent to the app" : typeUsb ? "typed on the computer" : "typed") : r == 3 ? "no saved login" : "cancelled");
       mbedtls_platform_zeroize(R, sizeof(PwRow) * favilla::RK_MAX); free(R);
@@ -3769,6 +4028,7 @@ static void phoneAskRun(uint32_t& lp){
   if(answerApp && (res != 1 || typeUsb) && !blek::reqSuperseded() && !blek::reqOrphaned())   // 9c: the app is never left waiting
     blek::fillSend(res == 1 ? chan::S_TYPED : res == 3 ? chan::S_NO_MATCH : res == -5 ? chan::S_LOCKED : res == -24 ? chan::S_NO_COMPUTER : chan::S_CANCELLED, nullptr, nullptr);
   blek::reqDone();
+  if(codeIdx >= 0) pwCodeAfterFill(codeIdx, lp);   // 16 Dec 2026 (Josh): its two-step code next, if it has one
   lp = millis();
 }
 #endif  // FAVILLA_BLE_KBD
@@ -3781,9 +4041,74 @@ static void chanExpire(){}
 #if defined(FAVILLA_BLE_KBD) && defined(FAVILLA_PK_RESTORABLE)
 #include "ble_app.inc"   // 9g: the Favilla app's channel over Bluetooth
 static bool appAskPending(){   // 11hc: see pkMenuLeave
-  return ag::g_pwqOn == 1 || g_vlAskPin || ag::g_showIdx >= 0 || ag::g_impBegin == 1 || ag::g_otpOn == 1 || ag::g_listOn == 1;
+  return ag::g_pwqOn == 1 || g_vlAskPin || ag::g_showIdx >= 0 || ag::g_impBegin == 1 || ag::g_otpOn == 1 || ag::g_listOn == 1 ||
+         g_vpJob != 0;   // #131: a backup job from the app (a merge or a signature) runs on the home loop, never under a menu
 }
 static bool vaAppRun(uint32_t& lp);   // 11ax (issue #30): vault_api.inc, included after this file
+// 16 Dec 2026 (Josh: "after we log in using autofill, if that login had a 2fa
+// code attached, bring up that code after the login and password filled"):
+// after the KEY sends or types a login whose entry has a linked code, the code
+// is shown at once on the KEY, no second press (the press for the login was the
+// owner's say-so for this account; the code never leaves the KEY this way). One
+// record open, a second only if the period rolls over while it is up. It stays
+// for the 60 s the KEY treats as the same sign-in, or until a button. If the
+// app asks for the code meanwhile (0x38), the page steps aside so the usual
+// one-press answer (that code alone, 11v) can show.
+static void pwCodeAfterFill(int idx, uint32_t& lp){
+  if(!g0_v17_present() || !totpTimeKnown() || !g_pkPinHeld) return;
+  favilla::RkRow row; if(!favilla::rk_pw_row(idx, &row)) return;
+  const int ts = favilla::rk_pw_totp_slot(row.slot);
+  mbedtls_platform_zeroize(&row, sizeof row);
+  if(ts < 0) return;   // no code linked: nothing to show
+  favilla::RkTotp* T = (favilla::RkTotp*)heap_caps_malloc(sizeof(favilla::RkTotp) * favilla::RK_MAX, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if(!T) return;
+  favilla::RkTotp t = {}; bool have = false;
+  { const int n = favilla::rk_totp_rows(T, favilla::RK_MAX); for(int j = 0; j < n; j++) if(T[j].slot == ts){ t = T[j]; have = true; break; } }
+  mbedtls_platform_zeroize(T, sizeof(favilla::RkTotp) * favilla::RK_MAX); free(T);
+  if(!have) return;
+  const uint32_t t0 = millis(); int rolls = 0;
+  for(;;){
+    const uint64_t now = (uint64_t)time(nullptr);
+    uint32_t code = 0; uint8_t dg = 0, per = 30;
+    const int r = favilla::rk_totp_code(t.slot, now, &code, &dg, &per);   // no PIN asked here: if the limit is spent, it just does not show
+    LOG_BOOT("[OTP] code after the login for slot %d: %s | record opens left this sitting: %d\n", t.slot, r == 0 ? "shown" : favilla::rk_err_name(r), favilla::rk_open_left());
+    if(r){ mbedtls_platform_zeroize(&t, sizeof t); return; }
+    char c[16]; totpFormat(code, dg, c, sizeof c); code = 0;
+    const uint32_t period = per ? per : 30;
+    const uint64_t slot0 = now / period;
+    int shown = -1; bool again = false;
+    clearButtonPending();
+    if(dimActive) idleDimWake();
+    for(;;){
+      pumpInputs(); btn3.poll(); btn4.poll(); pkSerialTick(); pkTripwire(); esp_task_wdt_reset();
+      if(tickSleepGesture() || pkMenuLeave(lp) || btn1.isPressed() || btn2.isPressed() || btn3.isPressed() || btn4.isPressed()) break;
+      if(ag::g_otpOn == 1) break;                               // the app asked: its one-press answer takes over
+      if(millis() - t0 > 60000UL) break;                        // the same sign-in's window
+      if((uint64_t)time(nullptr) / period != slot0){ if(rolls < 1 && favilla::rk_open_left() > 1){ rolls++; again = true; } break; }
+      const int left = (int)(period - ((uint64_t)time(nullptr) % period));
+      if(left != shown){
+        shown = left; lastActivity = millis();
+        fEnd(); spr.fillSprite(C_BG);
+        uiHeader("2FA CODE", C_EB_BRASS);
+        fEndHard(); spr.loadFont(FONT_Archivo_Regular_13); spr.setTextColor(C_EB_GREY);
+        { char l[96]; snprintf(l, sizeof l, "%s", t.site); pkFitText(l, sizeof l, 216, false); spr.drawString(l, 120 - spr.textWidth(l) / 2, 48); }
+        fEndHard(); spr.loadFont(FONT_Archivo_Bold_28_full); spr.setTextColor(C_EB_INK);
+        spr.drawString(c, 120 - spr.textWidth(c) / 2, 92); fEndHard();
+        { char l[24]; snprintf(l, sizeof l, "%d S LEFT", left); uiTrackLabel(l, 120, 140, left <= 5 ? C_RED : C_EB_GREY); }
+        fEndHard(); spr.loadFont(FONT_Archivo_Regular_13); spr.setTextColor(C_EB_GREY);
+        { const char* l = "Type it into the next box."; spr.drawString(l, 120 - spr.textWidth(l) / 2, 166); }
+        fEndHard();
+        uiCornerAnswers("", "DONE");
+        dispPush();
+      }
+      delay(20);
+    }
+    mbedtls_platform_zeroize(c, sizeof c);
+    if(!again) break;
+  }
+  mbedtls_platform_zeroize(&t, sizeof t);
+  clearButtonPending(); lp = millis();
+}
 static bool vaAppImport(uint32_t& lp);   // 11bf: the app's import, VAULT mode (vault_api.inc)
 #if defined(FAVILLA_VCHAN)
 // 11z (11 Nov 2026, Josh: "how can the extension automatically know its a 2fa
@@ -4157,11 +4482,7 @@ static bool pkPinPad(char out[9], bool canCancel){
 // Ask until the SE accepts the passkey PIN. Never returns without it.
 static void passkeyUnlock(){
   for(;;){
-    if(g_pkFails >= PK_SEND_MAX){
-      LOG_BOOT("[PASSKEY] PIN budget spent (%d wrong in a row) - not sending another\n", g_pkFails);
-      pkPage("VAULT", "PIN locked", "Too many wrong passkey PINs.", "Passkeys stay locked on this key.", "HOLD BOTH LEFT TO SLEEP", C_EB_GREY);
-      pkHoldForever();
-    }
+    doorPinHold(g_pkPins, "VAULT PIN", [](){ pumpInputs(); btn3.poll(); btn4.poll(); tickSleepGesture(); pkSerialTick(); pkTripwire(); });   // issue #139: the same wait and the same PIN LOCKED (with its wipe) as the other doors
     char pin[9] = {0};
     if(!pkPinPad(pin)) continue;   // (sleep gesture: goSleep never returns)
     bootMark("PIN typed on the real pad");   // 11gs (no-op after the first unlock)
@@ -4172,7 +4493,7 @@ static void passkeyUnlock(){
     // Count the attempt BEFORE it reaches the SE (review, 30 Oct 2026): a power
     // cut between the SE's decrement and our save can then never let a tenth
     // attempt through. A right PIN clears it again.
-    g_pkFails++; pkFailsSave();
+    g_pkPins.countBeforeSend();
     int ok;
     { BgSpin _spin(C_EB_BRASS);
       I2C_LOCK();
@@ -4183,19 +4504,19 @@ static void passkeyUnlock(){
       pwrBoostHold(10000);   // 11ez: the vault opens at full speed (as the NOSTR unlock), its first screens too
       pinAnimSuccess();   // resolve + burst, as the other doors
       I2C_LOCK(); memcpy(g_pkPin, pin, sizeof g_pkPin); g_pkPinHeld = true; I2C_UNLOCK();
+#ifdef FAVILLA_PK_RESTORABLE
+      pkPinCheckAtDoor();   // PIN mods (13 Dec 2026): the G0's own check, so its try count clears at the door
+#endif
       uvNotePin(pin);   // 31 Oct 2026: the passkey PIN, entered on the KEY: user verification for 10 minutes
       mbedtls_platform_zeroize(pin, sizeof pin);
-      g_pkFails = 0; pkFailsSave();
+      g_pkPins.ok();
       LOG_BOOT("[PASSKEY] passkey PIN accepted by the SE - door open for this life\n");
       return;
     }
     mbedtls_platform_zeroize(pin, sizeof pin);
-    LOG_BOOT("[PASSKEY] passkey PIN refused (%d of %d)\n", g_pkFails, PK_SEND_MAX);
-    pinAnimFail("WRONG PIN");   // 11ey: the ember goes out and shakes, then the tries left
-    char l2[40]; snprintf(l2, sizeof l2, "%d tries left before it locks.", PK_SEND_MAX - g_pkFails);
-    pkPage("VAULT", "Wrong PIN", "That passkey PIN was not right.", l2, "ENTER TO TRY AGAIN");
-    clearButtonPending();
-    for(;;){ pumpInputs(); btn3.poll(); btn4.poll(); pkSerialTick(); pkTripwire(); if(tickSleepGesture()) break; if(btn2.isPressed()) break; delay(20); }
+    LOG_BOOT("[PASSKEY] passkey PIN refused (%d of %d)\n", g_pkPins.fails, PIN_SEND_MAX);
+    g_pkPins.refused(doorPinClosedInChip()); pinAnimTriesOf(g_pkPins);
+    pinAnimFail("WRONG PIN");   // 11ey: the ember goes out and shakes, with the tries left; then the wait or the pad
   }
 }
 
@@ -4228,7 +4549,6 @@ static void passkeyLifeRun(){
 #endif
   LOG_BOOT("[PASSKEY] passkey life running (no radio, FIDO only)\n");
   bootMark("passkey service, app channel, Bluetooth start call");   // 11gs: Bluetooth itself carries on in the background
-  pkFailsLoad();
   if(!g0_present()){   // review, 30 Oct 2026: without the G0 nothing can mint V_3; say so instead of taking PINs
     LOG_BOOT("[PASSKEY] no G0 - passkey mode cannot sign\n");
     pkPage("VAULT", "Signer missing", "The signer chip did not answer.", "Passkeys cannot work.", "HOLD BOTH LEFT TO SLEEP", C_EB_GREY);
@@ -4323,6 +4643,7 @@ static void passkeyLifeRun(){
         shown = false;
         LOG_BOOT("[FIDO] prompt closed: %s\n", st == 2 ? "approved" : st == 3 ? "refused" : "withdrawn by the host / timeout");
         clearButtonPending();
+        if(st == 2){ pkAfterApprove(shownSeq); clearButtonPending(); }   // 16 Dec 2026: Signing in, then Signed in (or why not)
         pkHome();
       }
     } else {
@@ -4349,10 +4670,45 @@ static void passkeyLifeRun(){
         if(hbEpoch != favilla::rk_lock_epoch()){ hbEpoch = favilla::rk_lock_epoch(); hbN = 0; }
         if(g_pkPinHeld && favilla::rk_ready() && !pkLeaveNow() && !blek::reqQueued()) hbAssessOneTick();   // 11ax: ASSESS_ONE first
         const bool asked = g_hbWant > 0;
+        if(asked || g_hbBucketAt) favilla::rk_list_settle(favilla::RK_SETTLE_HEALTH, false);   // the owner's own check: its scores show as they come
         if(g_pkPinHeld && (asked || hbN < 6) && favilla::rk_ready() && (asked || millis() - lastUse > 20000UL) && millis() - hbAt > (asked ? 200UL : 5000UL) && !pkLeaveNow() && !blek::reqQueued()){
-          hbAt = millis(); bool did; { g0_window_batch_begin(); did = favilla::rk_health_backfill_one(); g0_window_batch_end(); }
-          if(did){ hbN++; if(asked){ g_hbWant--; g_hbDoneNow++; } LOG_BOOT("[PW] health backfill: one entry assessed (%d this sitting)\n", hbN); }
-          else { hbN = 6; g_hbWant = 0; } } }
+          // 16 Dec 2026 (bench: a full check took minutes): when asked, up to 8 under one passkey window
+          // (the secure element session was most of each entry's time); one at a time otherwise
+          if(!asked && !g_hbBucketAt) favilla::rk_list_settle(favilla::RK_SETTLE_HEALTH, true);   // the app hears of this sitting's few scores once, at the end
+          hbAt = millis(); int k = asked ? (g_hbWant < 8 ? (int)g_hbWant : 8) : 1, got = 0; bool did = true;
+          { g0_window_batch_begin(); while(k-- > 0 && did){ did = favilla::rk_health_backfill_one(); if(did) got++; } g0_window_batch_end(); }
+          if(got){ hbN += got; if(asked){ g_hbWant -= got; if(g_hbWant < 0) g_hbWant = 0; g_hbDoneNow += got; } LOG_BOOT("[PW] health backfill: %d entr%s assessed (%d this sitting)\n", got, got == 1 ? "y" : "ies", hbN); }
+          if(!did){ hbN = 6; g_hbWant = 0; }
+          if(hbN >= 6) favilla::rk_list_settle(favilla::RK_SETTLE_HEALTH, false); }
+        // 16 Dec 2026 (bench: no sign on the KEY of what Check breaches was doing): its own progress screen,
+        // redrawn only when a number changes, home again a few seconds after the last step
+        static int shownA = -1, shownB = -1; static bool hbShown = false;
+        const bool scoring = g_hbWant > 0 && g_hbTotal > 0;
+        const bool lists = g_hbBucketAt && millis() - g_hbBucketAt < 4000UL;
+        if((scoring || lists) && !pkLeaveNow() && !blek::reqQueued()){
+          if(dimActive) idleDimWake();
+          const int a = scoring ? (int)g_hbDoneNow : -2, b = (int)g_hbBuckets;
+          if(!hbShown || a != shownA || b != shownB){
+            char l1[32], l2[32];
+            if(scoring){ snprintf(l1, sizeof l1, "Passwords: %d of %d", (int)g_hbDoneNow, (int)g_hbTotal); snprintf(l2, sizeof l2, "Hashes stay on the KEY"); }
+            else { snprintf(l1, sizeof l1, "Leak lists: %d", b); snprintf(l2, sizeof l2, "Only 5 characters leave"); }
+            pkWorking("BREACH CHECK", "Checking", l1, l2, "Lock the KEY to stop");
+            shownA = a; shownB = b; hbShown = true;
+          }
+          lastUse = millis();
+        } else if(hbShown){ hbShown = false; shownA = shownB = -1; if(!pkLeaveNow()) pkHome(); } }
+      { // #131: the vault backup's jobs for the app (merge, sign) and the automatic ask
+        const bool quiet = !pkLeaveNow() && !blek::reqQueued() && ag::g_pwqOn != 1 && ag::g_otpOn != 1 && ag::g_listOn != 1 && ag::g_showIdx < 0 && ag::g_impBegin != 1;
+        // The link is held only while the app is really carrying something (a put under way, a job, a
+        // staged event it is collecting), and for 15 s after an ask so it can start. An ask nobody
+        // answers holds nothing, and none of this moves the auto-lock or the dim: a lock in the
+        // middle ends the backup (status 4) and the next sitting does it.
+        if(g_vpJob || g_vpFrame || g_vpIn){
+          static uint32_t wk = 0;
+          if(g_btLife && blek::s_up && millis() - wk > 5000UL){ wk = millis(); blek::wake(15000); }
+        }
+        if(vaultAutoTickVault(quiet) && g_btLife && blek::s_up) blek::wake(15000);
+      }
       if(blek::reqQueued()){   // 8z7: the iPhone app's Favilla sheet asked to sign in
         if(dimActive) idleDimWake();
         phoneAskRun(lastUse); clearButtonPending(); lastUse = millis(); if(!pkLeaveNow()) pkHome();
@@ -4369,6 +4725,10 @@ static void passkeyLifeRun(){
       { static int lastBt = -1; const int b = blek::ready() ? 3 : blek::s_up ? 2 : blek::s_paused ? 4 : blek::starting() ? 1 : 0;   // the home screen's Bluetooth line follows the phone
         if(b != lastBt){ lastBt = b; if(!dimActive && !pkLeaveNow()) pkHome(); } }
 #endif
+      { static int lastNames = 0; const int k = g_namesOf > 0 ? g_namesGot + 1 : 0;   // the names line, after a restore
+        if(k != lastNames){ lastNames = k; if(!dimActive && !pkLeaveNow()) pkHome(); } }
+      { static int lastBatt = -1; const int k = battPercent < 0 ? -1 : (battPercent < 15 ? 0 : battPercent / 5 + 1) * 2 + (battIsChargingNow() ? 1 : 0);   // 16 Dec 2026: the home battery icon follows the level (5 % steps) and the charger
+        if(k != lastBatt){ const bool first = lastBatt == -1; lastBatt = k; if(!first && !dimActive && !pkLeaveNow()) pkHome(); } }
       // 11bg (bench 17 Nov 2026: "hard to wake in VAULT mode"): dark, this loop
       // runs every 100 ms, and a debounced press needs two readings 100 ms apart
       // both down, so a quick tap fell between them and the screen stayed dark.

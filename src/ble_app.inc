@@ -232,6 +232,7 @@ static void nip46Request(int ci, const chan::Req& r){
 // R_NUDGE body: [seq u32 LE][replies waiting in the KEY's outbox 1]. Macced,
 // counter 0 (unsolicited), to the client that last spoke on this connection.
 static volatile uint8_t g_nudgeSec = 0; static uint32_t g_nudgeLast = 0, g_nudgeSeq = 0; static int g_nudgeCi = -1;
+static uint32_t g_nudgeLink = 0;   // #131: blek::s_readyAt of the link the client last spoke on (the VAULT life has no nudgeTick to forget a dropped one)
 static bool g_nudgeConn = false; static uint32_t g_lastAppReqMs = 0;   // btbWaiting(), btbOn(): main.cpp, defined before this file
 // 11bt (issue #39): CIPHER's daily block through the phone. DAILY raises the
 // ask (bit2 of the nudge's third byte) and nudges at once; the app answers with
@@ -298,10 +299,14 @@ static bool nudgeNow(){
   return ok;
 }
 static bool appLinkUp(){ return blek::s_conn && blek::s_aSub && g_nudgeCi >= 0; }
+// #131: and that client has spoken on this very link. The VAULT life has no nudgeTick to forget a
+// client when its link drops, so the vault backup asks only a client seen since the link came up.
+static bool appLinkHere(){ return appLinkUp() && g_nudgeLink == blek::s_readyAt; }
 
-// 11q: vault backup and restore through the phone. The records and the G0 are
-// touched on the main loop only (vpPump); this task hands the job over and
-// waits a little, then says busy so the app asks again.
+// 11q: vault backup and restore through the phone. #131 (19 Dec 2026): in the
+// VAULT life, with the VAULT PIN in. The records and the G0 are touched on the
+// VAULT home loop and its Backup page only (vpPumpRun); this task hands the job
+// over and waits a little, then says busy so the app asks again.
 // 11ad (11 Nov 2026): the waits were 8 s. The app gives a request 6 s plus
 // 1 s per 8 KB sent (NostrLink.transmit), so a 31 KB VAULT_PUT whose merge
 // took longer than about 7 s after the transfer timed out on the phone
@@ -317,7 +322,6 @@ static void vaultRequest(int ci, uint8_t cmd, const chan::Req& r){
   if(cmd == chan::C_VAULT_INFO){
     // [status][vault pub 32][last backup u32][records in it u16][dirty][asked bits][relay]
     uint8_t pub[32], chk[8]; uint8_t b[1 + 32 + 4 + 2 + 1 + 1 + 64]; memset(b, 0, sizeof b);
-    vbMountNow();   // 11ad: not "too old" just because the 5 s idle mount has not run yet
     uint8_t st = favilla::rk_ready() ? (vbKeysLoad(pub, chk) ? 0 : (uint8_t)VBR_NOKEYS) : (uint8_t)VBR_NOG0;
     b[0] = st; if(!st) memcpy(b + 1, pub, 32);
     uint32_t lt = 0; uint16_t ln = 0; vbLastLoad(&lt, &ln); chan::put32(b + 33, lt); b[37] = ln; b[38] = ln >> 8;
@@ -332,8 +336,19 @@ static void vaultRequest(int ci, uint8_t cmd, const chan::Req& r){
     if(r.bodyLen != 4){ err(ci, r.ctr, chan::S_BAD_REQUEST); return; }
     const uint32_t off = chan::get32(r.body);
     if(off == 0){
-      if(!vpWaitJob(1, &g_vpStageR, 3000)){ err(ci, r.ctr, chan::S_BUSY); LOG_BOOT("[APP] VAULT_GET: still staging - told the app busy\n"); return; }
-      if(g_vpStageR){ uint8_t b[9] = { (uint8_t)g_vpStageR }; answer(ci, chan::R_VAULT_CHUNK, r.ctr, b, 9, false); LOG_BOOT("[APP] VAULT_GET: could not stage (%d)\n", (int)g_vpStageR); return; }
+      // 11ii: a stage that ran past the 3 s wait was told "busy", and the app asks again a
+      // second later. Asking used to start the stage over, so a stage taking 3 to 4 s
+      // finished in the gap every time and the backup never left 0%. A frame that
+      // finished staging in the last 15 s, and has not been handed over yet, is the
+      // answer to that second ask: it is used once, and any later ask at offset 0
+      // (a dropped link) stages anew as before.
+      vpLock();
+      const bool ready = !g_vpJob && g_vpFrame && g_vpStageR == VBR_OK && g_vpStagedAt && millis() - g_vpStagedAt < 15000UL;
+      if(ready) g_vpStagedAt = 0;
+      vpUnlock();
+      if(ready){ LOG_BOOT("[APP] VAULT_GET: the frame finished staging after the last ask - sending it\n"); }
+      else if(!vpWaitJob(1, &g_vpStageR, 3000)){ err(ci, r.ctr, chan::S_BUSY); LOG_BOOT("[APP] VAULT_GET: still staging - told the app busy\n"); return; }
+      if(!ready && g_vpStageR){ uint8_t b[9] = { (uint8_t)g_vpStageR }; answer(ci, chan::R_VAULT_CHUNK, r.ctr, b, 9, false); LOG_BOOT("[APP] VAULT_GET: could not stage (%d)\n", (int)g_vpStageR); return; }
     }
     vpLock();
     const size_t total = g_vpFrameN;
@@ -431,15 +446,23 @@ static void healthRequest(int ci, const chan::Req& r){
     // 11bc (13 Nov 2026, bench): busy buckets hold about 2,000 lines, so the old
     // 1,200 cap refused them. Now up to what one message carries (about 2,200),
     // and bit 15 of n marks a part with more of the same bucket to follow.
-    const uint16_t nw = (uint16_t)(r.body[3] | (r.body[4] << 8)), n = nw & 0x7FFF; const bool more = nw & 0x8000;
-    if(r.bodyLen != 5 + (size_t)n * 18){ err(ci, r.ctr, chan::S_BAD_REQUEST); return; }
-    const int d = favilla::rk_health_bucket(r.body, r.body + 5, n, !more);
+    const uint16_t nw = (uint16_t)(r.body[3] | (r.body[4] << 8)), n = nw & 0x3FFF; const bool more = nw & 0x8000;
+    // 22 Dec 2026 (#142): bit 14 = each suffix is its first 5 bytes only, a quarter of the Bluetooth time.
+    // Refused (0x07) by a signer before v32, as an older KEY refuses it: the app then sends the 18-byte form.
+    const int width = (nw & 0x4000) ? 5 : 18;
+    if(r.bodyLen != 5 + (size_t)n * width || (width == 5 && !favilla::rk_health_short_ok())){ err(ci, r.ctr, chan::S_BAD_REQUEST); return; }
+    const int d = favilla::rk_health_bucket(r.body, r.body + 5, n, !more, width);
+    if(!more){ g_hbBuckets++; } g_hbBucketAt = millis() ? millis() : 1;   // 16 Dec 2026: the KEY's own progress screen
     if(d < 0){   // 24 Nov 2026: far too few suffixes for a real bucket (a failed fetch): no verdict, say so
       LOG_BOOT("[APP] HEALTH bucket %02X%02X%X: %u suffixes in all is too few for a real bucket, REFUSED (no verdict, the entries stay pending)\n", r.body[0], r.body[1], r.body[2] >> 4, (unsigned)n);
       err(ci, r.ctr, chan::S_BAD_REQUEST); return;
     }
     LOG_BOOT("[APP] HEALTH bucket %02X%02X%X: %u suffixes%s, %d entr%s decided\n", r.body[0], r.body[1], r.body[2] >> 4, (unsigned)n, more ? " (a part, more to follow)" : "", d, d == 1 ? "y" : "ies");
   } else if(r.bodyLen){ err(ci, r.ctr, chan::S_BAD_REQUEST); return; }
+  // 16 Dec 2026 (bench: stuck at 100%): the app asked for the list while the KEY was still scoring, so each
+  // round held only what was scored so far and the check went round and round. Hold the list (not a bucket)
+  // until the scoring asked for is done, up to 15 s (the iPhone app waits 20 s for this answer); the app's next ask picks up the rest.
+  if(!r.bodyLen){ const uint32_t t0 = millis(); while(g_hbWant > 0 && millis() - t0 < 15000UL) vTaskDelay(pdMS_TO_TICKS(100)); }
   uint8_t (*pf)[3] = (uint8_t (*)[3])heap_caps_malloc(3 * favilla::RK_MAX, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   if(!pf){ err(ci, r.ctr, chan::S_BUSY); return; }
   const int np = favilla::rk_health_prefixes(pf, favilla::RK_MAX), pend = favilla::rk_health_pending();
@@ -1130,12 +1153,15 @@ static void onMsg(const uint8_t* m, size_t n){
   chan::Req r; const int ci = verify(m, n, &r);
   unlock();
   if(ci < 0){ LOG_BOOT("[APP] request 0x%02X refused (not paired, bad mac or replay)\n", cmd); return; }
-  g_nudgeCi = ci; g_lastAppReqMs = millis();   // 11i: the client the nudges go to; 11l: when it last spoke
+  g_nudgeCi = ci; g_nudgeLink = blek::s_readyAt; g_lastAppReqMs = millis();   // 11i: the client the nudges go to; 11l: when it last spoke
   // 9k: each life its own requests. The NOSTR Bluetooth life: API (and TIME);
   // the PASSKEY life: everything but API.
   // 10p: and NIP46, NIP46_POLL, BUNKER_INFO are the NOSTR Bluetooth life's too.
-  const bool vaultCmd = cmd == chan::C_VAULT_INFO || cmd == chan::C_VAULT_GET || cmd == chan::C_VAULT_DONE || cmd == chan::C_VAULT_PUT;   // 11q
-  const bool nostrCmd = cmd == chan::C_API || cmd == chan::C_NIP46 || cmd == chan::C_NIP46_POLL || cmd == chan::C_BUNKER_INFO || cmd == chan::C_NUDGE_SET || cmd == chan::C_CIPHER_DAY || vaultCmd;   // 11bt: CIPHER_DAY
+  // #131 (19 Dec 2026): the four vault backup commands are the VAULT life's now (they
+  // were the NOSTR Bluetooth life's, 11q). In NOSTR they get S_NOT_HERE below, which
+  // the apps show as "backup is in VAULT mode".
+  const bool vaultCmd = cmd == chan::C_VAULT_INFO || cmd == chan::C_VAULT_GET || cmd == chan::C_VAULT_DONE || cmd == chan::C_VAULT_PUT;
+  const bool nostrCmd = cmd == chan::C_API || cmd == chan::C_NIP46 || cmd == chan::C_NIP46_POLL || cmd == chan::C_BUNKER_INFO || cmd == chan::C_NUDGE_SET || cmd == chan::C_CIPHER_DAY;   // 11bt: CIPHER_DAY
   if(nostrCmd ? !g_nostrBtLife : (g_nostrBtLife && cmd != chan::C_TIME && cmd != chan::C_HEALTH && cmd != chan::C_ASSESS && cmd != chan::C_ASSESS_ONE)){ err(ci, r.ctr, chan::S_NOT_HERE); LOG_BOOT("[APP] request 0x%02X refused: not in this life\n", cmd); return; }
   if(cmd == chan::C_HEALTH){ healthRequest(ci, r); return; }   // 11s: both lives, the PIN of the life in
   if(cmd == chan::C_PW_SAVE){ pwSaveRequest(ci, r); return; }          // 11ax: VAULT mode only (the PASSKEY life)
@@ -1160,8 +1186,10 @@ static void onMsg(const uint8_t* m, size_t n){
     if(!in){ err(ci, r.ctr, chan::S_LOCKED); return; }
     if(r.bodyLen != 1){ err(ci, r.ctr, chan::S_BAD_REQUEST); return; }
     const int unseen = favilla::rk_health_unseen();
-    int n = r.body[0]; if(n > 24) n = 24; if(n > unseen) n = unseen;
-    g_hbDoneNow = 0; g_hbWant = n;
+    int n = r.body[0]; if(n > 24) n = 24;
+    if(favilla::rk_health_all_at_once()) n = 255;   // 15 Dec 2026: no open limit and the hashes stay on the G0: every unscored entry (up to 255 a tap), whatever the app asked
+    if(n > unseen) n = unseen;
+    g_hbDoneNow = 0; g_hbWant = n; g_hbTotal = n; g_hbBuckets = 0;
     uint8_t b[4] = { chan::S_OK, (uint8_t)n, (uint8_t)unseen, (uint8_t)(unseen >> 8) };
     answer(ci, chan::R_ACK, r.ctr, b, sizeof b, false);
     LOG_BOOT("[APP] ASSESS from the app: %d entr%s never assessed, %d to open now\n", unseen, unseen == 1 ? "y" : "ies", n);
@@ -1185,8 +1213,8 @@ static void onMsg(const uint8_t* m, size_t n){
     if(g_nudgeSec) LOG_BOOT("[APP] nudges every %u s\n", (unsigned)g_nudgeSec); else LOG_BOOT("[APP] nudges off\n");
     return;
   }
-  if(vaultCmd){
-    if(!wallet.unlocked){ err(ci, r.ctr, chan::S_LOCKED); LOG_BOOT("[APP] request 0x%02X refused: the NOSTR PIN is not entered\n", cmd); return; }
+  if(vaultCmd){   // #131: the VAULT life, the VAULT PIN in
+    if(!g_pkPinHeld){ err(ci, r.ctr, chan::S_LOCKED); LOG_BOOT("[APP] request 0x%02X refused: the VAULT PIN is not entered\n", cmd); return; }
     vaultRequest(ci, cmd, r); return;
   }
   if(cmd == chan::C_NIP46 || cmd == chan::C_NIP46_POLL || cmd == chan::C_BUNKER_INFO){
@@ -1370,6 +1398,7 @@ static bool listSend(int ci, uint32_t ctr, uint16_t start, int* totalOut = nullp
 static bool listTick(uint32_t& lp){
   if(!g_listOn) return false;
   bool drew = false; uint32_t lastPage = 0;
+  struct Pause { Pause(){ g_pwBgPause = true; } ~Pause(){ g_pwBgPause = false; } } namesWait;   // 22 Dec 2026: a name read between two pages moved the rows, so one could be sent twice or not at all
   for(;;){
     if(g_listOn){
       lock(); const int ci = g_listCi; const uint32_t ctr = g_listCtr, at = g_listAt; const uint16_t start = g_listStart; unlock();

@@ -77,7 +77,7 @@ static void s5_arm_by_daily(void) {
     hreset(); hw(G0_REG_SEED_IN, pkt, 96); hcmd(G0_CMD_DOORKEYS);
     int ok = g_status == G0_ST_SIG_READY && g_btc_out[5] == 0 && !memcmp(g_btc_out + 6, U.mfp, 4);
     printf("       daily-PIN arm %d, MODEBTC diag %02X, DOORKEYS rc %02X\n", armed, mint, g_btc_out[5]);
-    CHECK(ok, "documented: with the daily PIN and a replayed inner packet the G0 opens the wallet, no spend PIN");
+    CHECK(!ok, "PIN mods: the daily PIN and a replayed inner packet no longer open the wallet (no spend PIN, no P_2)");
     /* the same with the passkey PIN would need a passkey PIN object; not modelled */
 }
 
@@ -96,4 +96,105 @@ static void s6_unset_window(void) {
     int swapped = (r == 0 && b2 == 0 && memcmp(m2, U.mfp, 4) != 0);
     printf("       attacker onboarding %d, attacker wallet opens %d\n", r, b2);
     CHECK(!swapped, "the G0 refused the swap in the UNSET window (G0 v22: no SETKEYS in the life that ran WIPEKEYS, #60)");
+}
+
+/* PIN mods (13 Dec 2026, issue #128). S10: someone who has read everything in
+ * the SE051 (a back door in it) and holds the KEY: they can open every PIN
+ * session by putting the stand-in S_d on the bus themselves, but never typed a
+ * PIN, so the G0 has no door secret. Then they try to guess through PINKEY. */
+static void s10_se_read(void) {
+    printf("S10 the SE051 read out (stand-ins known), the KEY in hand, no PIN\n");
+    setup_user();
+    uint8_t nostrc[32], armc[32]; consts(nostrc, armc);
+    const char *sd = (const char *)fse_find(PIN_D(U.gen))->val, *ss = (const char *)fse_find(PIN_S(U.gen))->val;
+    /* NOSTR life: daily session opened with S_1 straight on the bus */
+    g0_power_on(1);
+    hreset(); hcmd(G0_CMD_DOOR1LOCK); hreset(); hcmd(G0_CMD_MODERESET); hreset(); hcmd(G0_CMD_DOORNOSTR);
+    int ext = pin_ok_s(PIN_D(U.gen), sd);
+    if (ext) { fse_obj_t *o = fse_find(O_MODE(U.gen)); fse_ext(o->val, nostrc, o->val); }
+    hreset(); int st = hcmd(G0_CMD_PUBKEY);
+    CHECK(ext && st != G0_ST_SIG_READY, "Nostr: the SE opens to the stand-in, the G0 does not unwrap the key");
+    /* BTC life: spend session opened with S_2, outer layer stripped by the SE */
+    g0_power_on(1);
+    hreset(); hcmd(G0_CMD_DOOR1LOCK); hreset(); hcmd(G0_CMD_MODERESET); hreset(); hcmd(G0_CMD_DOORBTC);
+    int arm = pin_ok_s(PIN_S(U.gen), ss);
+    if (arm) { fse_obj_t *o = fse_find(O_MODE(U.gen)); fse_ext(o->val, armc, o->val); }
+    hreset(); hcmd(G0_CMD_MODEBTC); int mint = g_sig_out[5];
+    hreset(); hcmd(G0_CMD_SEEDGET);
+    uint8_t outer[96]; memcpy(outer, g_btc_out + 8, 96); uint8_t inner[64];
+    int dec = fse_cipher(PIN_S(U.gen), O_SEEDK(U.gen), 1, outer + 16, outer, inner) == 0x9000 &&
+              fse_cipher(PIN_S(U.gen), O_SEEDK(U.gen), 1, outer + 64, outer + 48, inner + 32) == 0x9000;
+    uint8_t pkt[96] = {0}; memcpy(pkt, inner, 64); memcpy(pkt + 64, INNER_PKT_MAGIC, 4);
+    hreset(); hw(G0_REG_SEED_IN, pkt, 96); hcmd(G0_CMD_DOORKEYS);
+    int opened = g_status == G0_ST_SIG_READY && g_btc_out[5] == 0;
+    printf("       arm %d, MODEBTC %02X, SE stripped %d, DOORKEYS rc %02X\n", arm, mint, dec, g_btc_out[5]);
+    CHECK(arm && mint == 0 && dec && !opened, "Bitcoin: the latch arms and the SE strips its layer, the G0 does not open the seed");
+    /* guessing the daily PIN through PINKEY: compare each S with the one read out */
+    int answered = 0, found = 0; char hx[17], g[7];
+    for (int n = 0; n < 1000; n++) {
+        snprintf(g, sizeof g, "%06d", 900000 + n);
+        if (!strcmp(g, U.dpin)) continue;
+        if (!pinkey_hex(1, g, hx)) break;
+        answered++; if (!strcmp(hx, sd)) found = 1;
+    }
+    printf("       PINKEY answered %d guesses, then rc %02X\n", answered, g_pinkey_rc);
+    CHECK(answered <= 10 && g_pinkey_rc == 0xE2 && !found, "guessing through the G0 stops at 10");
+    CHECK(!pinkey_hex(1, U.dpin, hx) && g_pinkey_rc == 0xE2, "once locked, the right PIN is refused too (wipe and restore)");
+    CHECK(pinkey_hex(2, U.spin, hx), "the lock is per door: the spend PIN still answers");
+}
+/* S11: a long honest life. Every unlock writes a try and a success, so the
+ * try log fills and is rewritten many times; wrong PINs in between are counted
+ * and cleared by the next right one. */
+static void s11_try_log(void) {
+    printf("S11 the try log over 400 unlocks, with wrong PINs among them\n");
+    setup_user();
+    int bad = 0;
+    for (int i = 0; i < 400 && !bad; i++) {
+        g0_power_on(1);
+        if (i % 7 == 3) { char hx[17]; for (int k = 0; k < 9; k++) if (!pinkey_hex(1, "000001", hx)) bad = 1; }
+        if (life_nostr(&U) != 0) bad = 2;
+    }
+    CHECK(!bad, "400 unlocks, 9 wrong PINs before every seventh: the right PIN always opens");
+    char hx[17]; for (int k = 0; k < 9; k++) (void)pinkey_hex(1, "000001", hx);
+    CHECK(pl_tries(1) == 9, "nine wrong PINs are counted");
+    h_flash[PL_PAGE_ADDR - FLASH_BASE + 9 * 8] = 0x00;   /* a torn record */
+    CHECK(pl_tries(1) >= 9, "a torn record never lowers the count");
+}
+
+/* S12 (19 Dec 2026, issue #131): vault backups are signed in VAULT mode only.
+ * The old command is gone, the new VAULT op answers in a PASSKEY life alone,
+ * and a backup signature can only be finished there. (The signature itself,
+ * with a readable master, is tests/host_vault.c section 11.) */
+static void s12_backup_door(void) {
+    printf("S12 the vault backup signature: VAULT mode only\n");
+    setup_user();
+    uint8_t ae[64], vin[VLT_IN_LEN]; memset(ae, 0x42, sizeof ae);
+    memset(vin, 0, sizeof vin); vin[0] = VLT_OP_VSIGN; vin[1] = 0; vin[2] = 64; memset(vin + 3, 0x42, 64);
+    g0_power_on(1);
+    CHECK(life_nostr(&U) == 0, "a NOSTR life, daily PIN in");
+    hreset(); hw(G0_REG_AE_IN, ae, 64);
+    CHECK(hcmd(0x29) != G0_ST_SIG_READY && g_ae.kind == AE_KIND_NONE, "NOSTR life: the retired VSIGN_INIT 0x29 does nothing");
+    hreset(); hw(G0_REG_VAULT_IN, vin, sizeof vin);
+    CHECK(hcmd(G0_CMD_VAULT) != G0_ST_SIG_READY && g_ae.kind == AE_KIND_NONE, "NOSTR life: VAULT op VSIGN is refused, nothing pending");
+    {   uint8_t d0 = g_door, k0 = g_ae.kind, v0 = g_ae.vault; int ok = 1;
+        g_ae.kind = AE_KIND_SCHNORR; g_ae.vault = 1;
+        g_door = DOOR_PASSKEY; ok &= door_permits(G0_CMD_AE_FINISH) == 1;
+        g_door = DOOR_NOSTR;   ok &= door_permits(G0_CMD_AE_FINISH) == 0;
+        g_door = DOOR_UNSET;   ok &= door_permits(G0_CMD_AE_FINISH) == 0;
+        g_door = DOOR_BTC;     ok &= door_permits(G0_CMD_AE_FINISH) == 0;
+        g_ae.vault = 0;
+        g_door = DOOR_PASSKEY; ok &= door_permits(G0_CMD_AE_FINISH) == 0;
+        g_door = DOOR_NOSTR;   ok &= door_permits(G0_CMD_AE_FINISH) == 1;
+        g_door = d0; g_ae.kind = k0; g_ae.vault = v0;
+        CHECK(ok, "AE_FINISH: a backup signature finishes in a PASSKEY life only, a Nostr one never there");
+    }
+    g0_power_on(1);
+    CHECK(life_vault(&U) == 0, "a VAULT life, VAULT PIN in");
+    hreset(); hw(G0_REG_AE_IN, ae, 64);
+    CHECK(hcmd(0x29) != G0_ST_SIG_READY && g_ae.kind == AE_KIND_NONE, "VAULT life: the retired VSIGN_INIT 0x29 does nothing");
+    hreset(); hw(G0_REG_VAULT_IN, vin, sizeof vin);
+    {   int st = hcmd(G0_CMD_VAULT);   /* no master handed in (PKM_IN): refused inside the op, as every VAULT op */
+        CHECK(st == G0_ST_SIG_READY && g_vlt_out[5] != 0 && g_ae.kind == AE_KIND_NONE, "VAULT life with no master handed in: VSIGN answers an error, nothing pending"); }
+    vin[2] = 63; hreset(); hw(G0_REG_VAULT_IN, vin, sizeof vin); (void)hcmd(G0_CMD_VAULT);
+    CHECK(g_vlt_out[5] == VLT_E_INPUT && g_ae.kind == AE_KIND_NONE, "VSIGN with 63 bytes: refused as bad input");
 }

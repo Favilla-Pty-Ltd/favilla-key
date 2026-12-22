@@ -29,12 +29,18 @@ static uint8_t get_seed(uint8_t seed[64], int *step, uint8_t d[8]) {
     memcpy(seed, s_seed, 64); return 0;
 }
 /* ---- the record page as NOR flash */
-static uint8_t fake[2048]; static int fail_program = 0, erases = 0;
+#ifndef PQV_PAGES
+#define PQV_PAGES 1u   /* the single-page checks below; run_pqv.sh also builds this with 3 (multipage()) */
+#endif
+static uint8_t fake[2048 * PQV_PAGES]; static int fail_program = 0, erases = 0;
 #define PQV_MAP(a) (fake + ((uint32_t)(a) - 0x0801D000u))
-static int ks_pqv_erase(void) { memset(fake, 0xFF, sizeof fake); erases++; return 0; }
+static int ks_pqv_erase_page(uint32_t addr) {
+    if (addr < 0x0801D000u || addr >= 0x0801D000u + sizeof fake || (addr & 2047u)) return -1;
+    memset(fake + (addr - 0x0801D000u), 0xFF, 2048); erases++; return 0;
+}
 static int ks_pqv_program(uint32_t addr, const uint8_t *d, size_t n) {
     if (fail_program) return -1;
-    if (addr < 0x0801D000u || addr + n > 0x0801D000u + 2048 || (addr & 7u) || (n & 7u)) return -1;
+    if (addr < 0x0801D000u || addr + n > 0x0801D000u + sizeof fake || (addr & 7u) || (n & 7u)) return -1;
     uint8_t *p = fake + (addr - 0x0801D000u);
     for (size_t i = 0; i < n; i++) { if (p[i] != 0xFF) return -1; p[i] = d[i]; }   /* programmed once */
     return 0;
@@ -43,6 +49,7 @@ static int ks_pqv_program(uint32_t addr, const uint8_t *d, size_t n) {
 
 static int fails;
 #define CHECK(c, msg) do { if (c) printf("  ok   %s\n", msg); else { printf("  FAIL %s\n", msg); fails++; } } while (0)
+#define CHECK_Q(c) do { if (!(c)) { printf("  FAIL %s\n", #c); fails++; } } while (0)
 
 static size_t readf(const char *p, uint8_t *b, size_t cap) { FILE *f = fopen(p, "rb"); if (!f) return 0; size_t n = fread(b, 1, cap, f); fclose(f); return n; }
 
@@ -78,7 +85,34 @@ static int records(void) {
     return k;
 }
 
+#if PQV_PAGES > 1
+/* 13 Dec 2026: three record pages. The records run on from one page to the next, each page formatted when first
+ * needed, a page of something else (Emberwill's, from the normal image) erased first, and ROOM counts them all. */
+static int multipage(void) {
+    uint8_t pay[PQV_OUT_MAX]; size_t pl = 0;
+    memset(fake, 0xFF, sizeof fake);
+    memset(fake + 2048, 0x3C, 2048);                       /* page 1 holds leftovers */
+    int rc = run(6, 0, 0, NULL, 0, pay, &pl);
+    CHECK(rc == 0 && pay[0] == PQV_REC_TOTAL && pay[1] == PQV_REC_TOTAL, "ROOM: 126 records, all blank (a page of leftovers is erased when formatted)");
+    CHECK(pqv_page_ready() == 0 && pqv_page_fmt(0) && pqv_page_fmt(1) && pqv_page_fmt(2) && erases == 1, "every page formatted, the leftovers erased once");
+    for (unsigned i = 0; i < PQV_REC_SLOTS; i++) {         /* page 0 full */
+        uint8_t r[PQV_REC_LEN] = {0}; memcpy(r, "PQR2", 4); r[4] = 64; r[8] = (uint8_t)i;
+        CHECK_Q(ks_pqv_program(pqv_rec_addr(i), r, PQV_REC_LEN) == 0);
+    }
+    uint8_t prog[32] = {0}, req[32] = {0}, got[32]; int fs = -1;
+    CHECK(!pqv_rec_find(64, 999, prog, got, &fs) && fs == (int)PQV_REC_SLOTS, "page 0 full: the first free record is on page 1");
+    CHECK(pqv_rec_write(fs, 64, 999, prog, req) == 0 && pqv_rec_find(64, 999, prog, got, &fs), "a record written on page 1 is found");
+    CHECK(pqv_rec_find(64, 5, prog, got, &fs), "and one on page 0 still is");
+    int blank, owed; pqv_page_room(&blank, &owed);
+    CHECK(blank == (int)PQV_REC_TOTAL - (int)PQV_REC_SLOTS - 1 && owed == 0, "ROOM after: 83 blank");
+    printf("%s\n", fails ? "FAILED" : "multipage test passed");
+    return fails != 0;
+}
+#endif
 int main(int argc, char **argv) {
+#if PQV_PAGES > 1
+    (void)argc; (void)argv; return multipage();
+#endif
     /* host_pqv_glue op SEEDHEX PAGE.bin OP LEVEL INDEX IN.bin OUT.bin: one command as the ESP32 would send it, the
      * record page kept in PAGE.bin between runs (missing: a blank page). Prints "result RC" (the G0's code, decimal).
      * For the strong option's tests (harness/pqsb_split/keyfirst_test.py). */

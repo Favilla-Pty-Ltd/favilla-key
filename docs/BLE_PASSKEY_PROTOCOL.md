@@ -683,17 +683,32 @@ The KEY logs `[CIPHER] day block from the phone: height N, checked` (or
 `REFUSED`), and on DAILY `asked the phone (nudge bit2)` then `the phone sent
 it in N ms` or `no answer from the phone in 8 s`.
 
-### The vault through the phone (11q, 10 Nov 2026)
+### The vault through the phone (11q, 10 Nov 2026; VAULT mode since issue #131, 19 Dec 2026)
 
 The passkey and password records back up to `vault.favillakey.io` as one
-replaceable kind-30078 event signed by the vault publishing key (the G0 holds
-it). Over Wi-Fi the KEY opens the socket itself. In the NOSTR Bluetooth life
-the app is the courier: it talks to the relay, the KEY does everything else.
-The app sees ciphertext only (the body is the sealed records plus a check
-value), cannot alter a record, and a restore is verified on the KEY (author,
-id, signature, check value) before anything is merged, so this is exactly as
-safe as the Wi-Fi path. All four commands need the NOSTR PIN (`S_LOCKED`
-otherwise) and only answer in the NOSTR Bluetooth life.
+replaceable kind-30078 event signed by the vault's own publishing key (the G0
+works it out from the vault master each time it signs). The app is the
+courier: it talks to the relay, the KEY does everything else. The app sees
+ciphertext only (the body is the sealed records plus a check value), cannot
+alter a record, and a restore is verified on the KEY (author, id, signature,
+check value) before anything is merged.
+
+**Since issue #131 (KEY 11ih with G0 v31) backup and restore are in VAULT mode
+and only there** (the owner: "vault only, for UX"). All four commands answer in the
+VAULT life (HELLO's `life` is a PASSKEY life) and need the VAULT PIN (`S_LOCKED`,
+`0xBF 0x05`, otherwise). In the NOSTR life they answer `S_NOT_HERE` (`0xBF 0x04`):
+show "Backup is in VAULT mode. Restart the KEY and choose VAULT." The KEY's
+own Wi-Fi link to the vault relay is gone, and so is the NOSTR-mode Backup
+page; the KEY's page is VAULT > Backup. The bytes of the four commands, the
+nudge bits and the status codes are unchanged. Before #131 (KEY 11q to 11ig)
+the four commands needed the NOSTR PIN and answered only in the NOSTR
+Bluetooth life.
+
+In VAULT mode the app's link is there only while the owner is using it (the
+KEY does not advertise at rest with its keyboard on). So the app should send
+`VAULT_INFO` whenever it has a session in VAULT mode with the PIN in: `dirty`
+1, or an asked bit set, means there is courier work to do. The KEY also sends
+the nudge the moment it wants one and the link is up.
 
 | Request | Body | Answer |
 |---|---|---|
@@ -703,8 +718,9 @@ otherwise) and only answer in the NOSTR Bluetooth life.
 | `0x42 VAULT_PUT` | `[total u32][offset u32][bytes]` | `0xBE [state][result][added u16][removed u16]` |
 
 Status and result bytes are the KEY's `VBR_*` codes: 0 ok, 1 no backup keys
-(onboarded before this firmware), 2 the vault publishing copy is missing
-(open VAULT mode once), 3 the signer chip is too old, 4 locked, 5 no link,
+(onboarded before this firmware), 2 not in VAULT mode (before #131: the
+vault publishing copy is missing), 3 the signer chip is too old (#131: it
+needs G0 v31), 4 locked (the VAULT PIN is not in), 5 no link,
 6 no clock, 7 export failed, 8 the signer refused to sign, 9 relay, 10
 relay refused, 11 no backup found, 12 the event failed its checks, 13 the
 backup belongs to other words, 14 needs a vault passphrase, 15 merge
@@ -718,11 +734,11 @@ frame of at most 160 KB, so it does not stage or publish a backup it could not
 read back. Nothing was sent; the entries are all on the KEY. Show it as "Too
 much for one backup", not as a relay or link failure.
 
-From KEY 11bd (G0 v19, "one door, one PIN", `docs/DOOR_KEY_RULE.md`), status 2
-means: open VAULT mode once (it seals the publishing key), then unlock in
-NOSTR mode (it stores the copy under the daily PIN). Backup and restore stay in
-the NOSTR life; the vault routes of the PWA there answer `{"error":"gate"}`
-always, since that door opens no record.
+From KEY 11bd to 11ig (G0 v19 to v30) status 2 meant: open VAULT mode once (it
+sealed the publishing key), then unlock in NOSTR mode (it stored the copy under
+the daily PIN). Since #131 there is no such copy (`docs/DOOR_KEY_RULE.md`
+section 4). The vault routes of the PWA in the NOSTR life answer
+`{"error":"gate"}` always, since that door opens no record.
 
 **A backup** (nudge bit0, or the app's own button):
 
@@ -730,8 +746,14 @@ always, since that door opens no record.
    `["REQ","v",{"kinds":[30078],"authors":["<pub hex>"],"#d":["favilla-vault"],"limit":1}]`.
 2. `VAULT_PUT` the event object (the JSON between the outer braces, not the
    `["EVENT",...]` frame) in chunks of up to 32 KB; `total 0` with no bytes
-   when the relay has none. The KEY checks and merges it on its main loop,
-   so the last chunk's answer may be `state 2`: ask again with an empty
+   when the relay has none. Send the relay's bytes as they came: the KEY
+   reads the event with a strict scanner (exactly the members `id`, `pubkey`,
+   `created_at`, `kind`, `tags`, `content`, `sig`, any order, spaces between
+   tokens allowed, no escapes such as `\/` anywhere), so an event that was
+   decoded and encoded again by a JSON library may fail with 12. The KEY
+   checks and merges it on its VAULT home screen or its Backup page (a menu
+   on the KEY steps aside for it), so the last chunk's answer may be
+   `state 2`: ask again with an empty
    chunk at `offset = total` every second until `state 1`. A result other
    than 0 or 11 means the KEY will not publish over that copy; stop and show
    it.
@@ -747,11 +769,15 @@ always, since that door opens no record.
    either way, and after 2 minutes unasked.
 
 **A restore** (nudge bit1) is steps 1 and 2 alone. The KEY's Backup page
-waits up to 90 s for the phone and then says the app did not finish it;
-the automatic backup (a quiet screen, 1 to 30 minutes after a change)
-asks over Bluetooth too, with no screen, and tries again in 10 minutes if
-the app never answers. `VAULT_INFO` can be sent at any time, for a settings
-screen: it changes nothing.
+(VAULT > Backup) makes the KEY findable and waits up to 60 s for the app to
+connect, then up to 90 s for it to finish, and otherwise says the app did
+not finish it. The automatic backup has no screen: a change made in this
+sitting becomes due a random 1 to 30 minutes later, a change carried over
+from an earlier sitting (or a relay restore pending after a restore from the
+words) after 5 s; once due the KEY raises the nudge bit as soon as the app's
+link is up and nothing else is being asked of the owner, and again 10
+minutes later if the app did not finish. `VAULT_INFO` changes nothing and can
+be sent at any time in VAULT mode with the PIN in.
 
 ### Password health, SHOW and the breach check (11s, 10 Nov 2026)
 
@@ -765,7 +791,7 @@ written to flash or sent anywhere.
 | Request | Body | Answer | Life |
 |---|---|---|---|
 | `0x43 SHOW` | `[id 8]` from LIST | `0xB1 [status]`: ok, `S_NO_MATCH` 0x03, `S_LOCKED` | VAULT |
-| `0x44 HEALTH` | none, or `[prefix 3][n u16][suffix 18 x n]` | `0xC0` (encrypted) `[status][pending u16][count][prefix 3 x count]` | both |
+| `0x44 HEALTH` | none, or `[prefix 3][n u16][suffix 18 x n]` (5 x n with bit 14 of n) | `0xC0` (encrypted) `[status][pending u16][count][prefix 3 x count]` | both |
 | `0x46 ASSESS` (11ab) | `[max 1]` | `0xB1 [status][opening][unseen u16 LE]` | both |
 
 - `SHOW` puts that entry's PASSWORD screen on the KEY (as PASSWORDS > the
@@ -788,6 +814,16 @@ written to flash or sent anywhere.
   (bit clear) arrives. The Wi-Fi PWA has the same at
   `GET/POST /api/vault/health` (`{"p", "s", "more": true}` on a part; parts
   of 500, as the Bluetooth API body is 32 KB) and a "Check all" button.
+- 11il (22 Dec 2026, issue #142): **short suffixes.** Bit 14 of `n`
+  (`0x4000`) says each suffix is only its first 5 bytes (the first 10 of the
+  35 hex digits, high nibble first): `[prefix 3][n u16 | 0x4000][suffix 5 x n]`,
+  parts and bit 15 as above, all parts of a bucket in the same form. About a
+  quarter of the bytes. A leaked password is never missed; one that was not
+  leaked is called breached by chance about once in 500 million. A KEY that
+  does not take it (before 11il, or a signer before v32) answers
+  `0xBF [0x07]`: send that bucket again with 18-byte suffixes and keep to them
+  for the rest of the session. A real "too small" refusal gives the same
+  byte, so the app checks its own count (100 or more) before it sends.
 - 11eb (24 Nov 2026): **a bucket must look real.** A whole bucket (all its
   parts together) with fewer than 100 suffixes is refused: the KEY records no
   verdict, the entries stay pending, and it answers `0xBF [0x07]` instead of
@@ -810,6 +846,12 @@ written to flash or sent anywhere.
   buckets as usual. Same budget rule as everything else: the G0's 32 record
   opens per unlock are the hard limit, so a vault with many unscored entries
   takes a few unlocks. 0x45 is taken on the browser channel, hence 0x46.
+  Since 15 Dec 2026 (G0 v30, VAULT ops HASH and MATCH): with no open limit set
+  (the default) the KEY scores every unscored entry, up to 255 a tap, whatever
+  `max` asked; `opening` says how many. With a limit, `max` and 24 still cap it.
+  The KEY now does the bucket match on the G0: the full SHA-1 never reaches the
+  ESP32, and a slot gets one verdict per scoring, so an entry whose bucket did
+  not finish comes back as unscored and is scored again by the next ASSESS.
 
 ### VAULT mode edits from the Accounts page (11ax, 12 Nov 2026, issue #30)
 

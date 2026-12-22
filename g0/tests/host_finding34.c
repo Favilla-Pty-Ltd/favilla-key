@@ -26,12 +26,12 @@
 #define G0_CMD_MSGSIGN_INIT 0x1F
 #define G0_CMD_MODEDOOR 0x21       /* 30 Oct 2026: generic doors */
 #define G0_CMD_PKSIGN 0x22   /* restorable passkeys, 30 Oct 2026 */
-#define G0_CMD_VSIGN_INIT 0x29   /* v14 vault backup signature */
+#define G0_CMD_VSIGN_INIT 0x29   /* RETIRED v31: no handler, not accepted */
 #define G0_CMD_VAULT 0x28    /* vault records, 2 Nov 2026 */
 static uint8_t g_pk_scratch_own;   /* restorable passkeys: do_wipeall clears it */
 #define AE_KIND_NONE 0
 #define AE_KIND_SCHNORR 1
-static struct { uint8_t kind; } g_ae;
+static struct { uint8_t kind, vault; } g_ae;   /* v31: vault = a backup signature (VAULT op VSIGN) */
 #define DOOR_UNSET 0
 #define DOOR_NOSTR 1
 #define DOOR_BTC 2

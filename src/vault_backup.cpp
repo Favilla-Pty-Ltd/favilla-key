@@ -8,7 +8,6 @@
 #include "mbedtls/md.h"
 #include "mbedtls/sha256.h"
 #include "mbedtls/platform_util.h"
-#include <ArduinoJson.h>
 #include "vault_backup.h"
 
 namespace favilla {
@@ -111,45 +110,116 @@ size_t vb_event_json(char* out, size_t cap, const uint8_t id32[32], const char p
   return o;
 }
 
+// ── The event reader (issue #131, 19 Dec 2026) ───────────────────────────────
+// A backup event comes from a relay through the paired app, into the life where
+// the vault's records can be opened. So it is read by this small scanner and by
+// nothing else until its id and signature have passed: no JSON library sees
+// bytes the vault's own key has not signed. The scanner takes only the shape a
+// backup event can have:
+//   one object with exactly the members id, pubkey, created_at, kind, tags,
+//   content and sig, each once, in any order, spaces between tokens allowed;
+//   id, pubkey: 64 lower-case hex; sig: 128; created_at: digits, no leading
+//   zero, at most 4294967295; kind: 30078; content: base64 characters only;
+//   tags: one or two tags of two strings, a string being printable ASCII with
+//   no quote and no backslash (the "d" tag once, then at most an "alt").
+// With no escapes anywhere, the bytes hashed for the id are the bytes scanned.
+namespace {
+struct Sc { const char* p; const char* e; };
+inline void ws(Sc& c) { while (c.p < c.e && (*c.p == ' ' || *c.p == '\t' || *c.p == '\r' || *c.p == '\n')) c.p++; }
+inline bool lit(Sc& c, char ch) { ws(c); if (c.p < c.e && *c.p == ch) { c.p++; return true; } return false; }
+// A string with no escapes: printable ASCII, no '"', no '\'. At most maxLen bytes.
+bool str(Sc& c, const char** at, size_t* len, size_t maxLen) {
+  ws(c);
+  if (c.p >= c.e || *c.p != '"') return false;
+  const char* a = ++c.p;
+  while (c.p < c.e && *c.p != '"') {
+    const unsigned char ch = (unsigned char)*c.p;
+    if (ch < 0x20 || ch > 0x7E || ch == '\\') return false;
+    c.p++;
+  }
+  if (c.p >= c.e) return false;
+  *at = a; *len = (size_t)(c.p - a); c.p++;
+  return *len <= maxLen;
+}
+inline bool is(const char* a, size_t n, const char* lit0) { return strlen(lit0) == n && !memcmp(a, lit0, n); }
+bool lowhex(const char* a, size_t n) { for (size_t i = 0; i < n; i++) { const char ch = a[i]; if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f'))) return false; } return true; }
+bool b64only(const char* a, size_t n) {
+  for (size_t i = 0; i < n; i++) { const char ch = a[i]; if (!((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '+' || ch == '/' || ch == '=')) return false; }
+  return true;
+}
+// Digits only, no leading zero, value at most max.
+bool number(Sc& c, uint32_t max, uint32_t* out) {
+  ws(c);
+  const char* a = c.p; uint64_t v = 0;
+  while (c.p < c.e && *c.p >= '0' && *c.p <= '9' && c.p - a < 11) { v = v * 10 + (uint64_t)(*c.p - '0'); c.p++; }
+  const size_t n = (size_t)(c.p - a);
+  if (n == 0 || n > 10 || (n > 1 && a[0] == '0') || v > max) return false;
+  if (c.p < c.e && ((*c.p >= '0' && *c.p <= '9') || *c.p == '.' || *c.p == 'e' || *c.p == 'E' || *c.p == '-' || *c.p == '+')) return false;
+  *out = (uint32_t)v;
+  return true;
+}
+}  // namespace
+
 int vb_event_check(const char* json, size_t n, const uint8_t pub32[32], const char** contentAt, size_t* contentN, uint32_t* createdAt) {
-  JsonDocument doc;
-  if (deserializeJson(doc, json, n)) return VB_E_EVENT;
-  JsonObject e = doc.as<JsonObject>();
-  if (e.isNull()) return VB_E_EVENT;
-  const char* id = e["id"]; const char* pk = e["pubkey"]; const char* sig = e["sig"]; const char* ct = e["content"];
-  if (!id || !pk || !sig || !ct || strlen(id) != 64 || strlen(pk) != 64 || strlen(sig) != 128) return VB_E_EVENT;
-  if (!e["kind"].is<int>() || e["kind"].as<int>() != 30078) return VB_E_EVENT;
-  if (!e["created_at"].is<unsigned long>()) return VB_E_EVENT;
-  uint32_t ca = (uint32_t)e["created_at"].as<unsigned long>();
+  if (!json || n < 2 || n > 200000) return VB_E_EVENT;
+  Sc c = { json, json + n };
+  const char* id = nullptr; const char* pk = nullptr; const char* sig = nullptr; const char* ct = nullptr; size_t cn = 0, l = 0;
+  const char* tk[2]; const char* tv[2]; size_t tkn[2], tvn[2]; int nt = 0;
+  uint32_t ca = 0, kind = 0; unsigned seen = 0;   // bit per member: id 1, pubkey 2, created_at 4, kind 8, tags 16, content 32, sig 64
+  if (!lit(c, '{')) return VB_E_EVENT;
+  for (int m = 0; m < 7; m++) {
+    const char* k; size_t kn; unsigned bit;
+    if (!str(c, &k, &kn, 10) || !lit(c, ':')) return VB_E_EVENT;
+    if (is(k, kn, "id"))              { bit = 1;  if (!str(c, &id, &l, 64) || l != 64 || !lowhex(id, 64)) return VB_E_EVENT; }
+    else if (is(k, kn, "pubkey"))     { bit = 2;  if (!str(c, &pk, &l, 64) || l != 64 || !lowhex(pk, 64)) return VB_E_EVENT; }
+    else if (is(k, kn, "created_at")) { bit = 4;  if (!number(c, 0xFFFFFFFFu, &ca)) return VB_E_EVENT; }
+    else if (is(k, kn, "kind"))       { bit = 8;  if (!number(c, 0xFFFFu, &kind) || kind != 30078) return VB_E_EVENT; }
+    else if (is(k, kn, "content"))    { bit = 32; if (!str(c, &ct, &cn, n) || !b64only(ct, cn)) return VB_E_EVENT; }
+    else if (is(k, kn, "sig"))        { bit = 64; if (!str(c, &sig, &l, 128) || l != 128 || !lowhex(sig, 128)) return VB_E_EVENT; }
+    else if (is(k, kn, "tags")) {
+      bit = 16;
+      if (!lit(c, '[')) return VB_E_EVENT;
+      for (;;) {
+        if (nt >= 2) return VB_E_EVENT;
+        if (!lit(c, '[') || !str(c, &tk[nt], &tkn[nt], 8) || !lit(c, ',') || !str(c, &tv[nt], &tvn[nt], 128) || !lit(c, ']')) return VB_E_EVENT;
+        nt++;
+        if (lit(c, ',')) continue;
+        if (lit(c, ']')) break;
+        return VB_E_EVENT;
+      }
+    }
+    else return VB_E_EVENT;
+    if (seen & bit) return VB_E_EVENT;
+    seen |= bit;
+    if (m < 6 && !lit(c, ',')) return VB_E_EVENT;
+  }
+  if (seen != 127 || !lit(c, '}')) return VB_E_EVENT;
+  ws(c);
+  if (c.p != c.e) return VB_E_EVENT;
+  // ours? the author, then the "d" tag once and at most an "alt"
   uint8_t p[32], id32[32], sig64[64], idc[32];
   if (!unhex(pk, 32, p) || memcmp(p, pub32, 32)) return VB_E_EVENT;
   if (!unhex(id, 32, id32) || !unhex(sig, 64, sig64)) return VB_E_EVENT;
-  JsonArray tags = e["tags"].as<JsonArray>();
-  if (tags.isNull() || tags.size() < 1 || tags.size() > 2) return VB_E_EVENT;
-  const char* k[2]; const char* v[2]; size_t vn[2]; int nt = 0; bool haveD = false;
-  for (JsonVariant t : tags) {
-    JsonArray a = t.as<JsonArray>();
-    if (a.isNull() || a.size() != 2 || !a[0].is<const char*>() || !a[1].is<const char*>()) return VB_E_EVENT;
-    const char* tk = a[0]; const char* tv = a[1];
-    if (!strcmp(tk, "d")) { if (haveD || strcmp(tv, VB_D_TAG)) return VB_E_EVENT; haveD = true; }
-    else if (strcmp(tk, "alt") || strlen(tv) > 128) return VB_E_EVENT;
-    k[nt] = tk; v[nt] = tv; vn[nt] = strlen(tv); nt++;
+  bool haveD = false;
+  for (int i = 0; i < nt; i++) {
+    if (is(tk[i], tkn[i], "d")) { if (haveD || !is(tv[i], tvn[i], VB_D_TAG)) return VB_E_EVENT; haveD = true; }
+    else if (!is(tk[i], tkn[i], "alt")) return VB_E_EVENT;
   }
   if (!haveD) return VB_E_EVENT;
-  char ph[65]; hex(pub32, 32, ph);
-  size_t cn = strlen(ct);
-  mbedtls_sha256_context c; mbedtls_sha256_init(&c); mbedtls_sha256_starts(&c, 0);
-  size_t o = 0; serial(&c, nullptr, 0, &o, ph, ca, k, v, vn, nt, ct, cn);
-  mbedtls_sha256_finish(&c, idc); mbedtls_sha256_free(&c);
+  // the id over the bytes as scanned, then the signature: nothing else is read before both pass
+  {
+    mbedtls_sha256_context h; mbedtls_sha256_init(&h); mbedtls_sha256_starts(&h, 0);
+    auto put = [&](const char* b, size_t bl) { mbedtls_sha256_update(&h, (const unsigned char*)b, bl); };
+    char b[32];
+    put("[0,\"", 4); put(pk, 64);
+    int bl = snprintf(b, sizeof b, "\",%lu,30078,[", (unsigned long)ca); put(b, (size_t)bl);
+    for (int i = 0; i < nt; i++) { put(i ? ",[\"" : "[\"", i ? 3 : 2); put(tk[i], tkn[i]); put("\",\"", 3); put(tv[i], tvn[i]); put("\"]", 2); }
+    put("],\"", 3); put(ct, cn); put("\"]", 2);
+    mbedtls_sha256_finish(&h, idc); mbedtls_sha256_free(&h);
+  }
   if (memcmp(idc, id32, 32)) return VB_E_EVENT;
   if (!vbh_schnorr_verify(pub32, id32, sig64)) return VB_E_EVENT;
-  // Point into the caller's JSON: the content string is base64, so it appears
-  // there verbatim. Find it after the "content" key.
-  const char* q = strstr(json, "\"content\"");
-  if (!q) return VB_E_EVENT;
-  q = strchr(q + 9, '"'); if (!q) return VB_E_EVENT; q++;
-  if ((size_t)(q - json) + cn > n || memcmp(q, ct, cn)) return VB_E_EVENT;   // escaped content: not base64, refuse
-  *contentAt = q; *contentN = cn; *createdAt = ca;
+  *contentAt = ct; *contentN = cn; *createdAt = ca;
   return VB_OK;
 }
 

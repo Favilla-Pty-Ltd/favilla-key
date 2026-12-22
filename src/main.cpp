@@ -94,7 +94,7 @@ static inline bool fidoPromptActive(){ return false; }
 #include "mbedtls/base64.h"
 #ifdef FAVILLA_PK_RESTORABLE
 static void runPasskeysPage();   // Settings > Device > Passkeys (ruling P4), defined with the FIDO glue
-static void runPasskeysNostr();  // 2 Nov 2026 (2b): the same entry in the NOSTR life (v19: the backup only)
+static void runPasskeysNostr();  // 2 Nov 2026 (2b): the same entry in the NOSTR life (v19, #131: it says where the vault and its backup are)
 #endif
 #include "mbedtls/platform_util.h"  // mbedtls_platform_zeroize — SEC_1 finding 6 wipes
 #include <Preferences.h>
@@ -107,7 +107,7 @@ static void runPasskeysNostr();  // 2 Nov 2026 (2b): the same entry in the NOSTR
 #include "icon_data.h"
 #include "esp_app_desc.h"
 #ifndef FAVILLA_BENCH_DROP
-#define FAVILLA_BENCH_DROP "11ig"   // the bench drop name, printed at boot ([BUILD] line)
+#define FAVILLA_BENCH_DROP "11il"   // the bench drop name, printed at boot ([BUILD] line)
 const char g_fwDrop[] = FAVILLA_BENCH_DROP;   // 8y: for ble_kbd.h (included earlier)
 #endif
 #include "vchan_hid.h"   // 4 Nov 2026 (Vault phase 5 stage 2 PROBE): the Favilla channel for the extension (WebHID); envs favilla_key_fido_vchan and favilla_key_fido_pmv
@@ -279,6 +279,7 @@ bool seedExists();
 void saveSeed(uint8_t encSeed[64]);
 bool loadSeed(uint8_t encSeed_out[64]);
 bool runRestoreFlow(int, uint8_t*, uint8_t*);
+static bool scRestoreFromCard(int n, char out[24][12]);   // seed_card_test.h: Restore > SEED CARD (22 Dec 2026)
 bool wifiConnectBest(int timeoutPerNetwork);
 bool wifiConnectBestSkipping(const char*, int timeoutPerNetwork);
 bool isReqDup(const char*, const char*);
@@ -418,6 +419,7 @@ static void runRceSim();                // defined in rce_sim.h (bench env only)
 static void rceRunChain_serial();       // serial "rce run" (rce_sim.h)
 static void rceRunDec_serial(const char* pin);   // serial "rce dec <pin>" (rce_sim.h)
 static void runRamTest();               // ram_test.h (bench env only)
+static void runSeedCardTest();          // seed_card_test.h (bench env only), included after bitcoin_menu.inc
 static bool emberBenchSerial(const String& line);   // ember_bench.inc (bench env only, 28 Oct 2026)
 static void ramTestBootCheck();         // ram_test.h: runs in setup() after the scrub
 void memScanSerial(char* words);        // memscan.h: `mem scan <words>` (bench env only, 11fk)
@@ -466,6 +468,7 @@ static void cmBenchSerial(const String& line){   // "cm lie N" / "cm off"; also 
   else Serial.println("[CM-BENCH] next PSBT: unchanged");
   if(g_cmLieInput >= 0) Serial.printf("[CM-BENCH] input %d. DO NOT BROADCAST anything signed while this is set.\n", g_cmLieInput);
 }
+void freshBenchSerial(const String& line);   // 17 Dec 2026 (#87): "fresh snap" / "fresh rollback" / "fresh drop" (bitcoin_menu.inc)
 #endif
 void apBringUp();
 void tickSealBuild();
@@ -544,8 +547,14 @@ void drawSpinnerRing(int cx, int cy, int r, int dotR);
 void drawSpinnerRingGreen(int cx, int cy, int r, int dotR);
 static void paintConnectingFrame(const char* title, const char* msg, uint16_t col, float phase);
 void uiHeader(const char* title, uint16_t accentCol = 0xF480);
+void uiNoHeader();   // 16 Dec 2026: a screen with no header still stops the background spinner, as uiHeader does
+void uiBigTick(int cx, int cy, uint16_t col);   // 16 Dec 2026: a 22 px tick centred on (cx, cy), for the result screens without a header
 void uiStatusBar();
 void uiFooter();   // new home-screen footer: mode glyph + battery, no IP/divider
+// 16 Dec 2026 (Josh): the footer is for the home grids only. dispMenu and
+// dispSettingsGrid set this as they paint; any page with a header (or uiNoHeader)
+// clears it, so the background repaints no longer stamp it on working pages.
+bool g_footerHome = false;
 void battRead();   // V21.1: used by tickStatusBarInMenu before its definition
 bool battIsChargingNow();   // 24 Sep 2026: charge-animation cadence in tickStatusBarInMenu (defined with battDraw)
 bool cameraPreInit();  // V21.1: boot-time camera init before WiFi (defined later)
@@ -1594,8 +1603,11 @@ static const uint16_t C_EB_LINE   = 0x2965;   // hairline on glass (#2A2C2A) - C
 // default) or in each tile's own colour (1, as before). NVS "device"/"uicol".
 static uint8_t g_uiColour = 0;
 static inline uint16_t uiAcc(uint16_t own){ return g_uiColour ? own : C_EB_BRASS; }
-static void uiColourLoad(){ Preferences p; if(p.begin("device", true, NVSPART_SEC)){ g_uiColour = p.getUChar("uicol", 0) == 1 ? 1 : 0; p.end(); } }
-static void uiColourSave(){ Preferences p; if(p.begin("device", false, NVSPART_SEC)){ p.putUChar("uicol", g_uiColour); p.end(); } }
+// 16 Dec 2026 (Josh): TILE TINT off = the selected tile stays black inside;
+// only its frame, icon and label show the colour.
+static uint8_t g_uiTint = 1;
+static void uiColourLoad(){ Preferences p; if(p.begin("device", true, NVSPART_SEC)){ g_uiColour = p.getUChar("uicol", 0) == 1 ? 1 : 0; g_uiTint = p.getUChar("uitint", 1) == 0 ? 0 : 1; p.end(); } }
+static void uiColourSave(){ Preferences p; if(p.begin("device", false, NVSPART_SEC)){ p.putUChar("uicol", g_uiColour); p.putUChar("uitint", g_uiTint); p.end(); } }
 // ── 11hu (2 Dec 2026, Josh): light mode ─────────────────────────────────────
 // Every screen keeps being drawn as it is (dark); the sprite push maps each
 // pixel through a 64K table (lib/TFT_eSPI Sprite.cpp, tft_light_lut): light and
@@ -3452,13 +3464,16 @@ bool blekPhoneLinked(){ return blek::s_up && blek::s_conn && blek::s_secure; }
 #else
 bool blekPhoneLinked(){ return false; }
 #endif
+#include "door_pin_guard.h"   // issue #139: the same count and wait on every door
+static DoorPinGuard g_btcPins = { "device", "spFails", "spLockS", 0, 0, 0, false };
+static DoorPinGuard g_pkPins  = { "pkdoor", "fails",   "lockS",   0, 0, 0, false };
 static bool s_bootKeyPresent = false;   // set at the early probe: onboarded (onboarding and SE faults are not air-gap lives)
 #ifdef FAVILLA_PASSKEY_DOOR
 static char g_pkPin[9] = {0};
 static volatile bool g_pkPinHeld = false;
 // The passkey PIN's wrong-entry count belongs to the wallet: cleared when a
 // new passkey PIN is made and on every wallet wipe (review, 30 Oct 2026).
-static void pkFailsClear(){ Preferences p; if(p.begin("pkdoor", false, NVSPART_SEC)){ p.clear(); p.end(); } }
+static void pkFailsClear(){ g_pkPins.forget(); }
 #endif
 static bool g_netKickPending = false;   // 24 Sep 2026: boot STA kick deferred until the G0 door is committed
 // The door is a property of the POWER-ON LIFE, not of one boot. A soft reset
@@ -3585,15 +3600,10 @@ static bool pk2bPendingLoad(uint8_t pkm[G0_PKM_LEN]){
   }
   return ok;
 }
-// v19: k_pub sealed under K_G0 (PUBSEAL in the PASSKEY life), kept until the next
-// NOSTR unlock wraps it under the daily key into SE_OBJ_VPUB. Ciphertext only.
-static bool vpubSealSave(const uint8_t sealed32[32]){
-  Preferences p; bool ok = false; if(p.begin(PK2B_NS, false, NVSPART_SEC)){ ok = p.putBytes("vseal", sealed32, 32) == 32; p.end(); } return ok;
-}
-static bool vpubSealLoad(uint8_t sealed32[32]){
-  Preferences p; bool ok = false; if(p.begin(PK2B_NS, true, NVSPART_SEC)){ ok = p.getBytesLength("vseal") == 32 && p.getBytes("vseal", sealed32, 32) == 32; p.end(); } return ok;
-}
-static bool vpubSealPending(){ uint8_t t[32]; bool ok = vpubSealLoad(t); mbedtls_platform_zeroize(t, 32); return ok; }
+// Issue #131 (19 Dec 2026): "vseal" (k_pub sealed under K_G0, waiting for the
+// NOSTR life to put it under the daily key) is no longer made. A KEY updated
+// from an earlier build may still hold one: it is erased at the next login.
+static bool vpubSealPending(){ Preferences p; bool ok = false; if(p.begin(PK2B_NS, true, NVSPART_SEC)){ ok = p.isKey("vseal"); p.end(); } return ok; }
 static void vpubSealErase(){ Preferences p; if(p.begin(PK2B_NS, false, NVSPART_SEC)){ p.remove("vseal"); p.end(); } }
 static void pk2bPendingErase(){
   Preferences p; if(p.begin(PK2B_NS, false, NVSPART_SEC)){ p.remove("inner"); p.end(); }
@@ -3614,7 +3624,7 @@ static void vbKeysSave(const uint8_t pub[32], const uint8_t chk[8]){
   Preferences p; if(p.begin(PK2B_NS, false, NVSPART_SEC)){ p.putBytes("vpub", pub, 32); p.putBytes("vchk", chk, 8); p.end(); }
 }
 // "vfix": a backup signature did not verify against the stored key; the next
-// PASSKEY login re-makes the SE copy and the stored key (review 2 Nov 2026).
+// PASSKEY login reads the public key from the G0 again (review 2 Nov 2026).
 static bool vbFixPending(){ Preferences p; uint8_t v = 0; if(p.begin(PK2B_NS, true, NVSPART_SEC)){ v = p.getUChar("vfix", 0); p.end(); } return v != 0; }
 static void vbFixSet(bool on){ Preferences p; if(p.begin(PK2B_NS, false, NVSPART_SEC)){ if(on) p.putUChar("vfix", 1); else p.remove("vfix"); p.end(); } }
 static bool vbRestorePending(){ Preferences p; uint8_t v = 0; if(p.begin(PK2B_NS, true, NVSPART_SEC)){ v = p.getUChar("rpend", 0); p.end(); } return v != 0; }
@@ -3629,7 +3639,7 @@ static void pkrPendingStore(){
     if(g_vbKeysValid){   // phase 3: after the clear() above
       vbKeysSave(g_vbPub, g_vbChk);
       bool wasRestore = restoringKey || g_obWasRestore;
-      if(wasRestore) vbRestorePendingSet(true);   // fetch the relay backup at the first NOSTR unlock with Wi-Fi
+      if(wasRestore) vbRestorePendingSet(true);   // fetch the relay backup at the first VAULT unlock with the app connected (#131)
       LOG_BOOT("[onboard] vault backup key: %02x%02x%02x%02x... stored%s\n", g_vbPub[0], g_vbPub[1], g_vbPub[2], g_vbPub[3], wasRestore ? ", relay restore pending" : "");
     }
     g_obWasRestore = false;
@@ -3733,10 +3743,12 @@ constexpr int PIN_SEND_MAX   = 9;
 constexpr int PIN_REMOTE_MAX = 3;
 // Delay (seconds) imposed AFTER each consecutive failure, indexed by failCount.
 // failCount 1..3 → instant; 4 → 1min; 5 → 5min; 6 → 10min; 7 → 30min; 8 → 1hr;
-// 9 → 6hr; (10 → SE wipes, no delay needed). Index 0 unused.
+// 9 → PIN LOCKED at once (was a 24 h wait first, with nothing left to try after
+// it; issue #139). Index 0 unused. The other doors: door_pin_guard.h.
 static const uint32_t PIN_LOCKOUT_SECS[PIN_ATTEMPT_MAX+1] = {
-  0, 0, 0, 0, 60, 300, 600, 1800, 3600, 86400, 0
+  0, 0, 0, 0, 60, 300, 600, 1800, 3600, 0, 0
 };
+static_assert(PIN_SEND_MAX == DOOR_PIN_SEND_MAX, "every door closes at the same try");
 int      pinFailCount   = 0;     // wrong attempts SENT to the SE since the last success, any path
 int      pinRemoteFails = 0;     // of those, how many came over the API
 uint32_t pinLockoutSecs = 0;     // current lockout duration (s); 0 = none
@@ -4219,6 +4231,7 @@ static void clearKeyCache(){
   // every existing lock/sleep/unpair/delete call site still wipes correctly.
   // It now closes the SE PIN session and the BIP-84 account-xprv cache.
   favilla::se_pin_session_close();
+  favilla::se_pin_forget_all();   // PIN mods (13 Dec 2026): the G0's door secrets and the life's stand-ins go with the lock
   memset(cachedUnmaskedKey, 0, sizeof(cachedUnmaskedKey));
   memset(cachedKeyPin, 0, sizeof(cachedKeyPin));
   cachedUnmaskedKeyValid = false;
@@ -7337,6 +7350,7 @@ static const char* uiHeaderCaps(const char* title){
 static void ebMarkSmall(int x, int y, int cell, int gap);   // defined with the boot block
 static void pinDrawLabel(const char* s, int y, uint16_t col);  // PIN chrome block (used by the DELETE KEY hold)
 void uiHeader(const char* title, uint16_t accentCol) {
+  g_footerHome = false;   // 16 Dec 2026: a page with a header is not a home grid
   // A new screen is being painted: no background spinner/ember task may keep
   // scribbling over it (the task is scoped to a blocking call, but an error
   // screen raised INSIDE that call would otherwise be painted over).
@@ -7347,25 +7361,24 @@ void uiHeader(const char* title, uint16_t accentCol) {
   // Red stays available here for genuinely dangerous screens (DELETE KEY).
   title = uiHeaderCaps(title);
   spr.fillRect(0, 0, 240, HEADER_H, C_BG);
-  ebMarkSmall(10, 4, 3, 1);
-  fSet(F_BRAND_B14);
-  // 11cf (UX review, 20 Nov 2026): a lone space measures 0 px here (TFT_eSPI's
-  // textWidth of a one-character string is the glyph's ink, and a space has
-  // none), so two-word titles ran together ("NEWENTRY", "EMBERWILLBETA").
-  // A space now advances 5 px, a word gap at this size with the +1 tracking.
-  auto adv = [](char ch){ if(ch == ' ') return 5; char cs[2] = {ch, 0}; return (int)spr.textWidth(cs) + 1; };
-  int w = 0; for(const char* q = title; *q; q++) w += adv(*q);
-  int y = 7;
-  if(38 + w > 232){ fSet(F_BRAND_B12); y = 8; }
-  // One header colour across the device (Josh, 5 Oct 2026): brass. The per-
-  // screen accent is kept only when it is RED - a danger screen (wipe, fault,
-  // battery empty) must read as different the instant it appears. The accent
-  // parameter stays so the 100+ call sites and their red intent are unchanged.
+  // 16 Dec 2026 (Josh): no ember beside the title, and the title centred, as the VAULT pages
+  // already draw their label (work_page.inc: Archivo 700 12, brass, tracked 3, centred). The
+  // ember stays where it is the brand (the main menu's FAVILLA KEY header, the lock pages).
+  // A title too wide at tracking 3 tightens to 1. A space advances 6 px (a lone space measures
+  // 0 px in this font, 11cf). Red stays for danger screens.
+  fSet(F_BRAND_B12);
+  auto width = [&](int tr){ int w = 0; for(const char* q = title; *q; q++){ if(*q == ' ') w += 6; else { char cs[2] = {*q, 0}; w += spr.textWidth(cs) + tr; } } return w > tr ? w - tr : w; };
+  int track = 3, w = width(3);
+  if(w > 224){ track = 1; w = width(1); }
   spr.setTextColor(accentCol == C_RED ? C_RED : C_EB_BRASS);
-  int x = 38;
-  for(const char* q = title; *q; q++){ if(*q != ' '){ char cs[2] = {*q, 0}; spr.drawString(cs, x, y); } x += adv(*q); }
+  int x = 120 - w / 2; if(x < 8) x = 8;
+  for(const char* q = title; *q; q++){ if(*q == ' '){ x += 6; continue; } char cs[2] = {*q, 0}; spr.drawString(cs, x, 9); x += spr.textWidth(cs) + track; }
   fEnd();
 }
+
+// 16 Dec 2026 (Josh, the header review): screens whose own words say it draw no header.
+void uiNoHeader(){ g_footerHome = false; if(bgSpinnerRunning) bgSpinnerStop(); }
+void uiBigTick(int cx, int cy, uint16_t col){ spr.drawWideLine(cx - 10, cy, cx - 3, cy + 7, 3, col); spr.drawWideLine(cx - 3, cy + 7, cx + 11, cy - 8, 3, col); }
 
 // ── Status bar bitmap icons ──────────────────────────────────────────────
 void drawIconBars(int x, int y, int active, uint16_t col, uint16_t dim){
@@ -8276,31 +8289,37 @@ void battDraw(int x,int y){
 // A wider, cleaner battery: outline shell + nub, an interior fill bar tinted by
 // charge level, and the percentage number centred over it. (x,y) = top-left of
 // the shell. Used by the full-bleed main-menu footer.
-void battDrawInline(int x, int y){
+// Footer colours (16 Dec 2026, Josh: one colour like the Pixel's status bar).
+// One grey for the icons and the battery fill, the same grey dimmed for the
+// empty part of the pill and for an icon that is waiting.
+// 16 Dec 2026 (Josh): the grey is the cards' own unselected icon grey.
+#define C_FOOT_INK   C_EB_GREY   // #968A7A, as an unselected card's icon and label
+#define C_FOOT_TRACK 0x2944      // #2D2925, that grey at about 30 % on black
+#define C_FOOT_DIM   0x5268      // #524C43, that grey at about 55 % on black
+#define C_FOOT_CHG   0x362B   // #34C759, charging (the Pixel's green)
+// Battery pill (16 Dec 2026, Josh: "simpler like Google's, no digits, one
+// colour"): 24 x 11, no outline, no number. The charge is one solid fill; the
+// empty part is the same grey dimmed. Red under 15 %, green while charging,
+// grey again once full. While charging the pill moves 9 px left and the bolt
+// sits on its right, as on the Pixel. rx = the pill's right edge when not
+// charging, cy = its centre line. The exact % is on the battery page.
+void battDrawInline(int rx, int cy){
   if(battPercent < 0) return;
-  uint16_t col = battColor();
+  const int w = 24, h = 11, r = 5;
   bool chg = battIsChargingNow(), full = battIsFullNow();
-  const int w = 34, h = 15;                 // shell size
-  // Clear the whole glyph footprint first (bolt + shell + nub): the charge
-  // pulse travels over the EMPTY part of the interior, and on screens that
-  // redraw the footer without clearing it (uiFooter path) each tick was
-  // leaving the previous band behind - the "31|||" ghosts of 25 Sep 2026.
-  spr.fillRect(x - 14, y - 1, w + 18, h + 2, C_BG);
-  // Shell + positive-terminal nub; the shell itself lights up while charging.
-  spr.drawRoundRect(x, y, w, h, 3, C_DIM);
-  spr.fillRect(x + w, y + 4, 2, h - 8, C_DIM);
-  // Interior charge bar (dim, behind the text) so colour still reads level.
-  int fillW = ((w - 4) * battPercent) / 100;
-  if(fillW > 0) spr.fillRoundRect(x + 2, y + 2, fillW, h - 4, 2, blend565(col, C_BG, 90));
-  if(chg) drawChargeBolt(x - 8, y + h/2, 11, full ? C_EB_INK : C_EB_BRASS);
-  // Percentage, grey, centred both axes inside the shell. F_SMALL renders at
-  // ~10px tall, so a fixed offset centres it cleanly in the 15px shell.
-  char buf[8]; snprintf(buf, sizeof(buf), "%d", battPercent);   // number only; "%" is noise at this size
-  fSet(F_SMALL);
-  int tw = spr.textWidth(buf);
-  spr.setTextColor(C_FG);
-  spr.drawString(buf, x + (w - tw)/2, y + 2);
-  fEnd();
+  spr.fillRect(rx - w - 12, cy - 7, w + 14, h + 4, C_BG);   // pill + bolt footprint, both positions
+  int x = chg ? rx - w - 9 : rx - w, y = cy - h/2;
+  int pct = battPercent > 100 ? 100 : battPercent;
+  uint16_t fill = chg ? (full ? C_FOOT_INK : C_FOOT_CHG) : (pct < 15 ? C_RED : C_FOOT_INK);
+  spr.fillSmoothRoundRect(x, y, w, h, r, C_FOOT_TRACK, C_BG);
+  int fw = (w * pct + 50) / 100;
+  if(pct > 0 && fw < 2) fw = 2;                            // a sliver still shows at 1-4 %
+  if(fw > 0){
+    spr.setViewport(x, y, fw, h, false);                    // square cut at the level, like the Pixel
+    spr.fillSmoothRoundRect(x, y, w, h, r, fill, C_BG);
+    spr.resetViewport();
+  }
+  if(chg) drawChargeBolt(x + w + 5, cy, 11, full ? C_FOOT_INK : C_FOOT_CHG);
 }
 
 // ── Mode indicator icons (footer, left side) — baked 4-bit AA glyphs ────────
@@ -8408,7 +8427,7 @@ void drawModeWifi(int x, int y, int level, uint16_t col){
   int cx = x + FAN_FULL_W/2, cy = y + FAN_FULL_H/2;
   if(level < 1) level = 1; if(level > 4) level = 4;
   // Dim full-fan track underneath.
-  blitA4(FAN_FULL_A4, FAN_FULL_W, FAN_FULL_H, FAN_FULL_ROWBYTES, cx, cy, C_VDIM, C_BG);
+  blitA4(FAN_FULL_A4, FAN_FULL_W, FAN_FULL_H, FAN_FULL_ROWBYTES, cx, cy, C_FOOT_TRACK, C_BG);
   // Lit portion in colour on top.
   if(level >= 4)      blitA4(FAN_FULL_A4, FAN_FULL_W, FAN_FULL_H, FAN_FULL_ROWBYTES, cx, cy, col, C_BG);
   else if(level == 3) blitA4(FAN2_A4,     FAN2_W,     FAN2_H,     FAN2_ROWBYTES,     cx, cy, col, C_BG);
@@ -8439,7 +8458,7 @@ void drawModeBluetooth(int x, int y, uint16_t col){
 void drawModeAirgap(int x, int y, uint16_t col){
   (void)col;
   int cx = x + FAN_FULL_W/2, cy = y + FAN_FULL_H/2;
-  blitA4(FAN_FULL_A4, FAN_FULL_W, FAN_FULL_H, FAN_FULL_ROWBYTES, cx, cy, C_VDIM, C_BG);
+  blitA4(FAN_FULL_A4, FAN_FULL_W, FAN_FULL_H, FAN_FULL_ROWBYTES, cx, cy, C_FOOT_DIM, C_BG);
   // Thin (2px) red diagonal slash — clear but not heavy.
   spr.drawWideLine(x + 1, y + 1, x + FAN_FULL_W - 1, y + FAN_FULL_H - 1, 2, C_RED);
 }
@@ -8535,9 +8554,13 @@ void uiStatusBar(){
 // canonical footer; uiStatusBar() is retained only where the richer status
 // readout (IP/relay/NWC) is actually wanted.
 void uiFooter(){
-  const int footY = 220;
+  if(!g_footerHome) return;   // 16 Dec 2026: home grids only
+  // 16 Dec 2026: the icon and the battery share one centre line (y 224, 16 px
+  // under the grid's 208) and line up with the cards' outer edges (12, 228).
+  const int footY = 220;       // ARMED and Emberwill text keep their line
+  const int footCY = 224, glyphY = footCY - FAN_FULL_H/2;
   int rm = (effectiveMode == MODE_UNSET) ? deviceMode : effectiveMode;
-  uint16_t mcol = C_EB_BRASS;   // 5 Oct 2026: one accent; the glyph shape says which mode
+  uint16_t mcol = C_FOOT_INK;   // 16 Dec 2026: the footer is one grey; brass is for the selected card
   if(rm == MODE_NETWORK){
     // Map RSSI to a 1..4 signal level for the fan icon.
     int level = 1;
@@ -8545,13 +8568,19 @@ void uiFooter(){
       long r = WiFi.RSSI();
       level = (r >= -55) ? 4 : (r >= -67) ? 3 : (r >= -78) ? 2 : 1;
     }
-    drawModeWifi(12, footY, level, wifiConnected ? mcol : C_VDIM);
+    drawModeWifi(12, glyphY, level, wifiConnected ? mcol : C_FOOT_DIM);
   } else if(rm == MODE_HOTSPOT){
-    drawModeHotspot(12, footY, g_apParked ? C_VDIM : mcol);   // dim while idle-off has the AP parked
+    drawModeHotspot(12, glyphY, g_apParked ? C_FOOT_DIM : mcol);   // dim while idle-off has the AP parked
   } else if(g_nostrBtLife){
-    drawModeBluetooth(12, footY, blekPhoneLinked() ? mcol : C_VDIM);   // 9p: brass with the phone on, dim while it is away
+    spr.fillRect(12, glyphY, FAN_FULL_W, FAN_FULL_H, C_BG);
+    drawModeBluetooth(8, glyphY, blekPhoneLinked() ? mcol : C_FOOT_DIM);   // 9p: lit with the phone on, dim while it is away; x 8 puts the rune's left arm near the card edge
   } else {
-    drawModeAirgap(12, footY, mcol);
+    // 16 Dec 2026 (Josh): an air-gapped life (BITCOIN, or NOSTR offline) says
+    // so in words; the slashed fan read as "Wi-Fi broken".
+    spr.fillRect(12, glyphY, 90, FAN_FULL_H, C_BG);
+    fSet(F_BRAND_B12); spr.setTextColor(mcol);
+    int x = 12; for(const char* q = "AIR-GAPPED"; *q; q++){ char c[2] = {*q, 0}; spr.drawString(c, x, footCY - 6); x += spr.textWidth(c) + 1; }
+    fEnd();
   }
   // Which door this power-on life is in (5 Oct 2026): mono grey, after the
   // mode glyph. The cipher-hold scramble overdraws this strip and dispMenu
@@ -8565,7 +8594,7 @@ void uiFooter(){
 #ifdef FAVILLA_EMBERWILL
   emwFooter(footY);   // Emberwill: ember + ALIVE/SILENT + days to the window, only while the G0 holds a plan
 #endif
-  battDrawInline(190, footY);
+  battDrawInline(228, footCY);
 }
 void uiRule(int y, uint16_t col=C_VDIM){
   spr.drawFastHLine(0, y, 240, col ? col : C_BORDER);
@@ -9477,10 +9506,7 @@ void dispBoot(const char* subtitle="Starting up"){
   spr.drawString(subtitle, 18, 168);
   fEnd();
 
-  // Version, dim corner
-  fSet(F_SMALL); spr.setTextColor(C_VDIM);
-  fDrawRight(FAVILLA_BENCH_DROP, 234, 228);   // 7 Nov 2026 (Josh): the screens show the drop flashed (9f, ...), not "v21"
-  fEnd();
+  // 16 Dec 2026 (Josh): no drop in the corner; it is on Settings > Device > About.
 
   dispPush();
 }
@@ -9519,7 +9545,7 @@ void dispBoot(const char* subtitle="Starting up"){
 // KEY (Archivo 300 28 px, brass, tracked EB_KEY_TRACK px). Version in F_SMALL,
 // grey, centred at y=223.
 static const int EB_CELL = 24, EB_GAP = 6, EB_OX = 48, EB_OY = 30;
-static const int EB_WORDMARK_Y = 186, EB_VERSION_Y = 223;
+static const int EB_WORDMARK_Y = 186;
 static const int EB_WORD_GAP = 9;        // 0.32 em between FAVILLA and KEY
 static const int EB_KEY_TRACK = 5;       // 0.18 em letter-spacing on KEY
 // (Entropy Ember palette C_EB_* now lives with the other colour tokens near C_AMBER — 5 Oct 2026)
@@ -9729,8 +9755,9 @@ static void uiBrandLabel(const char* s, int cx, int y, uint16_t col){
 // Settings): black, hairline frame; the SELECTED tile carries its accent as
 // frame + a low-alpha wash + ink label, idle tiles grey. Returns the fill so
 // the caller can blend its icon against it; icon centre is (*icx,*icy).
+static inline uint16_t uiTileBg(uint16_t accent){ return g_uiTint ? ebMix(C_BG, accent, 28) : C_BG; }   // 16 Dec 2026: TILE TINT
 static uint16_t uiGridTile(int x, int y, int w, int h, bool sel, uint16_t accent, const char* label, int* icx, int* icy){
-  uint16_t bg = sel ? ebMix(C_BG, accent, 28) : C_BG;
+  uint16_t bg = sel ? uiTileBg(accent) : C_BG;
   spr.fillRoundRect(x, y, w, h, 8, bg);
   spr.drawRoundRect(x, y, w, h, 8, sel ? accent : C_EB_LINE);
   *icx = x + w/2; *icy = y + h/2 - 12;
@@ -9834,17 +9861,14 @@ static int ebDrawWordmark(int y, uint8_t alpha){
 // SELFTEST byte 26 (0 = an older G0 that does not say). A production KEY is
 // locked at RDP level 2 on the Forge; anything else is a development or audit unit.
 static uint8_t g_g0Rdp = 0;
-static const char* const DEV_UNIT_BANNER = "DEV UNIT: G0 UNLOCKED";
-static const char* const DEV_UNIT_BANNER_L1 = "DEV UNIT: G0 LEVEL 1";   // 11eu: the owner locked it at level 1 (Settings > Readout lock)
+// 16 Dec 2026: the red "DEV UNIT" banner left the splash and the Device header;
+// Settings > Device > About says it (0xAA unlocked, else level 1).
 static bool devUnitUnlocked(){ return g_g0Rdp != 0 && g_g0Rdp != 0xCC; }
-static const char* devUnitBanner(){ return g_g0Rdp == 0xAA ? DEV_UNIT_BANNER : DEV_UNIT_BANNER_L1; }
 static void ebWordmark(uint8_t alpha){
   if(alpha == 0) return;
   ebDrawWordmark(EB_WORDMARK_Y, alpha);
-  fSet(F_SMALL); spr.setTextColor(ebMix(C_BG, C_EB_GREY, alpha));
-  fDrawCentre(FAVILLA_BENCH_DROP, 120, EB_VERSION_Y);   // 7 Nov 2026 (Josh): the boot animation shows the drop flashed
-  if(devUnitUnlocked()){ spr.setTextColor(ebMix(C_BG, C_RED, alpha)); fDrawCentre(devUnitBanner(), 120, 8); }   // v19
-  fEnd();
+  // 16 Dec 2026 (Josh): the splash is the mark alone. The drop and the dev-unit
+  // warning moved to Settings > Device > About (dispAbout).
 }
 
 // Splash-fade lifecycle. bootSplashActive is set true by dispBootKeyAnimation()
@@ -9981,17 +10005,17 @@ void showModeSplash(int mode, const char* subtitle){
   spr.fillSprite(C_BG);
   uint16_t col=modeColor(mode);
   // Header with the mode's accent dot — no full-height left bar.
-  uiHeader("MODE", col);
+  uiNoHeader();   // 16 Dec 2026: the mode name is the hero; everything up 6 px
   // Mode name as the hero, centred and large in its colour.
   fSet(F_TITLE); spr.setTextColor(col);
-  fDrawCentre(modeName(mode), 120, 70); fEnd();
+  fDrawCentre(modeName(mode), 120, 64); fEnd();
   // One-line description.
   fSet(F_BODY); spr.setTextColor(C_MUTED);
-  fDrawCentre(modeDesc(mode), 120, 106); fEnd();
+  fDrawCentre(modeDesc(mode), 120, 100); fEnd();
   // Divider, then the status subtitle ("Starting...", etc.).
-  uiRule(140, C_VDIM);
+  uiRule(134, C_VDIM);
   fSet(F_BODY); spr.setTextColor(col);
-  fDrawCentre(subtitle, 120, 156); fEnd();
+  fDrawCentre(subtitle, 120, 150); fEnd();
   dispPush();
 }
 
@@ -10117,7 +10141,9 @@ int runDoorSelection(bool offerPasskey = true){
   clearButtonPending();
   auto draw=[&](){
     spr.fillSprite(C_BG);
-    uiHeader("SELECT MODE", C_CYAN);
+    // 16 Dec 2026 (Josh): no SELECT MODE header; the cards take the whole screen. Three high:
+    // 70 px cards, 6 px apart, centred (y = 9 / 85 / 161, bottom 231). Two high: 100 px, 8 apart
+    // (y = 16 / 124). Icons (44 px) and text stay centred on each card's middle.
     // 23 Sep 2026 (mockup A): the Nostr-menu card pattern — icon block on the
     // left at X+34, caps title, one-line description bright on BOTH cards.
     // Selection is carried by the border + title colour only; the unselected
@@ -10143,8 +10169,8 @@ int runDoorSelection(bool offerPasskey = true){
       }
     };
     const int VIS = NDOOR > 3 ? 3 : NDOOR;
-    const int X = 12, W = 216, H = (VIS == 3) ? 58 : 86;
-    const int Y0 = (VIS == 3) ? 40 : 44, PITCH = (VIS == 3) ? 64 : 96;
+    const int X = 12, W = 216, H = (VIS == 3) ? 70 : 100;
+    const int Y0 = (VIS == 3) ? 9 : 16, PITCH = (VIS == 3) ? 76 : 108;
     int off = 0; if(NDOOR > VIS){ off = sel - 1; if(off < 0) off = 0; if(off > NDOOR - VIS) off = NDOOR - VIS; }
     if(NDOOR > VIS){ const int TX = 235, TY = Y0 + 2, TH = VIS * PITCH - 10; const int thumb = TH * VIS / NDOOR; const int ty = TY + (TH - thumb) * off / (NDOOR - VIS);
       spr.drawFastVLine(TX, TY, TH, C_EB_LINE); spr.fillRect(TX - 1, ty, 3, thumb, C_EB_BRASS); }
@@ -10154,7 +10180,7 @@ int runDoorSelection(bool offerPasskey = true){
       bool active=(i==sel);
       const DD Di = dd(doors[i]);
       uint16_t col=Di.col;
-      uint16_t cardBg = active ? ebMix(C_BG, col, 28) : C_BG;
+      uint16_t cardBg = active ? uiTileBg(col) : C_BG;
       spr.fillRoundRect(X,y,W,H,8,cardBg);
       spr.drawRoundRect(X,y,W,H,8, active ? col : C_EB_LINE);
       int icx = X + 34, icy = y + H/2;
@@ -10266,7 +10292,7 @@ const char* settingsDescNet[]    = {"Saved networks, join or remove","Nostr rela
 #else
 const char* settingsDescNet[]    = {"Saved networks, join or remove","Nostr relays on or off","Auto, network, hotspot, offline"};
 #endif
-const char* settingsItemsDev[]   = {"Sleep now","Auto sleep","Hotspot idle","Feedback","Key clicks","Haptic cal","Haptic test","Brightness","QR brightness","WiFi power","Battery","Regulatory","UI"
+const char* settingsItemsDev[]   = {"Sleep now","Auto sleep","Hotspot idle","Feedback","Key clicks","Haptic cal","Haptic test","Brightness","QR brightness","WiFi power","Battery","Regulatory","UI","About"
 #ifdef FAVILLA_PK_RESTORABLE
   ,"Passkeys"
 #endif
@@ -10285,6 +10311,7 @@ const char* settingsItemsDev[]   = {"Sleep now","Auto sleep","Hotspot idle","Fee
 #ifdef FAVILLA_BENCH_PROBES
   ,"RCE sim"
   ,"RAM test"
+  ,"Seed card test"
 #endif
 #ifdef FAVILLA_EMBERWILL
   ,"Emberwill"
@@ -10297,7 +10324,7 @@ const char* settingsItemsDev[]   = {"Sleep now","Auto sleep","Hotspot idle","Fee
   ,"Flash mode"
 #endif
 };
-const char* settingsDescDev[]    = {"Put the device to sleep","Sleep after inactivity","Hotspot off after idle","Haptic and beep level","Haptic tick on press","Calibrate the motor","Try the effects","Screen backlight","QR glare level","Radio transmit power","Live draw and charge","RCM and FCC labels","Menu colours, light mode"
+const char* settingsDescDev[]    = {"Put the device to sleep","Sleep after inactivity","Hotspot off after idle","Haptic and beep level","Haptic tick on press","Calibrate the motor","Try the effects","Screen backlight","QR glare level","Radio transmit power","Live draw and charge","RCM and FCC labels","Menu colours, light mode","Firmware and unit"
 #ifdef FAVILLA_PK_RESTORABLE
   ,"No-username sign-ins"
 #endif
@@ -10316,6 +10343,7 @@ const char* settingsDescDev[]    = {"Put the device to sleep","Sleep after inact
 #ifdef FAVILLA_BENCH_PROBES
   ,"Hacked ESP32, bench only"
   ,"Boot scrub proof, bench only"
+  ,"Read written words, bench only"
 #endif
 #ifdef FAVILLA_EMBERWILL
   ,"BETA: plan status, Pulse now"
@@ -10335,7 +10363,7 @@ const char* settingsDescDev[]    = {"Put the device to sleep","Sleep after inact
 // item silently opened the wrong page. The enum tracks the same #ifdefs, and
 // the static_assert fails the build if the two ever disagree.
 enum {
-  DEVI_SLEEP = 0, DEVI_AUTOSLEEP, DEVI_APIDLE, DEVI_FEEDBACK, DEVI_KEYCLICK, DEVI_HAPTICCAL, DEVI_HAPTICTEST, DEVI_BRIGHT, DEVI_QRBRIGHT, DEVI_WIFIPWR, DEVI_BATTERY, DEVI_REGULATORY, DEVI_UI
+  DEVI_SLEEP = 0, DEVI_AUTOSLEEP, DEVI_APIDLE, DEVI_FEEDBACK, DEVI_KEYCLICK, DEVI_HAPTICCAL, DEVI_HAPTICTEST, DEVI_BRIGHT, DEVI_QRBRIGHT, DEVI_WIFIPWR, DEVI_BATTERY, DEVI_REGULATORY, DEVI_UI, DEVI_ABOUT
 #ifdef FAVILLA_PK_RESTORABLE
   , DEVI_PASSKEYS
 #endif
@@ -10354,6 +10382,7 @@ enum {
 #ifdef FAVILLA_BENCH_PROBES
   , DEVI_RCESIM
   , DEVI_RAMTEST
+  , DEVI_SEEDCARD
 #endif
 #ifdef FAVILLA_EMBERWILL
   , DEVI_EMBER
@@ -11349,8 +11378,7 @@ static void dispCardList(const char* title, const char* const* names, const char
                          int count, int sel, uint16_t accent, bool upper = true,
                          int checkIdx = -1, int dangerIdx = -1){
   spr.fillSprite(C_BG);
-  if(devUnitUnlocked() && !strcmp(title, "Device")) uiTrackLabel(devUnitBanner(), 120, 14, C_RED, uiTrackWidth(devUnitBanner(), 3) <= 228 ? 3 : 1);   // v19: Settings > Device
-  else { char up[28]; uiTrackLabel(uiUpper(title, up, sizeof up), 120, 14, C_EB_BRASS); }   // 11cy: centred, no ember
+  { char up[28]; uiTrackLabel(uiUpper(title, up, sizeof up), 120, 14, C_EB_BRASS); }   // 16 Dec 2026: the dev-unit warning is on About   // 11cy: centred, no ember
   static const void* lastKey = nullptr; static int off = 0;
   if(lastKey != (const void*)title){ lastKey = (const void*)title; off = 0; }
   // 11cy: plain rows (uiRows) instead of cards; 11go: uiRows puts the names in caps
@@ -11544,11 +11572,9 @@ bool runWifiNetworksMenu(){
     }
 
     spr.fillSprite(C_BG);
-    uiHeader("DELETED", C_RED);
-    fSet(F_BODY); spr.setTextColor(C_DIM);
-    char buf[80]; snprintf(buf, 80, "%s removed", delName);
-    fDrawCentre(buf, 120, 110);
-    fEnd();
+    uiNoHeader();   // 16 Dec 2026: the words say it
+    fSet(F_HEAD); spr.setTextColor(C_EB_INK); fDrawCentre("Network removed", 120, 96); fEnd();
+    fSet(F_BODY); spr.setTextColor(C_DIM); fDrawCentre(delName, 120, 122); fEnd();
     uiFooter();
     dispPush();
     buzzerOK();
@@ -11636,9 +11662,9 @@ bool runWifiNetworksMenu(){
           wifiClearCredentials();
           LOG_NET("[WiFi] forgot all %d saved networks\n", n);
           spr.fillSprite(C_BG);
-          uiHeader("FORGOTTEN", C_RED);
-          fSet(F_BODY); spr.setTextColor(C_DIM);
-          fDrawCentre("All networks removed", 120, 110);
+          uiNoHeader();   // 16 Dec 2026: the words say it
+          fSet(F_HEAD); spr.setTextColor(C_EB_INK);
+          fDrawCentre("All networks removed", 120, 108);
           fEnd(); uiFooter(); dispPush();
           buzzerOK(); delay(900);
           WiFi.setAutoReconnect(true);
@@ -12065,20 +12091,21 @@ void runFeedbackMenu() {
 // preview of the grid style under them.
 static void dispUiColour(int sel){
   spr.fillSprite(C_BG);
-  uiHeader("UI", C_EB_BRASS);
-  static const char* const nm[3] = { "BRASS", "COLOUR", "LIGHT MODE" };
-  static const char* const ds[3] = { "Every menu in Favilla brass", "Each tile in its own colour", "Dark text on a light screen" };
-  for(int i = 0; i < 3; i++){
-    const int y = 44 + i * 48;
-    uiListCard(12, y, 216, 44, i == sel, C_EB_BRASS, nm[i], ds[i], 24);
-    if(i < 2 ? i == (int)g_uiColour : g_uiLight != 0) fbkDrawCheck(210, y + 22, i == sel ? C_EB_BRASS : C_EB_GREY);
+  uiHeader("APPEARANCE", C_EB_BRASS);   // 16 Dec 2026: was "UI"
+  static const char* const nm[4] = { "BRASS", "COLOUR", "TILE TINT", "LIGHT MODE" };
+  static const char* const ds[4] = { "Every menu in Favilla brass", "Each tile in its own colour", "The chosen tile washed in colour", "Dark text on a light screen" };
+  for(int i = 0; i < 4; i++){   // 16 Dec 2026: four rows (TILE TINT), 42 apart
+    const int y = 36 + i * 42;
+    uiListCard(12, y, 216, 40, i == sel, C_EB_BRASS, nm[i], ds[i], 24);
+    const bool on = i < 2 ? i == (int)g_uiColour : i == 2 ? g_uiTint != 0 : g_uiLight != 0;
+    if(on) fbkDrawCheck(210, y + 20, i == sel ? C_EB_BRASS : C_EB_GREY);
   }
   // A small preview of the four main menu colours in the picked style.
   { const uint16_t own[4] = { C_GREEN, C_PURPLE, C_EB_BRASS, C_BLUE };
     const int style = sel < 2 ? sel : g_uiColour;
     for(int k = 0; k < 4; k++){
       const uint16_t c = style == 1 ? own[k] : C_EB_BRASS;
-      spr.drawRoundRect(72 + k * 26, 200, 20, 20, 4, c); spr.fillRoundRect(75 + k * 26, 203, 14, 14, 3, ebMix(C_BG, c, 60)); } }
+      spr.drawRoundRect(72 + k * 26, 210, 20, 20, 4, c); if(g_uiTint) spr.fillRoundRect(75 + k * 26, 213, 14, 14, 3, ebMix(C_BG, c, 60)); } }
   dispPush();
 }
 void runUiColourMenu(){
@@ -12087,11 +12114,12 @@ void runUiColourMenu(){
   while(true){
     btn1.poll(); btn2.poll(); btn3.poll(); btn4.poll();
     tickStatusBarInMenu(false);
-    if(btn1.isPressed()){ sel = (sel + 1) % 3; dispUiColour(sel); }
-    if(btn3.isPressed()){ sel = (sel + 2) % 3; dispUiColour(sel); }
+    if(btn1.isPressed()){ sel = (sel + 1) % 4; dispUiColour(sel); }
+    if(btn3.isPressed()){ sel = (sel + 3) % 4; dispUiColour(sel); }
     if(btn4.isPressed()) return;
     if(btn2.isPressed()){
-      if(sel == 2){ g_uiLight = g_uiLight ? 0 : 1; uiLightSave(); uiLightApply(); }   // 11hu: at once, the page is the preview
+      if(sel == 2){ g_uiTint = g_uiTint ? 0 : 1; uiColourSave(); }   // 16 Dec 2026
+      else if(sel == 3){ g_uiLight = g_uiLight ? 0 : 1; uiLightSave(); uiLightApply(); }   // 11hu: at once, the page is the preview
       else if(g_uiColour != (uint8_t)sel){ g_uiColour = (uint8_t)sel; uiColourSave(); }
       dispUiColour(sel); buzzerOK();
     }
@@ -12801,7 +12829,7 @@ static void rfBuildFrame(){
   }
   rfFrameLen = n;
 }
-// 11hh (lab, 30 Nov 2026): Parvin's Ch6 scan showed bursts around 2412 MHz
+// 11hh (lab, 30 Nov 2026): the lab's Ch6 scan showed bursts around 2412 MHz
 // (channel 1's centre), not a solid block at 2437. The set result was never
 // checked, so a refused set left the radio on channel 1 unseen. Now the set is
 // checked and read back; the page and the log show the channel the radio reports.
@@ -13435,6 +13463,45 @@ static void regDraw(int page){
   uiCornerAnswers("BACK", "MORE");
   dispPush();
 }
+// ── About (16 Dec 2026, Josh): what used to sit on the splash ──────────────
+// The drop flashed, the version, the app build, the signer's version and
+// whether this is a production KEY. A development or audit unit (the G0's
+// readout lock is not RDP level 2) says so in red, as the splash used to.
+static void dispAbout(){
+  spr.fillSprite(C_BG);
+  uiHeader("ABOUT", C_EB_BRASS);
+  char a[24];
+  int y = 44; const int P = 24;
+  battPgRow(y, "Firmware", FAVILLA_BENCH_DROP); y += P;
+  battPgRow(y, "Version", FAVILLA_FW_VERSION); y += P;
+  { const esp_app_desc_t* d = esp_app_get_description();
+    for (int i = 0; i < 4; i++) snprintf(a + 2*i, 3, "%02x", d->app_elf_sha256[i]);
+    battPgRow(y, "Build", a); y += P; }
+  { uint8_t v = g0_selftest_ver();
+    if(v) snprintf(a, sizeof a, "v%u", (unsigned)v); else strlcpy(a, "not read", sizeof a);
+    battPgRow(y, "Signer", a, v ? C_FG : C_MUTED); y += P; }
+  if(g_g0Rdp == 0)        battPgRow(y, "Unit", "not reported", C_MUTED);
+  else if(g_g0Rdp == 0xCC) battPgRow(y, "Unit", "Production");
+  else                    battPgRow(y, "Unit", "DEV UNIT", C_RED);
+  y += P;
+  if(devUnitUnlocked()){
+    fSet(F_SMALL); spr.setTextColor(C_RED);
+    fDrawCentre(g_g0Rdp == 0xAA ? "The signer chip is not read-locked." : "The signer chip is locked at level 1.", 120, y + 6);
+    fDrawCentre("For development and audit only.", 120, y + 22);
+    fEnd();
+  }
+  uiCornerAnswers("BACK", "");
+  dispPush();
+}
+void runAbout(){
+  dispAbout();
+  clearButtonPending();
+  while(true){
+    btn1.poll(); btn2.poll(); btn3.poll(); btn4.poll();
+    esp_task_wdt_reset(); delay(10);
+    if(btn4.isPressed() || btn2.isPressed()) return;
+  }
+}
 void runRegulatory(){
   int page = 0;
   regDraw(page);
@@ -13521,6 +13588,11 @@ void runDeviceMenu(){
           drainButtonsAfterTransition();
           dispCardList("Device", settingsItemsDev, settingsDescDev, sz, idx, C_EB_BRASS);
           break;
+        case DEVI_ABOUT:   // 16 Dec 2026: firmware, signer and unit type (was on the splash)
+          runAbout();
+          drainButtonsAfterTransition();
+          dispCardList("Device", settingsItemsDev, settingsDescDev, sz, idx, C_EB_BRASS);
+          break;
         case DEVI_REGULATORY: // 11gc: the electronic label (RCM, FCC)
           runRegulatory();
           drainButtonsAfterTransition();
@@ -13575,6 +13647,11 @@ void runDeviceMenu(){
           break;
         case DEVI_RAMTEST: // 19 Oct 2026: canary across a soft restart (boot scrub proof)
           runRamTest();
+          drainButtonsAfterTransition();
+          dispCardList("Device", settingsItemsDev, settingsDescDev, sz, idx, C_EB_BRASS);
+          break;
+        case DEVI_SEEDCARD: // 18 Dec 2026: read hand-printed seed words with the camera (seed_card_test.h)
+          runSeedCardTest();
           drainButtonsAfterTransition();
           dispCardList("Device", settingsItemsDev, settingsDescDev, sz, idx, C_EB_BRASS);
           break;
@@ -14016,6 +14093,7 @@ void dispSettingsGrid(int sel){
     }
   }
 
+  g_footerHome = true;   // 16 Dec 2026: a home grid
   uiFooter();
   dispPush();
 }
@@ -14281,6 +14359,7 @@ void dispMenu(){
   }
 
   // ── Slim footer: mode glyph (left) + battery (right) ───────────────────────
+  g_footerHome = true;   // 16 Dec 2026: a home grid
   uiFooter();
 
   dispPush();
@@ -15499,11 +15578,14 @@ static const char* g_ufLabel        = "Nostr PIN";
 static int         g_ufLen          = -1;          // -1 = pinTargetLen
 static const char* g_ufWorkingText  = "UNLOCKING";
 static const char* g_ufDoneText     = "UNLOCKED";
-static bool        g_ufAttemptsLine = true;        // Nostr shows "N attempts left"; the SE counts BTC
+static bool        g_ufAttemptsLine = true;        // "N attempts left" under WRONG PIN
+static const int*  g_ufFails        = &pinFailCount;   // whose count it shows (issue #139: every door has one)
 static uint8_t     g_ufAlpha        = 255;         // whole-screen fade for the exit dissolve
 void pinAnimSetup(const char* label, int len, const char* working, const char* done, bool attemptsLine){
-  g_ufLabel = label; g_ufLen = len; g_ufWorkingText = working; g_ufDoneText = done; g_ufAttemptsLine = attemptsLine;
+  g_ufLabel = label; g_ufLen = len; g_ufWorkingText = working; g_ufDoneText = done; g_ufAttemptsLine = attemptsLine; g_ufFails = &pinFailCount;
 }
+// A wrong PIN at the BITCOIN or VAULT door: the line shows that door's own count.
+static void pinAnimTriesOf(const DoorPinGuard& g){ g_ufAttemptsLine = true; g_ufFails = &g.fails; }
 static void ufDrawChrome(uint16_t accent){
   // Same chrome as the entry screen, all positions filled (PIN complete).
   pinDrawChrome(g_ufLabel, accent, g_ufLen < 0 ? pinTargetLen : g_ufLen, -1, g_ufLen);
@@ -15620,7 +15702,7 @@ static void dispUnlockFailFrame(const char* label, int xoff){
   // Remaining-attempts line — shown from the first failure. Escalates to a
   // brighter/heavier read in the last 3 (the danger zone before the SE wipe).
   if(!g_ufAttemptsLine){ dispPush(); return; }
-  int remain = PIN_SEND_MAX - pinFailCount;
+  int remain = PIN_SEND_MAX - *g_ufFails;
   if(remain < 0) remain = 0;
   char ra[28];
   if(remain == 1) snprintf(ra, sizeof(ra), "1 ATTEMPT LEFT");
@@ -15743,6 +15825,28 @@ void dispLockoutWait(){
   // Lockout elapsed — clear the remaining (count stays) so the next try is live.
   pinLockoutActive = false; pinLockoutSecs = 0; pinSaveFailState();
 }
+// After a refusal: is the PIN locked in the chip itself (as the NOSTR screen
+// checks)? 0xE2 = the G0's own ten tries, 0xE4 = a wallet from before the PIN
+// mods, 6986 at CreateSession = the SE's.
+static bool doorPinClosedInChip(){ const int rc = favilla::g_pinkey_last_rc; return rc == 0xE2 || rc == 0xE4 || (rc == 0 && favilla::se_pin_object_locked()); }
+// The same for the BITCOIN and VAULT doors (issue #139): PIN LOCKED when the
+// tries are used up (never returns), else the same countdown screen until the
+// wait is over. Called before a PIN pad goes up. tick: what the life must keep
+// running meanwhile (VAULT: the app link and the radio check).
+static void doorPinHold(DoorPinGuard& g, const char* label, void (*tick)() = nullptr){
+  if(g.spent()){ LOG_BOOT("[PIN] %s: %d wrong in a row - PIN LOCKED\n", label, g.fails); dispPinBudgetSpentForever(); }   // never returns
+  if(!g.left()){ if(g.waitS){ g.waitS = 0; g.save(); } return; }
+  LOG_BOOT("[PIN] %s: %d of %d used, %lu s to wait\n", label, g.fails, PIN_SEND_MAX, (unsigned long)g.left());
+  pinAnimSetup(label, PIN_NEW_LEN, "", "", false);
+  uint32_t lastSave = millis(), remain;
+  while((remain = g.left()) > 0){
+    dispLockoutFrame(remain);
+    if(millis() - lastSave >= 10000UL){ g.keepLeft(); lastSave = millis(); }
+    for(int i = 0; i < 25; i++){ esp_task_wdt_reset(); if(tick) tick(); delay(10); }
+  }
+  g.waitS = 0; g.save();   // the count stays; the next try is live
+  clearButtonPending();
+}
 
 void dispWaiting(){
   spr.fillSprite(C_BG);
@@ -15826,7 +15930,7 @@ static void bunkerFooter(){
     spr.drawString(bunkerActive ? "NO SIGNATURES YET" : "", 12, footY + 3);
   }
   fEnd();
-  battDrawInline(190, footY);
+  battDrawInline(228, 224);
 }
 void dispBunkerStatus(){
   spr.fillSprite(C_BG);
@@ -16759,7 +16863,7 @@ static int bunkerFavillaChooser(){
   int sel = 0;
   auto draw = [&](){
     spr.fillSprite(C_BG);
-    uiHeader("Favilla", C_EB_BRASS);
+    uiHeader("BUNKER", C_EB_BRASS);   // 16 Dec 2026: was "Favilla", which named nothing
     int yStart = HEADER_H + 10, rowH = 38;
     for(int i=0;i<N;i++){
       int y = yStart + i*rowH;
@@ -17030,9 +17134,9 @@ bool showSingleBunkerQr(int which){
       bpRotateMaster(fresh);                    // kills master+slaves, mints new master token
       bpDumpState("after rotate");
       dispError("");                            // brief clear
-      spr.fillSprite(C_BG); uiHeader("ROTATED", C_GREEN);
-      fSet(F_BODY); spr.setTextColor(C_FG); fDrawCentre("New master minted", 120, 100); fEnd();
-      fSet(F_BODY); spr.setTextColor(C_MUTED); fDrawCentre("Scan to re-pair", 120, 130); fEnd();
+      spr.fillSprite(C_BG); uiNoHeader();   // 16 Dec 2026: the words say it
+      fSet(F_HEAD); spr.setTextColor(C_EB_INK); fDrawCentre("New master minted", 120, 96); fEnd();
+      fSet(F_BODY); spr.setTextColor(C_MUTED); fDrawCentre("Scan to re-pair", 120, 124); fEnd();
       dispPush(); delay(900);
       // fall through to show the new master QR
     }
@@ -17040,11 +17144,11 @@ bool showSingleBunkerQr(int which){
     LOG_BOOT("[ROTATE] QR URI to display: %s\n", uri.c_str());
     if(uri.indexOf("MASTER_PAIRED") >= 0){
       // Master already paired and not rotating — nothing to bootstrap.
-      spr.fillSprite(C_BG); uiHeader("Favilla", C_EB_INK);
-      fSet(F_BODY); spr.setTextColor(C_FG); fDrawCentre("Master already paired", 120, 88); fEnd();
+      spr.fillSprite(C_BG); uiNoHeader();   // 16 Dec 2026: the words say it
+      fSet(F_HEAD); spr.setTextColor(C_EB_INK); fDrawCentre("Master already paired", 120, 82); fEnd();
       fSet(F_BODY); spr.setTextColor(C_MUTED);
-      fDrawCentre("Use Rotate to issue a", 120, 124);
-      fDrawCentre("fresh master pairing QR.", 120, 142); fEnd();
+      fDrawCentre("Use Rotate to issue a", 120, 118);
+      fDrawCentre("fresh master pairing QR.", 120, 136); fEnd();
       dispPush();
       drainButtonsAfterTransition();
       while(true){
@@ -17836,6 +17940,11 @@ static void camBusRefresh(){
 // is not delivering clean frames on this module. OFF by default; kept for a
 // future bench session with the preview watched.
 static bool g_camScanZoom = false;
+// 18 Dec 2026: the frame size a cold init and a resume ask for. QVGA always,
+// except while the bench seed card test is open (one still picture, so the
+// frame rate that ruled VGA out for QR scanning does not matter): it releases
+// the driver, starts it at VGA, and puts QVGA back when it closes.
+static framesize_t g_camFrameSize = FRAMESIZE_QVGA;
 static bool g_camScanZoomApplied = false;   // per camera session; reset in cameraStop
 static void camApplyScanZoom(sensor_t* s){
   if(!s) return;
@@ -17896,7 +18005,11 @@ static void camApplySensorTuning(sensor_t* s){
   // full rate. OV2640 REG32 (0x32, SENSOR bank) bits [7:6] = PCLK divider:
   // 00=/1, 10=/2, 11=/4. Lower bits are HSYNC config → read-modify-write.
   #if CAM_PCLK_DIV2
-  if(s->set_reg && s->get_reg){
+  // 18 Dec 2026: only at QVGA. The driver's own VGA setting is /1 (REG32 0x09);
+  // forced to /2 at VGA no picture arrived at all (seed card test, bench).
+  if(g_camFrameSize != FRAMESIZE_QVGA){
+    LOG_CAM("[CAM] PCLK /2: left at the driver's setting (VGA)\n");
+  } else if(s->set_reg && s->get_reg){
     delay(5);
     s->set_reg(s, 0xFF, 0xFF, 0x01);          // ensure SENSOR bank
     delay(2);
@@ -17920,8 +18033,8 @@ static void camApplySensorTuning(sensor_t* s){
 // the scan task has its own retries. Each discarded fb MUST be returned or
 // fb_count=1 starves immediately.
 static bool camWarmup(){
-  const size_t want = 320u*240u;       // QVGA grayscale full frame
-  for(int i=0;i<20;i++){                // up to ~20 frames / ~600ms
+  const size_t want = g_camFrameSize == FRAMESIZE_VGA ? 640u*480u : 320u*240u;   // grayscale full frame (VGA only in the seed card test)
+  for(int i=0;i<(g_camFrameSize == FRAMESIZE_VGA ? 3 : 20);i++){   // up to ~20 frames / ~600ms (3 at VGA: a missing frame waits 4 s each)
     camera_fb_t* wf=esp_camera_fb_get();
     if(wf){
       bool full=(wf->len==want);
@@ -17989,7 +18102,7 @@ static bool cameraResumeHW(){
   }
   s->reset(s);
   if(s->set_pixformat) s->set_pixformat(s, PIXFORMAT_GRAYSCALE);
-  if(s->set_framesize) s->set_framesize(s, FRAMESIZE_QVGA);
+  if(s->set_framesize) s->set_framesize(s, g_camFrameSize);
   camApplySensorTuning(s);
   camSuspended = false;
   camWarmup();
@@ -18380,7 +18493,7 @@ static void cameraStartInner(){
     // VGA was tried here to get more px/module for dense QRs — but on this OV2640
     // + DVP timing it made decoding WORSE (torn/dropped frames at the larger frame
     // size, lower effective frame rate on animated QRs). Reverted to QVGA baseline.
-    framesize_t scanSize = FRAMESIZE_QVGA; const char* scanSizeName = "QVGA"; size_t ramGuard = CAM_CONTIG_NEED;   // 11c
+    framesize_t scanSize = g_camFrameSize; const char* scanSizeName = g_camFrameSize == FRAMESIZE_QVGA ? "QVGA" : "VGA (seed card test)"; size_t ramGuard = CAM_CONTIG_NEED;   // 11c; 18 Dec: g_camFrameSize
     LOG_CAM("[CAM] fb_count=%d size=%s (contig internal=%u)\n",
       fbCount, scanSizeName, (unsigned)contigNow);
     camera_config_t cfg=makeCamCfg(PIXFORMAT_GRAYSCALE,scanSize,10,fbCount);
@@ -18429,7 +18542,7 @@ static void cameraStartInner(){
         largestInternal, (unsigned)ramGuard, scanSizeName);
       // VGA was requested but the heap shrank between the check and here — retry
       // once at QVGA rather than failing the scan outright.
-      if(scanSize==FRAMESIZE_VGA && largestInternal >= 40000){
+      if(false && scanSize==FRAMESIZE_VGA && largestInternal >= 40000){   // 18 Dec: off, the seed card test needs VGA or nothing
         LOG_CAM("[CAM] falling back VGA->QVGA\n");
         scanSize=FRAMESIZE_QVGA; scanSizeName="QVGA"; ramGuard=40000;
         cfg=makeCamCfg(PIXFORMAT_GRAYSCALE,scanSize,10,fbCount);
@@ -19148,7 +19261,7 @@ bool enterOneWord(int word_num, int total_words, char* word_out){
 #include "passphrase.h"
 
 // 29 Oct 2026 (board N2): onboarding asks "24 words / 12 words / seed QR /
-// nsec" in ONE list and presets the method here (0 words, 1 seed QR, 2 nsec),
+// nsec" in ONE list and presets the method here (0 words, 1 seed QR, 2 nsec, 3 seed card),
 // so the restore flow skips its own method screen. -1 = ask (other callers).
 static int g_restoreMethodPreset = -1;
 
@@ -19232,6 +19345,7 @@ bool runRestoreFlow(int word_count, uint8_t* priv_out, uint8_t* pub_out){
   }
   bool useQR   = (m==1);
   bool useNsec = (m==2);
+  const bool useCard = (m==3);   // 22 Dec 2026: read from a hand-printed card by the camera
   // Flush any queued press before the next screen takes input.
   clearButtonPending();
 
@@ -19380,8 +19494,8 @@ bool runRestoreFlow(int word_count, uint8_t* priv_out, uint8_t* pub_out){
     uiHeader("SCAN SEED QR",C_EB_BRASS);
     fSet(F_BODY); spr.setTextColor(C_DIM);
     fDrawCentre("Scan your seed phrase QR",120,80); fEnd();
-    fSet(F_BODY); spr.setTextColor(C_VDIM); fDrawCentre("BACK  cancel",120,200); fEnd();
-    uiFooter(); dispPush(); delay(800);
+    uiCornerAnswers("BACK", "");   // 16 Dec 2026: the corner word, as on the other pages
+    dispPush(); delay(800);
     // V22.x: same entry sequence as the nsec path above — pwrBoost is the fix
     // for the frozen-preview symptom (80MHz cut the scan+preview rate to ~1/3).
     pwrBoost();
@@ -19426,7 +19540,8 @@ bool runRestoreFlow(int word_count, uint8_t* priv_out, uint8_t* pub_out){
     // mid-entry with words[] partially filled (SEC_1 finding 6).
     struct WordsWipe { void* w; size_t n; ~WordsWipe(){ mbedtls_platform_zeroize(w,n); } }
       _wordsWipe{ words, sizeof(words) };
-    for(int w=0;w<word_count;w++){
+    if(useCard){ if(!scRestoreFromCard(word_count, words)) return false; }
+    else for(int w=0;w<word_count;w++){
       if(!enterOneWord(w+1,word_count,words[w])){
         if(w>0){ w-=2; continue; }
         return false;
@@ -19775,23 +19890,25 @@ void runOnboarding(){
     // cards show at a time; NSEC is one press below. Cursor starts on 24.
     int rwc = 24;
     { int rsel = 0; bool rdone = false, rback = false;
-      static const char* rN[4] = {"24 WORDS", "12 WORDS", "SEED QR", "NSEC"};
-      static const char* rD[4] = {"Type them in", "Type them in", "Scan a backup QR", "Nostr key only"};
+      // 22 Dec 2026: SEED CARD, the words printed by hand on the card, read by the camera.
+      const int RN = 5;
+      static const char* rN[RN] = {"24 WORDS", "12 WORDS", "SEED CARD", "SEED QR", "NSEC"};
+      static const char* rD[RN] = {"Type them in", "Type them in", "Scan your written words", "Scan a backup QR", "Nostr key only"};
       while(!rdone && !rback){
         spr.fillSprite(C_BG);
         uiTrackLabel("RESTORE", 120, 14, C_EB_GREY);
-        int top = (rsel == 3) ? 1 : 0;   // scroll the window by one for NSEC
+        int top = rsel < 3 ? 0 : rsel - 2;   // three show at a time
         for(int k = 0; k < 3; k++){
           int i = top + k;
-          void (*ic)(int,int,uint16_t,uint16_t) = (i < 2) ? ppIconWords : (i == 2 ? ppIconQr : ppIconKey);
+          void (*ic)(int,int,uint16_t,uint16_t) = (i < 3) ? ppIconWords : (i == 3 ? ppIconQr : ppIconKey);
           ppCard(40 + k * 60, 54, rN[i], rD[i], rsel == i, C_EB_BRASS, ic);
         }
-        if(top == 0){ fSet(F_SMALL); spr.setTextColor(C_EB_GREY); fDrawCentre("1 more below: NSEC", 120, 222); }
+        if(top < 2){ fSet(F_SMALL); spr.setTextColor(C_EB_GREY); fDrawCentre(top == 0 ? "2 more below" : "1 more below", 120, 222); }
         dispPush();
         while(true){
           btn1.poll(); btn2.poll(); btn3.poll(); btn4.poll();
-          if(btn1.isPressed()){ rsel = (rsel + 1) % 4; break; }
-          if(btn3.isPressed()){ rsel = (rsel + 3) % 4; break; }
+          if(btn1.isPressed()){ rsel = (rsel + 1) % RN; break; }
+          if(btn3.isPressed()){ rsel = (rsel + RN - 1) % RN; break; }
           if(btn2.isPressed()){ rdone = true; break; }
           if(btn4.isPressed()){ rback = true; break; }   // BACK → top-level choice
           esp_task_wdt_reset(); delay(10);
@@ -19800,7 +19917,27 @@ void runOnboarding(){
       }
       if(rback) continue;
       rwc = (rsel == 1) ? 12 : 24;
-      g_restoreMethodPreset = (rsel <= 1) ? 0 : (rsel == 2 ? 1 : 2);
+      g_restoreMethodPreset = (rsel <= 1) ? 0 : (rsel == 2 ? 3 : rsel == 3 ? 1 : 2);
+      if(rsel == 2){   // the card: how many words are on it
+        int c = 0; bool go = false, no = false;
+        while(!go && !no){
+          spr.fillSprite(C_BG);
+          uiTrackLabel("SEED CARD", 120, 14, C_EB_GREY);
+          ppCard(60,  62, "24 WORDS", "Two cards, four sides", c == 0, C_EB_BRASS, ppIconWords);
+          ppCard(130, 62, "12 WORDS", "One card, two sides",   c == 1, C_EB_BRASS, ppIconWords);
+          dispPush();
+          while(true){
+            btn1.poll(); btn2.poll(); btn3.poll(); btn4.poll();
+            if(btn1.isPressed() || btn3.isPressed()){ c ^= 1; break; }
+            if(btn2.isPressed()){ go = true; break; }
+            if(btn4.isPressed()){ no = true; break; }
+            esp_task_wdt_reset(); delay(10);
+          }
+          delay(200);
+        }
+        if(no){ g_restoreMethodPreset = -1; continue; }
+        rwc = c == 1 ? 12 : 24;
+      }
     }
     uint8_t rpriv[32]={0},rpub[32]={0};
     if(runRestoreFlow(rwc,rpriv,rpub)){
@@ -20459,6 +20596,7 @@ void wipeWalletLinkedState(){
 #ifdef FAVILLA_PASSKEY_DOOR
   pkFailsClear();   // 30 Oct 2026: the passkey PIN's count goes with the wallet
 #endif
+  g_btcPins.forget();   // issue #139: and the BTC PIN's, now that it carries a wait
   forgetLinkedDevices();
   { Preferences p; if(p.begin("coinmem", false, NVSPART_SEC)){ p.clear(); p.end(); } }   // 23 Nov 2026 (#57): coin memory goes with the wallet
   favilla::mode_btc_value_erase();
@@ -24967,6 +25105,7 @@ void goSleep(bool alreadyDimmed){
   // se_init() re-runs regardless, so no wake call is needed.
   // Deep Power-down (<5uA) needs the ENA pad + Vin/Vout wiring — V2 board item.
   favilla::se_pin_session_close();
+  favilla::se_pin_forget_all();   // PIN mods (15 Dec 2026): the G0 forgets the door secrets before deep sleep (its SLEEP keeps them, for the screen dim)
   // ORDER MATTERS (18 Sep 2026): the G0 must be put to sleep BEFORE the SE is
   // powered down. The SE051's T=1 power-down mode exits on ANY I2C bus
   // activity (that is how the next command wakes it), so a g0_sleep() write
@@ -25879,6 +26018,14 @@ void runStateMachine(){
                 if(obOk && !favilla::se_provision_recovery_auth()){
                   LOG_BOOT("[onboard] WARN: recovery auth object failed\n"); obOk=false;   // v4.1: must precede every policied object
                 }
+                // PIN mods (13 Dec 2026, #128): S, then the G0's keys, BEFORE the PIN
+                // objects - the SE holds the G0's stand-ins, made from K_G0.
+                if(obOk && !favilla::mode_btc_secret_begin()){
+                  LOG_BOOT("[onboard] WARN: BTC secret generation failed\n"); obOk=false;
+                }
+                if(obOk && !favilla::se_g0_deliver_keys()){
+                  LOG_BOOT("[onboard] WARN: G0 keys not delivered\n"); obOk=false;
+                }
                 if(!obOk) restoreWhy = favilla::se_generations_full() ? "All 63 setup slots are used." : "An old wallet is still on it.";
                 if(obOk && !favilla::se_pin_provision_obj(favilla::SE_OBJ_PIN_DAILY,(const uint8_t*)dailyPinBuf,PIN_NEW_LEN)){
                   LOG_BOOT("[onboard] WARN: SE daily PIN provision failed\n"); obOk=false;
@@ -25894,6 +26041,7 @@ void runStateMachine(){
                 }
                 if(obOk) pkFailsClear();
 #endif
+                if(obOk) g_btcPins.forget();   // a new BTC PIN starts with no wrong tries
                 // Spend session: only MODE_PCR needs to exist before the seed key
                 // policy references it (only if a seed exists).
                 if(obOk && pendingRestoreSeedValid){
@@ -25901,6 +26049,12 @@ void runStateMachine(){
                     LOG_BOOT("[onboard] WARN: SE spend session failed\n"); obOk=false;
                   } else if(!favilla::mode_pcr_ensure_exists()){   // two-door: PCR must exist for the key policy
                     LOG_BOOT("[onboard] WARN: MODE_PCR create failed\n"); obOk=false;
+                  }
+                  // 17 Dec 2026 (#87): the latest-copy table, in this fresh generation,
+                  // before anything else can plant an object at its id.
+                  // Not fatal: without it the KEY works as before (copies untracked).
+                  if(obOk && !favilla::se_fresh_create("onboarding")){
+                    LOG_BOOT("[onboard] WARN: latest-copy table create failed (continuing: copies not tracked)\n");
                   }
                   favilla::se_pin_session_close();   // close spend session
                 }
@@ -25911,11 +26065,8 @@ void runStateMachine(){
                   if(!favilla::se_pin_session_open_obj(favilla::SE_OBJ_PIN_DAILY,dailyPinBuf)){
                     LOG_BOOT("[onboard] WARN: SE daily session failed\n"); obOk=false;
                   } else {
-                    // 16 Sep 2026: generate the G0's BTC-door secret S FIRST — the seed
-                    // wrap key's DEC gate below embeds SHA256(NEUTRAL || S).
-                    if(obOk && !favilla::mode_btc_secret_begin()){
-                      LOG_BOOT("[onboard] WARN: BTC secret generation failed\n"); obOk=false;
-                    }
+                    // PIN mods: S was generated and delivered with the G0's keys
+                    // before the PIN objects (above); not again here.
                     // Isolated signer FIRST (its auth object is referenced by the
                     // seed key (v3), daily key + scalar policies, seed_store()
                     // needs the G0's keys for the inner wrap (SEEDSEAL), and the
@@ -26668,6 +26819,14 @@ void runStateMachine(){
               if(!favilla::se_provision_recovery_auth()){
                 OB_FAIL("Recovery key failed"); break;
               }
+              // PIN mods (13 Dec 2026, #128): S, then the G0's keys, BEFORE the PIN
+              // objects - the SE holds the G0's stand-ins, made from K_G0.
+              if(!favilla::mode_btc_secret_begin()){
+                OB_FAIL("BTC secret failed"); break;
+              }
+              if(!favilla::se_g0_deliver_keys()){
+                OB_FAIL("G0 keys failed"); break;
+              }
               if(!favilla::se_pin_provision_obj(favilla::SE_OBJ_PIN_DAILY,(const uint8_t*)dailyPinBuf,PIN_NEW_LEN)){
                 OB_FAIL("Nostr PIN failed"); break;
               }
@@ -26680,6 +26839,7 @@ void runStateMachine(){
               }
               pkFailsClear();
 #endif
+              g_btcPins.forget();   // a new BTC PIN starts with no wrong tries
               // Spend session → seed wrap key + seed store.
               if(!favilla::se_pin_session_open_obj(favilla::SE_OBJ_PIN_SPEND,spendPinBuf)){
                 OB_FAIL("Spend session failed"); break;
@@ -26694,6 +26854,11 @@ void runStateMachine(){
               if(!favilla::mode_pcr_ensure_exists()){
                 OB_FAIL("MODE_PCR create failed"); break;
               }
+              // 17 Dec 2026 (#87): the latest-copy table, in this fresh generation.
+              // Not fatal: without it the KEY works as before (copies untracked).
+              if(!favilla::se_fresh_create("onboarding")){
+                LOG_BOOT("[onboard] WARN: latest-copy table create failed (continuing: copies not tracked)\n");
+              }
               favilla::se_pin_session_close();   // close spend session
               // Daily session → seed wrap key + seed store + daily wrap key +
               // pair-wrap + scalar. Since 11 Sep the SEED key is WRITTEN and the
@@ -26705,11 +26870,8 @@ void runStateMachine(){
               if(!favilla::se_pin_session_open_obj(favilla::SE_OBJ_PIN_DAILY,dailyPinBuf)){
                 OB_FAIL("Daily session failed"); break;
               }
-              // 16 Sep 2026: generate the G0's BTC-door secret S FIRST — the seed
-              // wrap key's DEC gate below embeds SHA256(NEUTRAL || S).
-              if(!favilla::mode_btc_secret_begin()){
-                OB_FAIL("BTC secret failed"); break;
-              }
+              // PIN mods: S was generated and delivered with the G0's keys before
+              // the PIN objects (above); not again here.
               // v3 (16 Sep 2026): G0 identity BEFORE the seed key and the seed
               // store. The seed key's DEC entry now names the G0 auth object,
               // and seed_store() asks the G0 (SEEDSEAL) for the inner wrap
@@ -26967,7 +27129,7 @@ void runStateMachine(){
                 // since the send budget above never lets the buttons get there).
                 // "Wrong PIN" would be a lie forever; spend the budget and go
                 // straight to the recovery screen instead.
-                if(favilla::se_pin_object_locked()){
+                if(favilla::se_pin_object_locked() || favilla::g_pinkey_last_rc == 0xE2 || favilla::g_pinkey_last_rc == 0xE4){   // PIN mods: the G0 refuses (10 tries, or a wallet made before the PIN mods)
                   LOG_BOOT("[PIN] SE reports the daily PIN object LOCKED (6986 at CreateSession) - offering recovery\n");
                   pinFailCount = PIN_SEND_MAX; pinLockoutSecs = 0; pinLockoutActive = false; pinSaveFailState();
                   dispPinBudgetSpentForever();   // never returns
@@ -26977,6 +27139,7 @@ void runStateMachine(){
                 // (pinCountBeforeSend); the wait runs from now.
                 pinRefusedAfterCount();
                 dispUnlockFail("WRONG PIN");   // red shake + "N attempts left"
+                if(pinSendBudgetSpent()) dispPinBudgetSpentForever();   // the 9th: PIN LOCKED now, as the other doors
                 // If a lockout is now in force, block on the countdown before
                 // letting the user try again.
                 if(pinLockoutRemaining() > 0) dispLockoutWait();
@@ -27308,9 +27471,9 @@ void runStateMachine(){
             LOG_NIP46("[NIP46] relay1: %s\n", ncSession.relay1);
             LOG_NIP46("[NIP46] secret: fp=%s (len=%d)\n",
                       secretFp(ncSession.secret), (int)strlen(ncSession.secret));
-            spr.fillSprite(C_BG);uiHeader("CONNECTING",C_EB_BRASS);
-            fSet(F_BODY); spr.setTextColor(C_DIM);
-            fDrawCentre("Connecting to Coracle...", 120, 112); fEnd();
+            spr.fillSprite(C_BG);uiNoHeader();   // 16 Dec 2026: the words say it
+            fSet(F_HEAD); spr.setTextColor(C_EB_INK);
+            fDrawCentre("Connecting to Coracle", 120, 108); fEnd();
             dispPush();
             // Fully reinitialise WebSocket to session relay
             webSocket.disconnect();
@@ -28276,30 +28439,129 @@ static void pkFitText(char* s, size_t cap, int maxW, bool tracked){
   }
 }
 
+// ── The site plate (19 Dec 2026, the owner: "you barely notice the site, which
+// is the important part") ────────────────────────────────────────────────────
+// The website a passkey is asked for, as dark type on a solid brass plate: the
+// one thing on these screens nothing else looks like. The plate is inset 12 px
+// with round corners, so its ends never show where the lit panel stops inside
+// the black glass. The name is never shortened from its end: Bold 28 on one
+// line, else Bold 20 on one line, else Bold 20 wrapped at its dots and hyphens
+// (3 lines at most), else Bold 14 wrapped. A name too long even for that keeps
+// its END (the part that says whose site it is) after a leading "...".
+// Widths and heights checked against the VLW fonts before the build.
+struct SiteLn { char t[64]; };
+static SiteLn g_siteLn[12];
+// Into g_siteLn, in the loaded font. Whole labels (up to and including a '.' or
+// '-') per line, a label wider than a line by character. Lines are filled from
+// the END of the name, so its last labels (whose site it is) stay together on
+// the last line: "accounts." / "google.com", never "accounts.google." / "com".
+// More than 12 lines: the first ones are dropped (the caller marks that).
+static int siteWrap(const char* dom, int W){
+  static uint8_t ps[128], pl[128]; int np = 0;   // pieces: start, length (a DNS name is at most 253 bytes)
+  const int n = (int)strnlen(dom, 255);
+  for(int i = 0; i < n && np < 128; ){
+    int e = i; while(e < n && e - i < 62){ const char c = dom[e++]; if(c == '.' || c == '-') break; }
+    while(i < e && np < 128){   // one label, cut by character only if it alone is wider than a line
+      int k = e - i; char t[64];
+      for(;;){ memcpy(t, dom + i, k); t[k] = 0; if(k <= 1 || spr.textWidth(t) <= W) break; k--; }
+      ps[np] = (uint8_t)i; pl[np] = (uint8_t)k; np++; i += k;
+    }
+  }
+  static uint8_t ls[12], ll[12]; int nl = 0;     // lines, last first
+  for(int e = np; e > 0 && nl < 12; ){
+    int a = e - 1; char t[64];
+    while(a > 0){
+      const int from = ps[a - 1], len = ps[e - 1] + pl[e - 1] - from;
+      if(len > 63) break;
+      memcpy(t, dom + from, len); t[len] = 0;
+      if(spr.textWidth(t) > W) break;
+      a--;
+    }
+    ls[nl] = ps[a]; ll[nl] = (uint8_t)(ps[e - 1] + pl[e - 1] - ps[a]); nl++; e = a;
+  }
+  for(int i = 0; i < nl; i++){ const int j = nl - 1 - i; memcpy(g_siteLn[i].t, dom + ls[j], ll[j]); g_siteLn[i].t[ll[j]] = 0; }
+  return nl;
+}
+// Draws the plate with its top at y (draw false: only works its height out). maxH is the room it
+// may take. Returns its height.
+static int uiSitePlate(const char* dom, int y, int maxH, bool draw = true){
+  const int PX = 12, PW = 216, PAD = 11, W = PW - 16;
+  int nl = 1, pitch = 34, asc = 20, desc = 6; bool b14 = false;
+  fEnd(); fEndHard(); spr.loadFont(FONT_Archivo_Bold_28_full);
+  if(strlen(dom) < 64 && spr.textWidth(dom) <= W) snprintf(g_siteLn[0].t, 64, "%s", dom);
+  else {
+    fEndHard(); spr.loadFont(FONT_Archivo_Bold_20_full); pitch = 26; asc = 15; desc = 4;
+    if(strlen(dom) < 64 && spr.textWidth(dom) <= W) snprintf(g_siteLn[0].t, 64, "%s", dom);
+    else {
+      nl = siteWrap(dom, W);
+      if(nl > 3 || 2 * PAD + asc + desc + pitch * (nl - 1) > maxH){ fEndHard(); fSet(F_BRAND_B14); b14 = true; pitch = 18; asc = 11; desc = 3; nl = siteWrap(dom, W); }
+    }
+  }
+  if(nl < 1){ nl = 1; g_siteLn[0].t[0] = 0; }   // no name at all: an empty plate, never a crash
+  int first = 0;
+  { int fit = (maxH - 2 * PAD - asc - desc) / pitch + 1; if(fit < 1) fit = 1;
+    if(nl > fit){   // keep the end of the name, say plainly that the start is not shown
+      first = nl - fit; nl = fit;
+      char t[72]; snprintf(t, sizeof t, "...%s", g_siteLn[first].t);
+      const char* q = g_siteLn[first].t;
+      while(spr.textWidth(t) > W && *q){ q++; snprintf(t, sizeof t, "...%s", q); }
+      snprintf(g_siteLn[first].t, 64, "%s", t);
+    } }
+  const int h = 2 * PAD + asc + desc + pitch * (nl - 1);
+  if(draw){
+    spr.fillRoundRect(PX, y, PW, h, 8, C_EB_BRASS);
+    spr.setTextColor(C_BG);
+    for(int i = 0; i < nl; i++){ const char* t = g_siteLn[first + i].t; spr.drawString(t, 120 - spr.textWidth(t) / 2, y + PAD + i * pitch); }
+  }
+  if(b14) fEnd(); else fEndHard();
+  return h;
+}
+
 static void fidoDrawPicker(){
-  const int n = fido::g_pick.n, VIS = 3, CH = 42, PITCH = 46, Y0 = 52;
+  // 19 Dec 2026: the site on its plate first, the accounts under it. One
+  // account (the usual case) is shown large and centred; several are rows.
+  const int n = fido::g_pick.n, CH = 42, PITCH = 46;
   if(g_pickSel >= n) g_pickSel = n - 1;
   if(g_pickSel < 0) g_pickSel = 0;
-  int off = 0; if(n > VIS){ off = g_pickSel - 1; if(off < 0) off = 0; if(off > n - VIS) off = n - VIS; }
   fEnd(); spr.fillSprite(C_BG);
-  uiTrackLabel("VAULT", 120, 14, C_EB_BRASS);
-  fEndHard(); spr.loadFont(FONT_Archivo_Regular_13); spr.setTextColor(C_EB_GREY);
-  { char t[96]; snprintf(t, sizeof t, "Sign in to %s", fido::g_up.rp); pkFitText(t, sizeof t, 216, false); spr.drawString(t, 120 - spr.textWidth(t) / 2, 32); }
-  fEndHard();
-  for(int r = 0; r < VIS && off + r < n; r++){
-    int i = off + r, y = Y0 + r * PITCH;
+  uiTrackLabel("SIGN IN TO", 120, 14, C_EB_BRASS);
+  const int PY = 30;
+  const int ph = uiSitePlate(fido::g_up.rp, PY, n > 1 ? 112 - PY : 132 - PY);   // room kept for two rows, or for the one account
+  const int Y0 = PY + ph + 8;
+  if(n == 1){
     char nm[48], sb[48];
-    strncpy(nm, fido::g_pick.name[i], sizeof nm); nm[sizeof nm - 1] = 0;
-    strncpy(sb, fido::g_pick.sub[i], sizeof sb);  sb[sizeof sb - 1] = 0;
-    fSet(F_BRAND_B14); pkFitText(nm, sizeof nm, 216 - 24 - 14, true); fEnd();
-    fSet(F_BODY);      pkFitText(sb, sizeof sb, 216 - 24 - 14, false); fEnd();
-    uiListCard(12, y, 216, CH, i == g_pickSel, C_EB_BRASS, nm, sb[0] ? sb : nullptr, 24);
-  }
-  if(n > VIS){
-    const int TX = 237, TY = Y0 + 2, TH = VIS * PITCH - 8;
-    int thumb = TH * VIS / n; if(thumb < 8) thumb = 8;
-    int ty = TY + (TH - thumb) * off / (n - VIS);
-    spr.drawFastVLine(TX, TY, TH, C_EB_LINE); spr.fillRect(TX - 1, ty, 3, thumb, C_EB_BRASS);
+    strncpy(nm, fido::g_pick.name[0], sizeof nm); nm[sizeof nm - 1] = 0;
+    strncpy(sb, fido::g_pick.sub[0], sizeof sb);  sb[sizeof sb - 1] = 0;
+    const int mid = Y0 + (204 - Y0) / 2;   // the account block is centred between the plate and the corner answers
+    const bool hasSub = sb[0] != 0;
+    const int blockH = 13 + 8 + 19 + (hasSub ? 6 + 13 : 0);
+    int y = mid - blockH / 2;
+    fEndHard(); spr.loadFont(FONT_Archivo_Regular_13); spr.setTextColor(C_EB_GREY);
+    { const char* a = "Account"; spr.drawString(a, 120 - spr.textWidth(a) / 2, y); }
+    y += 13 + 8;
+    fEndHard(); spr.loadFont(FONT_Archivo_Bold_20_full); spr.setTextColor(C_EB_INK);
+    pkFitText(nm, sizeof nm, 216, false); spr.drawString(nm, 120 - spr.textWidth(nm) / 2, y);
+    y += 19 + 6;
+    if(hasSub){ fEndHard(); spr.loadFont(FONT_Archivo_Regular_13); spr.setTextColor(C_EB_GREY); pkFitText(sb, sizeof sb, 216, false); spr.drawString(sb, 120 - spr.textWidth(sb) / 2, y); }
+    fEndHard();
+  } else {
+    int VIS = (206 - Y0) / PITCH; if(VIS < 1) VIS = 1; if(VIS > 3) VIS = 3;
+    int off = 0; if(n > VIS){ off = g_pickSel - (VIS > 1 ? 1 : 0); if(off < 0) off = 0; if(off > n - VIS) off = n - VIS; }
+    for(int r = 0; r < VIS && off + r < n; r++){
+      int i = off + r, y = Y0 + r * PITCH;
+      char nm[48], sb[48];
+      strncpy(nm, fido::g_pick.name[i], sizeof nm); nm[sizeof nm - 1] = 0;
+      strncpy(sb, fido::g_pick.sub[i], sizeof sb);  sb[sizeof sb - 1] = 0;
+      fSet(F_BRAND_B14); pkFitText(nm, sizeof nm, 216 - 24 - 14, true); fEnd();
+      fSet(F_BODY);      pkFitText(sb, sizeof sb, 216 - 24 - 14, false); fEnd();
+      uiListCard(12, y, 216, CH, i == g_pickSel, C_EB_BRASS, nm, sb[0] ? sb : nullptr, 24);
+    }
+    if(n > VIS){
+      const int TX = 237, TY = Y0 + 2, TH = VIS * PITCH - 8;
+      int thumb = TH * VIS / n; if(thumb < 8) thumb = 8;
+      int ty = TY + (TH - thumb) * off / (n - VIS);
+      spr.drawFastVLine(TX, TY, TH, C_EB_LINE); spr.fillRect(TX - 1, ty, 3, thumb, C_EB_BRASS);
+    }
   }
   uiCornerAnswers("DECLINE", "SIGN IN");   // 11cw
   dispPush();
@@ -28410,121 +28672,28 @@ static void runPasskeysPage(){
 // ── Vault phase 3 (2 Nov 2026): relay backup of the passkey records ───────────
 // Vault spec section 4. One kind 30078 event per vault on the vault relay
 // (favilla::VB_RELAY, its own name, never in the Nostr relay list), signed by
-// k_pub on the G0 (VSIGN_INIT, anti-exfil). Publishing first fetches the
-// relay's copy and merges it, so a KEY that missed a change never publishes
-// over it. Nothing is opened at any step. The link is webSocket2, brought up
-// for the one exchange and dropped (the CIPHER share pattern), with its own
-// event handler.
+// k_pub on the G0 (anti-exfil). A backup first takes the relay's copy and
+// merges it, so a KEY that missed a change never publishes over it. Nothing is
+// opened at any step.
+// Issue #131 (19 Dec 2026, the owner: "vault only, for UX"): backup and restore
+// live in VAULT mode and only there. The signature is made in the VAULT life
+// (G0 v31, VAULT op VSIGN, the VAULT PIN in), the paired Favilla app is the
+// courier over Bluetooth, and the NOSTR life has no part in it: its Wi-Fi link
+// to the vault relay, its page and the publishing key copy under the daily PIN
+// are gone.
+// The numbers are the app's too (docs/BLE_PASSKEY_PROTOCOL.md): never renumber.
+// 2 (NOVPUB) now means "not in VAULT mode"; 5 (NOWIFI) "the app is not connected".
 enum { VBR_OK = 0, VBR_NOKEYS, VBR_NOVPUB, VBR_NOG0, VBR_LOCKED, VBR_NOWIFI, VBR_NOCLOCK, VBR_EXPORT, VBR_SIGN,
-       VBR_RELAY, VBR_REFUSED, VBR_NOTFOUND, VBR_BADEVENT, VBR_OTHERVAULT, VBR_PASS, VBR_MERGE, VBR_MEM, VBR_BUSY, VBR_PARTIAL, VBR_OLDER, VBR_TOOBIG };   // v19: 19 = older than the last backup this KEY published; 11dr: 20 = too big for one event
-static volatile bool g_vbClosing = false;   // 8z3: our own close is not a drop
-static volatile bool g_vbConn = false, g_vbOkGot = false, g_vbOkAcc = false, g_vbEose = false;
-// Review 2 Nov 2026: CLOSED or a dropped frame means the fetch is incomplete,
-// never "no backup" (a publish or a cleared restore flag would follow).
-static volatile bool g_vbClosed = false, g_vbDropped = false, g_vbFetching = false;
-static char g_vbWantId[65] = {0}; static char g_vbOkMsg[96] = {0};
-static char* g_vbEvt = nullptr; static size_t g_vbEvtN = 0; static uint32_t g_vbEvtAt = 0;   // newest event object from the relay (PSRAM)
+       VBR_RELAY, VBR_REFUSED, VBR_NOTFOUND, VBR_BADEVENT, VBR_OTHERVAULT, VBR_PASS, VBR_MERGE, VBR_MEM, VBR_BUSY, VBR_PARTIAL, VBR_OLDER, VBR_TOOBIG };   // v19: 19 = older than the last backup this KEY published; 11dr: 20 = too much for one backup
+static char g_vbOkMsg[96] = {0};
+static char* g_vbEvt = nullptr; static size_t g_vbEvtN = 0;   // the event being checked (PSRAM)
 static void* vbAlloc(size_t n){
 #ifdef MALLOC_CAP_SPIRAM
   void* p = heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); if(p) return p;
 #endif
   return malloc(n);
 }
-static void vbEvtFree(){ if(g_vbEvt){ free(g_vbEvt); g_vbEvt = nullptr; } g_vbEvtN = 0; g_vbEvtAt = 0; }
-static void wsEventVault(WStype_t type, uint8_t* payload, size_t length){
-  switch(type){
-    case WStype_CONNECTED: g_vbConn = true; break;
-    case WStype_DISCONNECTED:
-      if(!g_vbConn) LOG_BOOT("[VAULT] link: connect attempt failed, TLS %d (%s), wifi %d rssi %d, internal free %u largest %u, psram largest %u\n",
-                             webSocket2.lastConnectErr, webSocket2.lastConnectErrText[0] ? webSocket2.lastConnectErrText : "no TLS error: DNS or TCP",
-                             (int)WiFi.status(), (int)WiFi.RSSI(),
-                             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
-                             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
-      else if(!g_vbClosing) LOG_BOOT("[VAULT] link dropped while open (relay or TLS closed it), wifi %d rssi %d, internal free %u largest %u\n",   // 8z3
-                    (int)WiFi.status(), (int)WiFi.RSSI(), (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
-      g_vbConn = false; break;
-    case WStype_ERROR: LOG_BOOT("[VAULT] link error: %.*s\n", (int)(length > 80 ? 80 : length), payload ? (const char*)payload : ""); break;
-    case WStype_TEXT: {
-      const char* m = (const char*)payload;
-      if(length > 8 && !strncmp(m, "[\"OK\",\"", 7)){
-        if(length >= 7 + 64 && !strncmp(m + 7, g_vbWantId, 64)){
-          // 23 Nov 2026 (#62 item 2): bounded by the frame. A 71-byte frame put r
-          // on the NUL and strchr(r + 6) started past the end of the buffer.
-          const char* r = m + 7 + 64; size_t avail = length - (7 + 64);
-          g_vbOkAcc = avail >= 6 && !strncmp(r, "\",true", 6);
-          const char* q = avail > 6 ? (const char*)memchr(r + 6, '"', avail - 6) : nullptr; g_vbOkMsg[0] = 0;
-          if(q){ size_t i = 0; q++; while(q < m + length && *q != '"' && i < sizeof(g_vbOkMsg) - 1) g_vbOkMsg[i++] = *q++; g_vbOkMsg[i] = 0; }
-          g_vbOkGot = true;
-        }
-      } else if(length > 10 && !strncmp(m, "[\"EVENT\",", 9)){
-        const char* a = (const char*)memchr(m, '{', length); const char* z = m + length;
-        while(z > a && *(z - 1) != '}') z--;
-        if(!g_vbFetching) break;   // review: nothing kept outside a fetch
-        if(!a || z <= a){ g_vbDropped = true; break; }
-        if(a && z > a){
-          size_t n = (size_t)(z - a);
-          const char* ca = strstr(a, "\"created_at\":"); uint32_t at = ca ? (uint32_t)strtoul(ca + 13, nullptr, 10) : 0;
-          if(n >= 200000) g_vbDropped = true;
-          else if(at >= g_vbEvtAt){
-            char* b = (char*)vbAlloc(n + 1);
-            if(b){ memcpy(b, a, n); b[n] = 0; vbEvtFree(); g_vbEvt = b; g_vbEvtN = n; g_vbEvtAt = at; }
-            else g_vbDropped = true;
-          }
-        }
-      } else if(length > 7 && !strncmp(m, "[\"EOSE\"", 7)){
-        g_vbEose = true;
-      } else if(length > 9 && !strncmp(m, "[\"CLOSED\"", 9)){
-        g_vbClosed = true; LOG_BOOT("[VAULT] relay closed the request: %.*s\n", (int)(length > 120 ? 120 : length), m);
-      } else if(length > 9 && !strncmp(m, "[\"NOTICE\"", 9)){
-        LOG_BOOT("[VAULT] relay notice: %.*s\n", (int)(length > 120 ? 120 : length), m);
-      }
-      break; }
-    default: break;
-  }
-}
-static void vbLinkClose(){
-  g_vbClosing = true;
-  unsigned long t0 = millis();
-  while(millis() - t0 < 300){ webSocket2.loop(); esp_task_wdt_reset(); delay(20); }
-  webSocket2.setReconnectInterval(0xFFFFFFFFUL);
-  webSocket2.disconnect();
-  webSocket2.freeClient();   // bench 2 Nov: the library kept the TLS client (~1.9 KB) in the middle of the largest internal block, so every later handshake failed
-  g_vbConn = false;
-  webSocket2.onEvent(wsEvent2);   // the socket is the bunker / share socket again
-  g_vbClosing = false;
-  LOG_BOOT("[VAULT] link closed, internal largest %u\n", (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
-}
-static bool vbLinkOpen(const char* host){
-  if(!wifiConnected) return false;
-  if(ws2Initialised) { LOG_BOOT("[VAULT] the second socket is busy (a share is running) - later\n"); return false; }
-  g_tlsKeepCamReserve = true; ensureContigForTLS(); g_tlsKeepCamReserve = false;   // keeps the camera's block (see g_tlsKeepCamReserve)
-  g_vbConn = false;
-  LOG_BOOT("[VAULT] link: wss://%s, internal free %u largest %u\n", host, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
-  webSocket2.onEvent(wsEventVault);
-  webSocket2.beginSSL(host, 443, "/");
-  webSocket2.setReconnectInterval(3000);
-  unsigned long t0 = millis();
-  while(millis() - t0 < 12000){ webSocket2.loop(); esp_task_wdt_reset(); if(g_vbConn){ LOG_BOOT("[VAULT] link up in %lu ms\n", (unsigned long)(millis() - t0)); return true; } delay(20); }
-  LOG_BOOT("[VAULT] wss://%s did not answer in 12 s (last TLS error %d %s, internal largest %u)\n", host, webSocket2.lastConnectErr,
-           webSocket2.lastConnectErrText[0] ? webSocket2.lastConnectErrText : "none", (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
-  vbLinkClose();
-  return false;
-}
-// On an open link: the newest backup event by our key. true when the relay
-// answered (EOSE), whether or not it had one (g_vbEvt).
-static bool vbFetchOnLink(const char pubHex[65]){
-  vbEvtFree(); g_vbEose = false; g_vbClosed = false; g_vbDropped = false;
-  char req[220];
-  snprintf(req, sizeof req, "[\"REQ\",\"fv\",{\"kinds\":[30078],\"authors\":[\"%s\"],\"#d\":[\"%s\"],\"limit\":1}]", pubHex, favilla::VB_D_TAG);
-  g_vbFetching = true;
-  if(!webSocket2.sendTXT(req)){ g_vbFetching = false; return false; }
-  unsigned long t0 = millis();
-  while(millis() - t0 < 8000 && !g_vbEose && !g_vbClosed && g_vbConn){ webSocket2.loop(); esp_task_wdt_reset(); delay(10); }
-  g_vbFetching = false;
-  webSocket2.sendTXT("[\"CLOSE\",\"fv\"]");
-  if(g_vbClosed || g_vbDropped) LOG_BOOT("[VAULT] fetch incomplete (%s) - treated as no answer\n", g_vbClosed ? "relay closed it" : "a frame was dropped");
-  return g_vbEose && !g_vbClosed && !g_vbDropped;
-}
+static void vbEvtFree(){ if(g_vbEvt){ free(g_vbEvt); g_vbEvt = nullptr; } g_vbEvtN = 0; }
 // Check and merge the event in g_vbEvt. VBR_OK / VBR_BADEVENT / VBR_OTHERVAULT / VBR_PASS / VBR_MERGE / VBR_MEM.
 static int vbMergeEvt(const uint8_t pub[32], const uint8_t chk[8], favilla::RkImport* st){
   const char* ct = nullptr; size_t cn = 0; uint32_t at = 0;
@@ -28551,9 +28720,12 @@ static int vbMergeEvt(const uint8_t pub[32], const uint8_t chk[8], favilla::RkIm
   mbedtls_platform_zeroize(raw, cap); free(raw);
   return r;
 }
-static bool vpLinkUp();   // 11q: the phone is connected over Bluetooth in the NOSTR BT life
+static bool vpLinkUp();   // the paired Favilla app is connected over Bluetooth, in the VAULT life (#131)
 volatile int g_hbWant = 0;   // 11s: "Check all": opens the loops should spend on health now (the G0's 32 per sitting is the hard limit; 8 kept back for sign-ins)
 volatile int g_hbDoneNow = 0;
+volatile int g_hbTotal = 0;                 // 16 Dec 2026: how many this Check breaches asked for, for the KEY's own progress screen
+volatile uint32_t g_hbBucketAt = 0;         // 16 Dec 2026: when the last leak list arrived from the app
+volatile int g_hbBuckets = 0;               //   and how many this sitting
 volatile int g_hbOneSlot = -1;   // 11ax (issue #30): ASSESS_ONE: this slot first, then the usual backfill
 // 11ax: run a pending ASSESS_ONE (one OPEN, on the loop that owns the G0). Both
 // lives' backfill blocks call this first. True if it ran.
@@ -28564,50 +28736,33 @@ static bool hbAssessOneTick(){
   LOG_BOOT("[PW] assess one (app): slot %d %s\n", s, r == 1 ? "assessed" : r == 0 ? "already known" : r == -1 ? "is not a password" : favilla::rk_err_name(r));
   return true;
 }
-// 11ad: the NOSTR life mounts the records 5 s after the PIN with no button
-// pressed (rkMountTick). A backup asked for before that landed answered
-// VBR_NOG0 ("signer chip too old"), which it is not: mount now instead.
-static void vbMountNow(){ if(g_rkMountPending && wallet.unlocked){ g_rkMountPending = false; const uint32_t t0 = millis(); if(favilla::rk_mount()) LOG_BOOT("[RK] nvs_vault mounted on demand in %lu ms\n", (unsigned long)(millis() - t0)); } }
-// v19 (13 Nov 2026, docs/DOOR_KEY_RULE.md section 4): the NOSTR life writes the
-// publishing key copy from the sealed bytes the PASSKEY life left ("vseal"),
-// under the daily key, inside the daily session. The vseal bytes stay until the
-// SE confirms the object, so a failure is tried again at the next unlock.
+// Issue #131 (19 Dec 2026): the NOSTR life's only part in the backup now is to
+// clear away what the old design left under the daily PIN: the publishing key
+// copy in the secure element (SE_OBJ_VPUB) and the sealed bytes that were
+// waiting to become one ("vseal"). Once per unlock, inside the daily session.
 static uint32_t g_vpubTriedEpoch = 0xFFFFFFFFu;
-static bool vpubPendingWrite(){
-  if(g_passkeyLife || !wallet.unlocked || !g0_doorpin_present()) return false;
-  uint8_t sealed[32];
-  if(!vpubSealLoad(sealed)) return false;
-  bool ok = false;
-  I2C_LOCK();
-  if(favilla::se_pin_session_is_open()) ok = favilla::se_vpub_write(sealed);
-  I2C_UNLOCK();
-  mbedtls_platform_zeroize(sealed, 32);
-  if(ok) vpubSealErase();
-  LOG_BOOT("[VAULT] publishing key copy (daily layer): %s\n", ok ? "written" : "NOT written (tried again at the next unlock)");
-  return ok;
-}
-static void vpubPendingTick(){
+static void vpubRetireTick(){
   const uint32_t epoch = favilla::rk_lock_epoch();
   if(epoch == g_vpubTriedEpoch || !wallet.unlocked || g_passkeyLife) return;
   g_vpubTriedEpoch = epoch;
-  if(vpubPendingWrite() || !g0_doorpin_present()) return;
-  // 11bf (bench 16 Nov 2026): say what happened when there was nothing to write,
-  // so a silent skip can never pass for "written".
-  if(vpubSealPending()) return;   // there was something, and vpubPendingWrite logged why it failed
-  bool have; { I2C_LOCK(); have = favilla::se_vpub_present(); I2C_UNLOCK(); }
-  LOG_BOOT("[VAULT] publishing key copy (daily layer): %s\n", have ? "already stored" : "missing - start in VAULT mode once, then unlock here again");
+  if(vpubSealPending()){ vpubSealErase(); LOG_BOOT("[VAULT] sealed publishing key left by an older build: erased\n"); }
+  bool have, gone = false;
+  I2C_LOCK();
+  have = favilla::se_vpub_present();
+  if(have && favilla::se_pin_session_is_open()) gone = favilla::se_vpub_delete_in_session();
+  I2C_UNLOCK();
+  if(have) LOG_BOOT("[VAULT] publishing key copy under the daily PIN (older design): %s\n", gone ? "deleted" : "NOT deleted (tried again at the next unlock)");
 }
+// Every backup job starts here. VAULT life only; a signature also needs the
+// VAULT PIN in, a G0 that signs there (v31) and a clock.
 static int vbCommonChecks(uint8_t pub[32], uint8_t chk[8], char pubHex[65], bool needSign){
-  vbMountNow();
+  if(!g_passkeyLife) return VBR_NOVPUB;
   if(!favilla::rk_ready()) return VBR_NOG0;
   if(!vbKeysLoad(pub, chk)) return VBR_NOKEYS;
-  if(!wifiConnected && !vpLinkUp()) return VBR_NOWIFI;   // 11q: or the phone over Bluetooth
+  if(!vpLinkUp()) return VBR_NOWIFI;
+  if(!g_pkPinHeld) return VBR_LOCKED;   // a merge writes records and a backup signs: both with the VAULT PIN in
   if(needSign){
-    if(!g0_vpub_present()) return VBR_NOG0;
-    bool v; { I2C_LOCK(); v = favilla::se_vpub_present(); I2C_UNLOCK(); }
-    if(!v && wallet.unlocked) v = vpubPendingWrite();   // v19: the copy the PASSKEY life prepared
-    if(!v) return VBR_NOVPUB;
-    if(!wallet.unlocked) return VBR_LOCKED;
+    if(!g0_vsignv_present()) return VBR_NOG0;
     time_t now = time(nullptr);
     if(now < 1700000000 || now > 4102444800L) return VBR_NOCLOCK;   // review: never publish with a clock that is unset or absurd
   }
@@ -28616,8 +28771,8 @@ static int vbCommonChecks(uint8_t pub[32], uint8_t chk[8], char pubHex[65], bool
 }
 // =============================================================================
 // 11q (10 Nov 2026, Josh): vault backup and restore over Bluetooth, the phone
-// as the relay courier. Same blob, same signature, same checks as the Wi-Fi
-// path; only the socket is gone. The app channel carries 40 KB per answer and
+// as the relay courier. #131 (19 Dec 2026): in the VAULT life, the only way a
+// backup travels. The app channel carries 40 KB per answer and
 // a vault event can be 140 KB, so the frame travels in chunks:
 //   KEY -> app  R_NUDGE third byte: bit0 "back up now", bit1 "restore now"
 //   app -> KEY  VAULT_PUT 0x42 [total u32][offset u32][bytes]  the relay's newest
@@ -28627,13 +28782,15 @@ static int vbCommonChecks(uint8_t pub[32], uint8_t chk[8], char pubHex[65], bool
 //               the ["EVENT",...] frame; each answer carries one chunk
 //   app -> KEY  VAULT_DONE 0x41 [ok][relay message]  the relay's OK; only then
 //               does the KEY record "last backup" and clear dirty
-// A backup = PUT (merge the relay's copy first, as the Wi-Fi path does), GET
+// A backup = PUT (merge the relay's copy first), GET
 // until the end, publish, DONE. A restore = PUT alone. Jobs that touch the
-// records or the G0 (stage, merge) run on the main loop (vpPump), never on
-// the Bluetooth task; the handlers wait on them briefly and otherwise say busy.
+// records or the G0 (stage, merge) run on the VAULT life's home loop and its
+// Backup page (vpPumpRun), never on the Bluetooth task and never under another
+// page (a merge can add and remove records); the handlers wait on them
+// briefly and otherwise say busy.
 #if defined(FAVILLA_BLE_KBD) && defined(FAVILLA_PK_RESTORABLE)
-namespace ag { static bool nudgeNow(); static bool appLinkUp(); }
-static bool vpLinkUp(){ return g_nostrBtLife && ag::appLinkUp(); }
+namespace ag { static bool nudgeNow(); static bool appLinkUp(); static bool appLinkHere(); }
+static bool vpLinkUp(){ return g_passkeyLife && ag::appLinkHere(); }
 static bool vpNudge(){ return ag::nudgeNow(); }
 #else
 static bool vpLinkUp(){ return false; }
@@ -28646,19 +28803,16 @@ static char* g_vpIn = nullptr; static size_t g_vpInN = 0, g_vpInTotal = 0; stati
 static volatile uint8_t g_vpWant = 0;        // nudge bits: 1 back up, 2 restore
 static volatile int g_vpJob = 0;             // 1 stage, 2 merge (set by the handler, run by vpPump)
 static volatile int g_vpStageR = -1;         // result of the last stage job (VBR_*), -1 = none
+static volatile uint32_t g_vpStagedAt = 0;   // 11ii: when the last stage job finished well (0 = none, or already handed to the app)
 static volatile int g_vpMergeR = -1;         // result of the last merge job (VBR_*), -1 = none
 static favilla::RkImport g_vpMergeSt = {};
 static volatile int g_vpDone = -1;           // VAULT_DONE: 0 ok, 1 refused, 2 the app could not reach the relay; -1 none
 static volatile uint32_t g_vpSentTo = 0;     // 11cg: bytes of the staged frame the app has collected (VAULT_GET off + n), for the KEY's bar
-// 11cg: the Wi-Fi backup and restore report their stages here (the Backup
-// page's step rows); null when nothing is watching. 1 relay copy, 2 sign, 3 send.
-static void (*g_vbStage)(int) = nullptr;
-static inline void vbStage(int k){ if(g_vbStage) g_vbStage(k); }
 static char g_vpDoneMsg[96] = {0};
 static uint32_t g_vpAskedAt = 0;             // when the page or the tick asked the phone
 static void vpLock(){ if(!g_vpMx) g_vpMx = xSemaphoreCreateMutex(); xSemaphoreTake(g_vpMx, portMAX_DELAY); }
 static void vpUnlock(){ xSemaphoreGive(g_vpMx); }
-static void vpFrameFree(){ vpLock(); if(g_vpFrame){ mbedtls_platform_zeroize(g_vpFrame, g_vpFrameN); free(g_vpFrame); g_vpFrame = nullptr; } g_vpFrameN = 0; vpUnlock(); }
+static void vpFrameFree(){ vpLock(); if(g_vpFrame){ mbedtls_platform_zeroize(g_vpFrame, g_vpFrameN); free(g_vpFrame); g_vpFrame = nullptr; } g_vpFrameN = 0; g_vpStagedAt = 0; vpUnlock(); }
 static void vpInFree(){ vpLock(); if(g_vpIn){ free(g_vpIn); g_vpIn = nullptr; } g_vpInN = g_vpInTotal = 0; vpUnlock(); }
 // Export, sign, keep the frame for the app. Main loop only.
 static int vpStage(){
@@ -28691,6 +28845,7 @@ static int vpStage(){
   vpLock();
   if(g_vpFrame){ mbedtls_platform_zeroize(g_vpFrame, g_vpFrameN); free(g_vpFrame); }
   g_vpFrame = frame; g_vpFrameN = 10 + jn; g_vpFrameAt = millis(); g_vpCreated = created; g_vpGen = gen; g_vpNrec = nrec;
+  g_vpStagedAt = millis() | 1;
   vpUnlock();
   LOG_BOOT("[VAULT] staged for the phone: %d records + %d tombstones, %u bytes (%lu ms)\n", nrec, ntomb, (unsigned)g_vpFrameN, (unsigned long)(millis() - t0));
   return VBR_OK;
@@ -28701,7 +28856,7 @@ static int vpMerge(favilla::RkImport* st){
   int r = vbCommonChecks(pub, chk, ph, false); if(r) return r;
   vpLock(); char* ev = g_vpIn; size_t n = g_vpInN; g_vpIn = nullptr; g_vpInN = g_vpInTotal = 0; vpUnlock();
   if(!ev) return VBR_NOTFOUND;   // total 0: the relay holds no backup by this key
-  // the same checks as a relay fetch: author, kind, tags, id, signature, then the blob
+  // author, kind, tags, id and signature over the raw bytes (vb_event_check), then the blob
   const char* a = (const char*)memchr(ev, '{', n); const char* z = ev + n; while(z > a && *(z - 1) != '}') z--;
   if(!a || z <= a){ free(ev); return VBR_BADEVENT; }
   vbEvtFree(); g_vbEvt = ev; g_vbEvtN = (size_t)(z - a); memmove(ev, a, g_vbEvtN); ev[g_vbEvtN] = 0;
@@ -28710,12 +28865,15 @@ static int vpMerge(favilla::RkImport* st){
   LOG_BOOT("[VAULT] the phone's copy of the relay backup: %d (%d added, %d removed)\n", r, st->added, st->removed);
   return r;
 }
+static void vaultNamesAfterImport();   // passkey_life.inc
 // One job per call, from loop() and from the menu tick.
-static void vpPump(){
-  if(!g_nostrBtLife) return;
+static void vpPumpRun(){
+  if(!g_passkeyLife){ if(g_vpJob){ if(g_vpJob == 1) g_vpStageR = VBR_NOVPUB; else g_vpMergeR = VBR_NOVPUB; g_vpJob = 0; } return; }
   const int job = g_vpJob; if(!job) return;
   if(job == 1){ g_vpStageR = vpStage(); }
-  else if(job == 2){ favilla::RkImport st{}; g_vpMergeR = vpMerge(&st); g_vpMergeSt = st; if(g_vpMergeR == VBR_OK || g_vpMergeR == VBR_NOTFOUND) vbRestorePendingSet(false); }
+  else if(job == 2){ vpFrameFree();   // 11ii: a merge changes the records, so a frame staged before it is stale
+    favilla::RkImport st{}; g_vpMergeR = vpMerge(&st); g_vpMergeSt = st; if(g_vpMergeR == VBR_OK || g_vpMergeR == VBR_NOTFOUND) vbRestorePendingSet(false);
+    if(st.added) vaultNamesAfterImport(); }   // the names of what came back: read from now
   g_vpJob = 0;
 }
 // Ask the phone. want: 1 back up, 2 restore.
@@ -28733,112 +28891,24 @@ static void vpTidy(){
   if(g_vpIn && now - g_vpInAt > 120000UL) vpInFree();
   if(g_vpWant && now - g_vpAskedAt > 120000UL) g_vpWant = 0;
 }
-// Restore: fetch, check, merge. Never publishes.
-static int vaultRestoreNow(favilla::RkImport* st){
-  uint8_t pub[32], chk[8]; char ph[65];
-  int r = vbCommonChecks(pub, chk, ph, false); if(r) return r;
-  uint32_t t0 = millis();
-  vbStage(1);   // 11cg
-  if(!vbLinkOpen(favilla::VB_RELAY)) return VBR_RELAY;
-  bool answered = vbFetchOnLink(ph);
-  vbLinkClose();
-  if(!answered){ vbEvtFree(); return VBR_RELAY; }
-  vbStage(2);   // 11cg: checking and merging
-  if(!g_vbEvt){ LOG_BOOT("[VAULT] restore: no backup on %s for this key (%lu ms)\n", favilla::VB_RELAY, (unsigned long)(millis() - t0)); return VBR_NOTFOUND; }
-  r = vbMergeEvt(pub, chk, st);
-  vbEvtFree();
-  LOG_BOOT("[VAULT] restore: %d, %lu ms\n", r, (unsigned long)(millis() - t0));
-  return r;
-}
-// Publish: fetch and merge the relay's copy first, then sign and send ours.
-static int vaultPublishNow(int* nrecOut){
-  uint8_t pub[32], chk[8]; char ph[65];
-  int r = vbCommonChecks(pub, chk, ph, true); if(r) return r;
-  if(vbRestorePending()) return VBR_BUSY;   // never publish over a backup this KEY has not fetched yet
-  uint32_t t0 = millis();
-  vbStage(1);   // 11cg: the relay's copy first
-  if(!vbLinkOpen(favilla::VB_RELAY)) return VBR_RELAY;
-  if(!vbFetchOnLink(ph)){ vbLinkClose(); vbEvtFree(); return VBR_RELAY; }
-  if(g_vbEvt){
-    favilla::RkImport st{}; int m = vbMergeEvt(pub, chk, &st); vbEvtFree();
-    if(m == VBR_OLDER) m = VBR_OK;   // v19: ours is newer; publish over the stale copy
-    if(m != VBR_OK){ vbLinkClose(); return m; }   // never overwrite what we could not read or merge (review: BADEVENT too)
-    if(st.foreign || st.full){ vbLinkClose(); LOG_BOOT("[VAULT] the relay backup holds %d record(s) this KEY cannot keep - not publishing over it\n", st.foreign + st.full); return VBR_PARTIAL; }
-  }
-  uint8_t* body = (uint8_t*)vbAlloc(favilla::VB_BLOB_MAX); uint8_t* blob = (uint8_t*)vbAlloc(favilla::VB_BLOB_MAX);
-  size_t b64cap = favilla::VB_BLOB_MAX / 3 * 4 + 8; char* b64 = (char*)vbAlloc(b64cap);
-  size_t jcap = b64cap + 600; char* frame = (char*)vbAlloc(jcap + 16);
-  if(!body || !blob || !b64 || !frame){ free(body); free(blob); free(b64); free(frame); vbLinkClose(); return VBR_MEM; }
-  size_t bn = 0, bl = 0; int nrec = 0, ntomb = 0; uint32_t gen = 0;
-  r = VBR_OK;
-  { const int xe = favilla::rk_export(body, favilla::VB_BLOB_MAX - favilla::VB_HDR, &bn, &nrec, &ntomb, &gen); if(xe) r = xe == favilla::RK_E_SIZE ? VBR_TOOBIG : VBR_EXPORT; }   // 11dr
-  if(!r){
-    size_t blobN = favilla::vb_blob(chk, body, bn, blob);
-    if(mbedtls_base64_encode((unsigned char*)b64, b64cap, &bl, blob, blobN)) r = VBR_EXPORT;
-  }
-  if(!r){
-    uint32_t created = (uint32_t)time(nullptr); uint8_t id[32], sig[64];
-    favilla::vb_event_id(ph, created, b64, bl, id);
-    vbStage(2);   // 11cg: signing on the G0
-    uint32_t ts = millis();
-    if(!g0_vault_sign(id, pub, sig)){ r = VBR_SIGN; vbFixSet(true); }   // review: the next PASSKEY login re-makes the key copy
-    else {
-      memcpy(frame, "[\"EVENT\",", 9);
-      size_t jn = favilla::vb_event_json(frame + 9, jcap, id, ph, created, b64, bl, sig);
-      if(!jn) r = VBR_EXPORT;
-      else if(10 + jn > favilla::VB_EVENT_MAX) r = VBR_TOOBIG;   // 11dr: the KEY could not read it back
-      else {
-        frame[9 + jn] = ']'; frame[10 + jn] = 0;
-        for(int i = 0; i < 32; i++) sprintf(g_vbWantId + 2 * i, "%02x", id[i]);
-        g_vbOkGot = false; g_vbOkAcc = false;
-        LOG_BOOT("[VAULT] publishing %d records + %d tombstones, %u bytes (sign %lu ms)\n", nrec, ntomb, (unsigned)(10 + jn), (unsigned long)(millis() - ts));
-        // 8z3 (bench 6 Nov: "backup NOT published" 320 ms after publishing 33,676 bytes):
-        // say which step failed - the send itself, the link, or no answer.
-        vbStage(3);   // 11cg: sending, then the relay's answer
-        const unsigned long tsend = millis();
-        webSocket2.lastWriteErr = 0; webSocket2.lastWriteErrText[0] = 0;
-        const bool sent = webSocket2.sendTXT((uint8_t*)frame, 10 + jn);
-        if(!sent) LOG_BOOT("[VAULT] TLS write failed after %u of %u bytes (any failed allocation is logged above as [ALLOC])\n",
-                           (unsigned)webSocket2.lastWriteDone, (unsigned)webSocket2.lastWriteWant);
-        LOG_BOOT("[VAULT] send %s in %lu ms, link %s, internal free %u largest %u\n", sent ? "done" : "FAILED", (unsigned long)(millis() - tsend),
-                 g_vbConn ? "up" : "down", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
-        if(!sent) r = VBR_RELAY;
-        else {
-          unsigned long tw = millis();
-          while(millis() - tw < 10000 && !g_vbOkGot && g_vbConn){ webSocket2.loop(); esp_task_wdt_reset(); delay(10); }
-          if(!g_vbOkGot){ r = VBR_RELAY; LOG_BOOT("[VAULT] no answer from the relay after %lu ms (link %s)\n", (unsigned long)(millis() - tw), g_vbConn ? "still up" : "dropped"); }
-          else if(!g_vbOkAcc){ r = VBR_REFUSED; LOG_BOOT("[VAULT] relay refused the backup: %s\n", g_vbOkMsg); }
-          else {
-            vbLastSave(created, (uint16_t)nrec);
-            if(!favilla::rk_set_clean(gen)) LOG_BOOT("[VAULT] a change landed during the backup - another backup will follow\n");
-          }
-        }
-        g_vbWantId[0] = 0;
-      }
-    }
-    mbedtls_platform_zeroize(sig, 64);
-  }
-  vbLinkClose();
-  free(body); free(blob); free(b64); free(frame);
-  if(nrecOut) *nrecOut = nrec;
-  LOG_BOOT("[VAULT] backup %s, %lu ms in all\n", r == VBR_OK ? "accepted by the relay" : "NOT published", (unsigned long)(millis() - t0));
-  return r;
-}
+// The NOSTR life's blocking menus still call this (tickStatusBarInMenu). No job
+// runs there: a VAULT_PUT or VAULT_GET is refused before it gets this far.
+static void vpPump(){ if(!g_passkeyLife && g_vpJob) vpPumpRun(); }
 static void vbResultText(int r, bool restore, const favilla::RkImport* st, int nrec, char* l1, size_t n1, char* l2, size_t n2){
   l2[0] = 0;
   switch(r){
     case VBR_OK:
       if(restore){ snprintf(l1, n1, "Restored."); snprintf(l2, n2, "%d added or updated, %d removed. %d passkeys and %d passwords on this KEY.", st ? st->added : 0, st ? st->removed : 0, favilla::rk_count(), favilla::rk_pw_count()); }
-      else { snprintf(l1, n1, "Backed up."); snprintf(l2, n2, "%d passkeys on %s.", nrec, favilla::VB_RELAY); }
+      else { snprintf(l1, n1, "Backed up."); snprintf(l2, n2, "%d entries on %s.", nrec, favilla::VB_RELAY); }
       break;
     case VBR_NOKEYS:     snprintf(l1, n1, "Backups are not set up on this KEY."); snprintf(l2, n2, "Set the KEY up again on this firmware."); break;
-    case VBR_NOVPUB:     snprintf(l1, n1, "Open VAULT mode once to finish setting up backups."); break;
-    case VBR_NOG0:       snprintf(l1, n1, g0_caps_known() ? "The signer chip needs the v14 firmware." : "The signer chip's version was not read at boot. Try again, or restart the KEY."); break;
+    case VBR_NOVPUB:     snprintf(l1, n1, "Backups are in VAULT mode."); snprintf(l2, n2, "Restart the KEY and choose VAULT."); break;
+    case VBR_NOG0:       snprintf(l1, n1, g0_caps_known() ? "The signer chip needs the v31 firmware." : "The signer chip's version was not read at boot. Try again, or restart the KEY."); break;
     case VBR_LOCKED:     snprintf(l1, n1, "Unlock the KEY first."); break;
-    case VBR_NOWIFI:     snprintf(l1, n1, "Connect to Wi-Fi first."); break;
+    case VBR_NOWIFI:     snprintf(l1, n1, "Open the Favilla app on your phone."); snprintf(l2, n2, "It carries the backup to the relay."); break;
     case VBR_NOCLOCK:    snprintf(l1, n1, "The KEY does not know the time yet."); snprintf(l2, n2, "Try again in a minute."); break;
     case VBR_SIGN:       snprintf(l1, n1, "The signer did not sign the backup."); break;
-    case VBR_RELAY:      snprintf(l1, n1, "Could not reach %s.", favilla::VB_RELAY); break;
+    case VBR_RELAY:      snprintf(l1, n1, "The Favilla app did not finish it."); snprintf(l2, n2, "Open the app on the phone and try again."); break;
     case VBR_REFUSED:    snprintf(l1, n1, "The relay refused the backup."); snprintf(l2, n2, "%s", g_vbOkMsg); break;
     case VBR_NOTFOUND:   snprintf(l1, n1, "No backup found for these words."); break;
     case VBR_BADEVENT:   snprintf(l1, n1, "The backup on the relay failed its checks."); snprintf(l2, n2, "Nothing was changed."); break;
@@ -28851,228 +28921,64 @@ static void vbResultText(int r, bool restore, const favilla::RkImport* st, int n
     default:             snprintf(l1, n1, "Something went wrong (%d).", r); snprintf(l2, n2, "Nothing was changed."); break;
   }
 }
-// 11cg (22 Nov 2026, UX drop 1): the Wi-Fi backup and restore as three (or
-// two) steps; the running one turns (wp, work_page.inc). vbStage() moves it on.
-static bool g_vbStageRestore = false;
-static void vbStagePaint(int k){
-  if(g_vbStageRestore){
-    wp::setStep(0, k >= 2 ? wp::DONE : wp::NOW);
-    wp::setStep(1, k >= 2 ? wp::NOW : wp::TODO);
-  } else {
-    for(int i = 0; i < 3; i++) wp::setStep(i, i + 1 < k ? wp::DONE : i + 1 == k ? wp::NOW : wp::TODO);
-  }
-  wp::show();
-}
-static void vbStepsBegin(bool restore, const char* foot){
-  g_vbStageRestore = restore;
-  if(restore){
-    wp::steps("BACKUP", "Restoring");
-    wp::step(0, wp::NOW,  "Fetching", favilla::VB_RELAY);
-    wp::step(1, wp::TODO, "Checked and merged", "on this KEY");
-  } else {
-    wp::steps("BACKUP", "Backing up");
-    wp::step(0, wp::NOW,  "Checking the relay", "for a newer copy first");
-    wp::step(1, wp::TODO, "Signing", "on the signer chip");
-    wp::step(2, wp::TODO, "Sending", favilla::VB_RELAY);
-  }
-  snprintf(wp::P.foot, sizeof wp::P.foot, "%s", foot ? foot : "");
-  wp::show();
-  g_vbStage = vbStagePaint;
-}
-static void vbStepsEnd(){ g_vbStage = nullptr; wp::stop(); }
-// Automatic: a pending restore (after a restore from the words) first, then a
-// backup of any change, after a random 1 to 30 minutes (D2), on a quiet screen.
-static uint32_t g_vbDueAt = 0, g_vbCheckAt = 0; static bool g_vbDirty = false, g_vbPend = false;
+// The NOSTR lives: password health backfill on a quiet home screen (11s), a few
+// OPENs per sitting for entries the KEY has never assessed. #131: no backup here.
 static void vaultAutoTick(){
   if(g_passkeyLife) return;
   uint32_t now = millis();
-  vpPump(); vpTidy();
-  { // 11s: health backfill in the NOSTR lives too (Wi-Fi or Bluetooth): a few OPENs per
-    // sitting on a quiet home screen, for entries the KEY has never assessed
-    static uint32_t hbAt = 0, hbEpoch = 0; static int hbN = 0;
-    if(hbEpoch != favilla::rk_lock_epoch()){ hbEpoch = favilla::rk_lock_epoch(); hbN = 0; }
-    if(wallet.unlocked && favilla::rk_ready() && g0_v15_present() && fidoBePkrOpen() && !fidoPromptActive() && hbAssessOneTick()){ }   // 11ax: ASSESS_ONE first
-    const bool asked = g_hbWant > 0;   // Check all from the PWA: no idle wait, one per 200 ms
-    if(wallet.unlocked && (asked || hbN < 6) && favilla::rk_ready() && g0_v15_present() && fidoBePkrOpen() && currentState == ST_MENU && nextState == currentState &&
-       !fidoPromptActive() && (asked || (uint32_t)(now - lastActivity) > 20000UL) && now - hbAt > (asked ? 200UL : 5000UL)){
-      hbAt = now; bool did; { g0_window_batch_begin(); did = favilla::rk_health_backfill_one(); g0_window_batch_end(); }
-      if(did){ hbN++; if(asked){ g_hbWant--; g_hbDoneNow++; } LOG_BOOT("[PW] health backfill: one entry assessed (%d this sitting)\n", hbN); }
-      else { hbN = 6; g_hbWant = 0; } } }
-  if((!wifiConnected && !vpLinkUp()) || !wallet.unlocked || !favilla::rk_ready()){ g_vbDueAt = 0; return; }
-  if(!g_vbCheckAt || now - g_vbCheckAt > 30000){ g_vbCheckAt = now ? now : 1; g_vbDirty = favilla::rk_dirty(); g_vbPend = vbRestorePending(); }
-  if(!(g_vbPend || (g_vbDirty && g0_vpub_present()))){ g_vbDueAt = 0; return; }
-  if(!g_vbDueAt){
-    uint32_t d = g_vbPend ? 5000 : 60000 + (esp_random() % 1740000UL);
-    g_vbDueAt = (now + d) | 1;
-    LOG_BOOT("[VAULT] %s in %lu s\n", g_vbPend ? "relay restore" : "backup", (unsigned long)(d / 1000));
-    return;
-  }
-  if((int32_t)(now - g_vbDueAt) < 0) return;
-  // A quiet screen only. Bench 2 Nov 2026: this used to exclude ST_MENU, but
-  // ST_MENU (0) IS the home screen, so the automatic backup and the automatic
-  // relay restore never ran (a backup sat "due" for 4 minutes on the home
-  // screen). Submenus run as blocking loops inside ST_MENU and never reach this
-  // tick. Now: home screen allowed, but only after 20 s with no button press.
-  if(fidoPromptActive() || stateIsSecurityUx(currentState) || nextState != currentState) return;
-  if((uint32_t)(millis() - lastActivity) < 20000UL) return;
-  if(!wifiConnected){   // 11q: over Bluetooth the phone does the relay work; results land in the handlers
-    if(g_vpWant){ return; }   // one ask at a time (vpTidy drops a stale one)
-    const bool asked = vpAsk(g_vbPend ? 2 : 1);
-    LOG_BOOT("[VAULT] %s over Bluetooth: %s\n", g_vbPend ? "restore" : "backup", asked ? "asked the phone" : "the phone is not here");
-    g_vbDueAt = (now + 600000UL) | 1; g_vbCheckAt = 0;   // again in 10 minutes unless the phone finishes it (dirty clears, rpend clears)
-    return;
-  }
-  // Review 2 Nov 2026 (finding 5, kept on purpose): with the bunker up, a
-  // backup holds off the bunker socket and NIP-46 for the link's 4 to 5 s
-  // (12 s worst case, a relay that never answers). Requests wait on the relay
-  // and are served after; bench check 9 proved the bunker carries on. Skipping
-  // backups while the bunker is active would mean an always-on desk signer is
-  // never backed up.
-  // 11cg: the steps, the running one turning (no footer: no button works while the link runs)
-  if(dimActive) idleDimWake();
-  vbStepsBegin(g_vbPend, nullptr);
-  if(g_vbPend){
-    favilla::RkImport st{}; int r = vaultRestoreNow(&st);
-    if(r == VBR_OK || r == VBR_NOTFOUND || r == VBR_OTHERVAULT){ vbRestorePendingSet(false); g_vbPend = false; g_vbDueAt = 0; }   // review: a backup we could not read keeps the KEY from publishing
-    else g_vbDueAt = (now + 300000UL) | 1;   // no relay yet: try again in 5 minutes
-  } else {
-    int n = 0; int r = vaultPublishNow(&n);
-    g_vbDueAt = (r == VBR_OK) ? 0 : ((now + 600000UL) | 1);   // failed: again in 10 minutes
-  }
-  vbStepsEnd();
-  g_vbCheckAt = 0;
-  if(currentState != (DeviceState)99){ nextState = currentState; currentState = (DeviceState)99; }   // redraw whatever the link paused (bench 2 Nov: never 99 -> 99, which froze the KEY)
+  vpPump();
+  static uint32_t hbAt = 0, hbEpoch = 0; static int hbN = 0;
+  if(hbEpoch != favilla::rk_lock_epoch()){ hbEpoch = favilla::rk_lock_epoch(); hbN = 0; }
+  if(wallet.unlocked && favilla::rk_ready() && g0_v15_present() && fidoBePkrOpen() && !fidoPromptActive() && hbAssessOneTick()){ }   // 11ax: ASSESS_ONE first
+  const bool asked = g_hbWant > 0;   // Check all from the PWA: no idle wait, one per 200 ms
+  if(wallet.unlocked && (asked || hbN < 6) && favilla::rk_ready() && g0_v15_present() && fidoBePkrOpen() && currentState == ST_MENU && nextState == currentState &&
+     !fidoPromptActive() && (asked || (uint32_t)(now - lastActivity) > 20000UL) && now - hbAt > (asked ? 200UL : 5000UL)){
+    hbAt = now; bool did; { g0_window_batch_begin(); did = favilla::rk_health_backfill_one(); g0_window_batch_end(); }
+    if(did){ hbN++; if(asked){ g_hbWant--; g_hbDoneNow++; } LOG_BOOT("[PW] health backfill: one entry assessed (%d this sitting)\n", hbN); }
+    else { hbN = 6; g_hbWant = 0; } }
 }
-// Settings > Device > Passkeys > Backup (NOSTR life).
-static void runVaultBackupPage(){
-  int sel = 0;
-  auto msgWait = [](const char* l1, const char* l2){
-    pkPageMsg("BACKUP", l1, l2); clearButtonPending();
-    for(;;){ btn1.poll(); btn2.poll(); btn3.poll(); btn4.poll(); tickStatusBarInMenu(false); if(subMenuShouldYieldForApi()) return; if(btn4.isPressed() || btn2.isPressed()) return; delay(10); } };
-  for(;;){
-    char st1[64], st2[64]; uint32_t lt = 0; uint16_t ln = 0;
-    bool dirty = favilla::rk_dirty();
-    if(vbLastLoad(&lt, &ln)){ time_t tt = (time_t)lt; struct tm tmv; localtime_r(&tt, &tmv); char mon[8]; strftime(mon, sizeof mon, "%b", &tmv);
-      snprintf(st1, sizeof st1, "Last backup %d %s %d", tmv.tm_mday, mon, tmv.tm_year + 1900); snprintf(st2, sizeof st2, "%u passkeys%s", (unsigned)ln, dirty ? ", changes since" : ""); }
-    else { snprintf(st1, sizeof st1, "Not backed up yet"); snprintf(st2, sizeof st2, "%s", favilla::VB_RELAY); }
-    const bool viaPhone = !wifiConnected;   // 11q
-    auto draw = [&](){
-      fEnd(); spr.fillSprite(C_BG);
-      uiTrackLabel("BACKUP", 120, 14, C_EB_BRASS);
-      fEndHard(); spr.loadFont(FONT_Archivo_Regular_13);
-      spr.setTextColor(C_EB_INK);  spr.drawString(st1, 120 - spr.textWidth(st1) / 2, 40);
-      spr.setTextColor(C_EB_GREY); spr.drawString(st2, 120 - spr.textWidth(st2) / 2, 60);
-      fEndHard();
-      uiListCard(12, 98, 216, 42, sel == 0, C_EB_BRASS, "Back up now", viaPhone ? "Through the Favilla app" : "Send to the vault relay", 24);
-      uiListCard(12, 144, 216, 42, sel == 1, C_EB_BRASS, "Restore", viaPhone ? "The app fetches it" : "Fetch and merge the backup", 24);
-      uiTrackLabel("ENTER TO RUN", 120, 196, C_EB_BRASS);
-      uiTrackLabel("BACK TO LEAVE", 120, 216, C_EB_GREY);
-      dispPush();
-    };
-    draw(); clearButtonPending();
-    int choice = -1;
-    while(choice < 0){
-      btn1.poll(); btn2.poll(); btn3.poll(); btn4.poll(); tickStatusBarInMenu(false);
-      if(subMenuShouldYieldForApi() || btn4.isPressed()) return;
-      if(btn1.isPressed() || btn3.isPressed()){ sel ^= 1; draw(); }
-      if(btn2.isPressed()) choice = sel;
-      delay(10);
-    }
-    // 11cg (22 Nov 2026, UX drop 1): steps that move instead of one still line.
-    // Bluetooth: the KEY follows the app's courier work (the relay copy it PUTs,
-    // each chunk it collects with VAULT_GET, the relay's answer in VAULT_DONE).
-    // Wi-Fi: vaultPublishNow / vaultRestoreNow report their stages (vbStage).
-    const bool restore = choice == 1;
-    char l1[96], l2[128]; favilla::RkImport st{}; int nrec = 0; int r;
-    if(!wifiConnected){   // 11q: the phone is the courier
-      if(restore){
-        wp::steps("BACKUP", "Restoring");
-        wp::step(0, wp::NOW,  "The app fetches it", favilla::VB_RELAY);
-        wp::step(1, wp::TODO, "Checked and merged", "on this KEY");
-      } else {
-        wp::steps("BACKUP", "Backing up");
-        wp::step(0, wp::NOW,  "Checking the relay", "the app fetches its copy");
-        wp::step(1, wp::TODO, "Sealed and sent", "through the Favilla app");
-        wp::step(2, wp::TODO, "Relay keeps it", favilla::VB_RELAY);
-      }
-      snprintf(wp::P.foot, sizeof wp::P.foot, "BACK TO STOP");
-      wp::show();
-      if(!vpLinkUp()){ r = VBR_NOWIFI; }
-      else if(!vpAsk(restore ? 2 : 1)){ r = VBR_RELAY; }
-      else {
-        r = VBR_RELAY; const uint32_t t0 = millis(); uint32_t shown = 0xFFFFFFFF;
-        while(millis() - t0 < 90000UL){
-          btn1.poll(); btn2.poll(); btn3.poll(); btn4.poll(); tickStatusBarInMenu(false); vpPump();
-          if(btn4.isPressed()){ g_vpWant = 0; wp::stop(); return; }
-          if(restore){ if(g_vpMergeR >= 0){ r = g_vpMergeR; st = g_vpMergeSt; break; } }
-          else {
-            if(g_vpMergeR > 0 && g_vpMergeR != VBR_NOTFOUND){ r = g_vpMergeR; st = g_vpMergeSt; break; }   // could not merge the relay's copy: not publishing over it
-            if(g_vpStageR > 0){ r = g_vpStageR; break; }
-            if(g_vpDone >= 0){ r = g_vpDone == 0 ? VBR_OK : g_vpDone == 1 ? VBR_REFUSED : VBR_RELAY; nrec = g_vpNrec; if(g_vpDone == 1) strlcpy(g_vbOkMsg, g_vpDoneMsg, sizeof g_vbOkMsg); break; }
-          }
-          // where the courier is, repainted only when it changes
-          const size_t inT = g_vpInTotal, inN = g_vpInN, fN = g_vpFrameN; const uint32_t to = g_vpSentTo;
-          uint32_t key; char sub[34] = "";
-          if(restore){
-            const int pc = inT ? (int)(inN * 100 / inT) : 0;
-            key = (uint32_t)pc;
-            if(inT) snprintf(sub, sizeof sub, "%d%%  of %u KB", pc, (unsigned)((inT + 1023) / 1024));
-            if(key != shown){ shown = key; if(sub[0]) wp::setStep(0, wp::NOW, sub); wp::P.bar = inT ? pc / 100.0f : -1.0f; wp::show(); }
-          } else {
-            const int stage = (fN && to >= fN) ? 3 : (g_vpStageR == 0 && fN) ? 2 : (g_vpMergeR >= 0) ? 2 : 1;
-            const int pc = fN ? (int)((uint64_t)to * 100 / fN) : 0;
-            key = (uint32_t)(stage * 1000 + pc);
-            if(key != shown){
-              shown = key;
-              for(int i = 0; i < 3; i++) wp::setStep(i, i + 1 < stage ? wp::DONE : i + 1 == stage ? wp::NOW : wp::TODO);
-              if(stage == 2 && fN){ snprintf(sub, sizeof sub, "%d%%  of %u KB", pc, (unsigned)((fN + 1023) / 1024)); wp::setStep(1, wp::NOW, sub); wp::P.bar = pc / 100.0f; }
-              else if(stage == 2){ wp::setStep(1, wp::NOW, "sealing on the KEY"); wp::P.bar = -1.0f; }
-              else if(stage == 3){ wp::setStep(1, wp::DONE, "through the Favilla app"); wp::setStep(2, wp::NOW, "waiting for its answer"); wp::P.bar = -1.0f; }
-              wp::show();
-            }
-          }
-          delay(10);
-        }
-        g_vpWant = 0;
-      }
-      vbResultText(r, restore, &st, nrec, l1, sizeof l1, l2, sizeof l2);
-      if(r == VBR_NOWIFI){ snprintf(l1, sizeof l1, "Connect to Wi-Fi, or open the Favilla app."); l2[0] = 0; }
-      else if(r == VBR_RELAY && !wifiConnected){ snprintf(l1, sizeof l1, "The Favilla app did not finish it."); snprintf(l2, sizeof l2, "Open the app on the phone and try again."); }
-    }
-    else if(!restore){
-      vbStepsBegin(false, nullptr);
-      if(vbRestorePending()){ r = vaultRestoreNow(&st); if(r == VBR_OK || r == VBR_NOTFOUND) vbRestorePendingSet(false); }
-      r = vaultPublishNow(&nrec);
-      vbStepsEnd();
-      vbResultText(r, false, nullptr, nrec, l1, sizeof l1, l2, sizeof l2);
-    } else {
-      vbStepsBegin(true, nullptr);
-      r = vaultRestoreNow(&st);
-      vbStepsEnd();
-      if(r == VBR_OK || r == VBR_NOTFOUND) vbRestorePendingSet(false);
-      vbResultText(r, true, &st, 0, l1, sizeof l1, l2, sizeof l2);
-    }
-    wp::stop();
-    // 11cg: good news closes by itself; anything else waits for a press.
-    if(r == VBR_OK){
-      char line[44];
-      if(restore) snprintf(line, sizeof line, "%d added, %d removed", st.added, st.removed);
-      else snprintf(line, sizeof line, "%d passkeys on the relay", nrec);
-      g_vbCheckAt = 0;
-      wp::done("BACKUP", restore ? "Restored" : "Backed up", line);
-      if(subMenuShouldYieldForApi()) return;
-      continue;
-    }
-    g_vbCheckAt = 0;
-    msgWait(l1, l2[0] ? l2 : nullptr);
-    if(subMenuShouldYieldForApi()) return;
+// ── #131 (19 Dec 2026): the automatic backup, in the VAULT life ───────────────
+// From the VAULT home loop. A restore from the words is followed by a relay
+// restore; a change is followed by a backup. The paired app is the courier and
+// in VAULT mode its link is there only while the owner uses it, so:
+//  - a change made in this sitting becomes due a random 1 to 30 minutes later
+//    (D2), a change carried over from an earlier sitting (and a pending relay
+//    restore) after 5 s;
+//  - once due, the KEY asks the app the moment its link is up and nothing else
+//    is being asked of the owner. VAULT_INFO says the same to an app that looks.
+// Nothing is drawn: the app does the relay work, the KEY merges and signs.
+static uint32_t g_vbDueAt = 0, g_vbCheckAt = 0, g_vbEpoch = 0xFFFFFFFFu; static bool g_vbDirty = false, g_vbPend = false, g_vbCarried = false;
+// True when it has just asked the app.
+static bool vaultAutoTickVault(bool quiet){
+  if(!g_passkeyLife) return false;
+  vpPumpRun(); vpTidy();
+  const uint32_t now = millis();
+  if(!g_pkPinHeld || !favilla::rk_ready()){ g_vbDueAt = 0; return false; }
+  const bool fresh = g_vbEpoch != favilla::rk_lock_epoch();
+  if(fresh || !g_vbCheckAt || now - g_vbCheckAt > 30000){
+    g_vbCheckAt = now ? now : 1; g_vbDirty = favilla::rk_dirty(); g_vbPend = vbRestorePending();
+    if(fresh){ g_vbEpoch = favilla::rk_lock_epoch(); g_vbCarried = g_vbDirty; g_vbDueAt = 0; }
+    if(!g_vbDirty) g_vbCarried = false;
   }
+  if(!(g_vbPend || (g_vbDirty && g0_vsignv_present()))){ g_vbDueAt = 0; return false; }
+  if(!g_vbDueAt){
+    const uint32_t d = (g_vbPend || g_vbCarried) ? 5000 : 60000 + (esp_random() % 1740000UL);
+    g_vbDueAt = (now + d) | 1;
+    LOG_BOOT("[VAULT] %s due in %lu s (then at the app's next visit)\n", g_vbPend ? "relay restore" : "backup", (unsigned long)(d / 1000));
+    return false;
+  }
+  if((int32_t)(now - g_vbDueAt) < 0) return false;
+  if(!quiet || g_vpWant || g_vpJob || !vpLinkUp()) return false;   // waits for the app; one ask at a time (vpTidy drops a stale one)
+  const bool asked = vpAsk(g_vbPend ? 2 : 1);
+  LOG_BOOT("[VAULT] automatic %s: %s\n", g_vbPend ? "restore" : "backup", asked ? "asked the app" : "the app did not take the ask");
+  g_vbDueAt = (now + 600000UL) | 1; g_vbCheckAt = 0;   // again in 10 minutes unless the app finishes it (dirty clears, rpend clears)
+  return asked;
 }
 
 // 2 Nov 2026 (Vault phase 2b): Settings > Device > Passkeys in the NOSTR life.
 // v19 (13 Nov 2026, one door one PIN): the NOSTR door opens no vault key, so the
-// page offers only the relay backup (the records travel sealed) and says where
-// the passkeys and passwords are. The "In NOSTR mode" switch is gone.
+// page says where the passkeys and passwords are. #131 (19 Dec 2026): and where
+// their backup is. Nothing of the vault runs from here.
 static void runPasskeysNostr(){
   bool keys = false;
   if(g0_pk2b_present() && wallet.unlocked){ I2C_LOCK(); keys = favilla::se_pk2b_keys_present(); I2C_UNLOCK(); }
@@ -29086,7 +28992,7 @@ static void runPasskeysNostr(){
       fEnd(); spr.fillSprite(C_BG);
       uiTrackLabel("PASSKEYS", 120, 14, C_EB_BRASS);
       uiListCard(12, 52, 216, 42, sel == 0, C_EB_BRASS, "Passkeys and passwords", "In VAULT mode only", 24);
-      uiListCard(12, 98, 216, 42, sel == 1, C_EB_BRASS, "Backup", favilla::rk_dirty() ? "Changes not backed up yet" : "Relay backup and restore", 24);   // phase 3
+      uiListCard(12, 98, 216, 42, sel == 1, C_EB_BRASS, "Backup and restore", "In VAULT mode only", 24);   // #131
       uiTrackLabel("ENTER TO OPEN", 120, 196, C_EB_BRASS);
       uiTrackLabel("BACK TO LEAVE", 120, 216, C_EB_GREY);
       dispPush();
@@ -29101,7 +29007,7 @@ static void runPasskeysNostr(){
       if(btn2.isPressed()) choice = sel;
       delay(10);
     }
-    if(choice == 1){ runVaultBackupPage(); if(subMenuShouldYieldForApi()) return; continue; }
+    if(choice == 1){ msg("Backups are made in VAULT mode.", "Restart, choose VAULT, then Backup in its menu."); if(subMenuShouldYieldForApi()) return; continue; }
     msg("Each door opens only its own keys.", "Restart, choose VAULT, enter the passkey PIN.");
     if(subMenuShouldYieldForApi()) return;
   }
@@ -29125,61 +29031,16 @@ static void fidoDrawPrompt(){
     dispPush();
     return;
   }
-  // 11cv (Josh, 22 Nov 2026): the VAULT sub-screen header (small ember, VAULT
-  // in tracked brass caps), the verify card's language (tracked brass label,
-  // the site as the white headline), and the two answers in the corners over
-  // their buttons (BACK bottom-left, ENTER bottom-right). No other hints, no
-  // grey or blue text. The site name is never cut: Bold 28, else Bold 20 on
-  // one line, else Bold 20 wrapped at its dots and hyphens (3 lines at most),
-  // else Bold 14 wrapped. Checked against the VLW fonts (signin.py) before build.
-  uiTrackLabel("VAULT", 120, 14, C_EB_BRASS);   // 11cw (Josh): centred, no ember
-  const char* dom = fido::g_up.rp;
-  const int W = 216;
-  struct L { char t[64]; };
-  static L lines[12]; int nl = 0;
-  // wrap dom into lines no wider than W in the loaded font: whole labels (up
-  // to and including a '.' or '-') per line, a label longer than a line by character
-  auto wrap = [&](){
-    nl = 0; char cur[64] = ""; int cl = 0;
-    const char* p = dom;
-    while(*p && nl < 12){
-      char seg[64]; int sl = 0;
-      while(*p && sl < 62){ seg[sl++] = *p; if(*p == '.' || *p == '-'){ p++; break; } p++; }
-      seg[sl] = 0;
-      char tryb[128]; snprintf(tryb, sizeof tryb, "%s%s", cur, seg);
-      if(cl + sl < 63 && spr.textWidth(tryb) <= W){ memcpy(cur + cl, seg, sl + 1); cl += sl; continue; }
-      if(cl){ snprintf(lines[nl++].t, 64, "%s", cur); cur[0] = 0; cl = 0; if(nl >= 12) break; }
-      // the segment alone: by character while it is wider than a line
-      int off = 0;
-      while(nl < 12){
-        char rest[64]; snprintf(rest, sizeof rest, "%s", seg + off);
-        if(spr.textWidth(rest) <= W){ memcpy(cur, rest, strlen(rest) + 1); cl = strlen(rest); break; }
-        int k = strlen(rest);
-        while(k > 1){ char t[64]; memcpy(t, rest, k); t[k] = 0; if(spr.textWidth(t) <= W) break; k--; }
-        memcpy(lines[nl].t, rest, k); lines[nl].t[k] = 0; nl++; off += k;
-      }
-    }
-    if(cl && nl < 12) snprintf(lines[nl++].t, 64, "%s", cur);
-  };
-  const uint8_t* face = FONT_Archivo_Bold_28_full; int pitch = 34;
-  fEndHard(); spr.loadFont(FONT_Archivo_Bold_28_full);
-  if(spr.textWidth(dom) <= W){ nl = 1; snprintf(lines[0].t, 64, "%s", dom); }
-  else {
-    fEndHard(); spr.loadFont(FONT_Archivo_Bold_20_full); face = FONT_Archivo_Bold_20_full; pitch = 26;
-    if(spr.textWidth(dom) <= W && strlen(dom) < 64){ nl = 1; snprintf(lines[0].t, 64, "%s", dom); }
-    else {
-      wrap();
-      if(nl > 3){ fEndHard(); fSet(F_BRAND_B14); face = nullptr; pitch = 18; wrap(); }
-    }
-  }
-  const int asc = spr.gFont.maxAscent;
-  const int blockH = 12 + 14 + pitch * (nl - 1) + asc;
-  const int top = 28 + (196 - 28 - blockH) / 2;   // centred between the label strip and the corner answers
-  spr.setTextColor(C_EB_INK);
-  for(int i = 0; i < nl; i++) spr.drawString(lines[i].t, 120 - spr.textWidth(lines[i].t) / 2, top + 26 + i * pitch);
-  if(face) fEndHard(); else fEnd();
-  (void)face;
-  { char up[28]; uiTrackLabel(uiUpper(fido::g_up.what, up, sizeof up), 120, top, C_EB_BRASS); }
+  // 19 Dec 2026: what is asked in tracked brass caps, then the site on its
+  // brass plate (uiSitePlate, defined above the picker), the two answers in the
+  // corners. The label and the plate are centred as one block between the top
+  // edge and the corner answers. No other text.
+  { char up[28]; uiUpper(fido::g_up.what, up, sizeof up);
+    const int ph = uiSitePlate(fido::g_up.rp, 0, 150, false);
+    const int blockH = 12 + 12 + ph;                 // the label's caps, a gap, the plate
+    const int top = 8 + (204 - 8 - blockH) / 2;
+    uiTrackLabel(up, 120, top, C_EB_BRASS);
+    uiSitePlate(fido::g_up.rp, top + 12 + 12, 150); }
   uiCornerAnswers("DECLINE", "ACCEPT");
   dispPush();
 }
@@ -29807,18 +29668,17 @@ void handleSerialInput(){
       }
 #endif
 #ifdef FAVILLA_PK_RESTORABLE
-      //   vault status|backup|restore   phase 3 relay backup (NOSTR life, unlocked, Wi-Fi)
+      //   vault status   relay backup state. #131: backup and restore run in VAULT mode only (its menu, or the app)
       if(serialBuf.startsWith("vault ")){
         uint8_t p[32], c[8]; bool k = vbKeysLoad(p, c); uint32_t lt = 0; uint16_t ln = 0; bool hl = vbLastLoad(&lt, &ln);
         bool v; { I2C_LOCK(); v = favilla::se_vpub_present(); I2C_UNLOCK(); }
         if(serialBuf.startsWith("vault status")){
           Serial.printf("[VAULT] key %s", k ? "" : "MISSING"); if(k){ for(int i = 0; i < 32; i++) Serial.printf("%02x", p[i]); }
-          Serial.printf(" | SE copy %s | G0 v14 %s | passkeys %d passwords %d (%d of %d) | dirty %d | restore pending %d | last backup %lu (%u records) | relay %s | opens left this sitting %d (-1 = none used yet) | heap %u internal largest %u\n",
-                        v ? "present" : "ABSENT", g0_vpub_present() ? "yes" : "no", favilla::rk_count(), favilla::rk_pw_count(), favilla::rk_count_all(), favilla::RK_MAX, (int)favilla::rk_dirty(), (int)vbRestorePending(),
+          Serial.printf(" | old daily-PIN copy %s | G0 v31 %s | passkeys %d passwords %d (%d of %d) | dirty %d | restore pending %d | last backup %lu (%u records) | relay %s | opens left this sitting %d (-1 = none used yet) | heap %u internal largest %u\n",
+                        v ? "still there (deleted at a daily unlock)" : "none", g0_vsignv_present() ? "yes" : "no", favilla::rk_count(), favilla::rk_pw_count(), favilla::rk_count_all(), favilla::RK_MAX, (int)favilla::rk_dirty(), (int)vbRestorePending(),
                         (unsigned long)(hl ? lt : 0), (unsigned)ln, favilla::VB_RELAY, favilla::rk_open_left(), (unsigned)ESP.getFreeHeap(), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
         } else if(serialBuf.startsWith("vault backup")){
-          int n = 0; uint32_t t0 = millis(); int r = vaultPublishNow(&n);
-          Serial.printf("[VAULT] backup result %d, %d records, %lu ms, internal largest after %u\n", r, n, (unsigned long)(millis() - t0), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+          Serial.println("[VAULT] backup and restore are in VAULT mode only (issue #131): VAULT menu > Backup, or the Favilla app");
         }
 #ifdef FAVILLA_BENCH_PROBES
         // Bench (P5 = C+ check, 2 Nov 2026): "vault opens N" opens the first
@@ -29911,14 +29771,12 @@ void handleSerialInput(){
         }
 #endif
         else if(serialBuf.startsWith("vault restore")){
-          favilla::RkImport st{}; uint32_t t0 = millis(); int r = vaultRestoreNow(&st);
-          if(r == VBR_OK || r == VBR_NOTFOUND) vbRestorePendingSet(false);
-          Serial.printf("[VAULT] restore result %d (added %d removed %d same %d skipped %d full %d failed %d), %lu ms\n", r, st.added, st.removed, st.same, st.skipped, st.full, st.failed, (unsigned long)(millis() - t0));
+          Serial.println("[VAULT] backup and restore are in VAULT mode only (issue #131): VAULT menu > Backup, or the Favilla app");
         }
         // Bench 2 Nov 2026: two commands in a row set nextState = currentState = 99,
         // a state no screen handles, and the KEY stopped responding. Only redraw
         // from a real screen.
-        g_vbCheckAt = 0; if(currentState != (DeviceState)99){ nextState = currentState; currentState = (DeviceState)99; }
+        if(currentState != (DeviceState)99){ nextState = currentState; currentState = (DeviceState)99; }
         serialBuf=""; continue;
       }
 #endif
@@ -30057,6 +29915,11 @@ void handleSerialInput(){
       // 23 Nov 2026 (#57): coin memory proof. "cm lie N": the next PSBT's input N
       // claims 1000 sats less (a lying wallet). "cm off" cancels.
       if(serialBuf.startsWith("cm ")){ cmBenchSerial(serialBuf); serialBuf=""; continue; }
+      // 17 Dec 2026 (#87): latest-copy table. "fresh test" = can the SE table be
+      // read/written now; "fresh snap" (Bitcoin life) keeps a copy of the saved
+      // settings and coin memory; "fresh rollback" (any life) writes it back, as
+      // a Nostr-life attacker would; "fresh drop" deletes the live copies.
+      if(serialBuf.startsWith("fresh")){ freshBenchSerial(serialBuf); serialBuf=""; continue; }
 #endif
       if(serialBuf.startsWith("pin fails")){
         int n = serialBuf.substring(9).toInt(); if(n < 0) n = 0; if(n > PIN_ATTEMPT_MAX) n = PIN_ATTEMPT_MAX;
@@ -31287,12 +31150,43 @@ static void wakeHoldGate(){
 // mount, the same OFFLINE force, no 5 s of black. ceremonyRequest() remains
 // for the PSBT-rescan offer inside a BTC life, where a restart still means
 // something (clean RAM after a reject/crash).
+// 14 Dec 2026 (the owner: "if coldcard allows then so should we"): USB data in the BITCOIN door is the
+// owner's choice, as Coldcard's Settings > Hardware On/Off > USB. On by default (as before, and the bench
+// channel runs over it); Off detaches the KEY from the computer for the whole Bitcoin life, so the cable
+// only charges. Set in BITCOIN > WALLETS > USB data. A power cycle brings USB back at the door screen; the
+// door re-applies it on every entry (the session screen after a soft reset included).
+static bool btcUsbOn(){
+  Preferences p; p.begin("device", true, NVSPART_SEC);
+  const bool on = p.getBool("btcusb", true);
+  p.end(); return on;
+}
+static void btcUsbSave(bool on){
+  Preferences p; p.begin("device", false, NVSPART_SEC);
+  p.putBool("btcusb", on);
+  p.end();
+}
+static bool btcUsbSwitchable(){
+#ifdef FAVILLA_FIDO_PROBE
+  return true;     // TinyUSB (USB-OTG): the KEY can drop off the bus and come back
+#else
+  return false;    // the serial-port JTAG builds: no switch
+#endif
+}
+static void btcUsbApply(bool on){
+#ifdef FAVILLA_FIDO_PROBE
+  const bool ok = on ? tud_connect() : tud_disconnect();
+  LOG_BOOT("[BTC] USB data %s in the BITCOIN door (%s)\n", on ? "on" : "off: charging only", ok ? "done" : "NOT SUPPORTED");
+#else
+  (void)on;
+#endif
+}
 static void ceremonyEnterInPlace(const char* why){
   g_ceremonyBoot = true;
   g_ceremonyStart = millis();
   deviceMode = MODE_OFFLINE; effectiveMode = MODE_OFFLINE;   // every radio bring-up branch keys off this
   g_doorChoice = DOOR_BTC; doorSave(DOOR_BTC);
   LOG_BOOT("[CEREMONY] Bitcoin session entered in place (%s) - radios will not be initialised this boot\n", why);
+  if(!btcUsbOn()) btcUsbApply(false);   // 14 Dec 2026: the owner's USB setting
   // 19 Oct 2026: the camera pre-init at boot step 17 runs only when the
   // device is already OFFLINE, and the door is chosen AFTER step 17, so an
   // in-place Bitcoin session started with the driver never initialised. The
@@ -32097,9 +31991,9 @@ void setup(){
         // be the same"): the BITCOIN and PASSKEY doors put their own PIN pads
         // up the same way. 11w: their pads are live in the gap too (prePinStart);
         // their entry loops adopt what was pressed.
-        else if(g_doorChoice == DOOR_BTC){ btcSpendPinPreview(); prePinStart(prePinDrawBtc); }
+        else if(g_doorChoice == DOOR_BTC){ if(!g_btcPins.spent() && !g_btcPins.left()){ btcSpendPinPreview(); prePinStart(prePinDrawBtc); } }   // issue #139: no pad while the door is waiting or locked
 #ifdef FAVILLA_PASSKEY_DOOR
-        else if(g_doorChoice == DOOR_PASSKEY){ pkPinPadPreview(); prePinStart(prePinDrawVault); }
+        else if(g_doorChoice == DOOR_PASSKEY){ if(!g_pkPins.spent() && !g_pkPins.left()){ pkPinPadPreview(); prePinStart(prePinDrawVault); } }
 #endif
         bootMark("fade to the PIN pad");
         doorSave(g_doorChoice);   // survives the soft resets of this power-on life
@@ -32129,6 +32023,7 @@ void setup(){
       } else if(g_ceremonyBoot){
         LOG_BOOT("[BOOT] ceremony boot == BTC door (offline, PSBT signing)\n");
         deviceMode = MODE_OFFLINE; effectiveMode = MODE_OFFLINE;
+        if(!btcUsbOn()) btcUsbApply(false);   // 14 Dec 2026: the owner's USB setting
         g_doorChoice = DOOR_BTC;
         doorSave(DOOR_BTC);
       } else {
@@ -33409,9 +33304,9 @@ void loop(){
     cameraStop(); pwrIdle();
     // Show brief confirmation then return to menu
     spr.fillSprite(C_BG);
-    uiHeader("SCANNED",C_GREEN);
-    fSet(F_BODY); spr.setTextColor(C_DIM);
-    fDrawCentre("Result sent to app",120,112); fEnd();
+    uiNoHeader(); uiBigTick(120, 98, C_GREEN);   // 16 Dec 2026: a tick, no header
+    fSet(F_HEAD); spr.setTextColor(C_EB_INK);
+    fDrawCentre("Sent to the app",120,120); fEnd();
     uiFooter(); dispPush(); delay(1000);
     nextState=ST_MENU;
   }
@@ -33878,5 +33773,6 @@ void loop(){
 #include "signing_settings.inc"
 #include "ceremony.inc"
 #include "bitcoin_menu.inc"
+#include "seed_card_test.h"   // 18 Dec 2026: Settings > Device > Seed card test (bench env only); needs msPickFrom from bitcoin_menu.inc
 #include "ember_bench.inc"   // 28 Oct 2026: Emberwill bench commands (FAVILLA_BENCH_PROBES only)
 #include "ember_mvp.inc"     // 28 Oct 2026: Emberwill owner/heir loop (FAVILLA_BENCH_PROBES only for now)

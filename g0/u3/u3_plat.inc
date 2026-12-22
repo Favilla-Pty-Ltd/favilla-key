@@ -16,7 +16,9 @@
  *   5  booted only: bootloader and image header 0x08000000 .. U3_IMAGE_BASE-1, RO, NO execute
  *   booted only, region 1 then ends at staging; 6 staging + install record RW, NO execute;
  *   7 the rest up to the data pages RO, NO execute (the floor page in it is secure anyway)
- *   2  data pages 0x080FB000 .. 0x080FFFFF      RW  NO execute (HAL_FLASH_Program stores to the address)
+ *   2  data pages 0x080F9000 .. 0x080FFFFF      RW  NO execute (HAL_FLASH_Program stores to the address);
+ *      13 Dec 2026: from the PIN try log (PL_PAGE_ADDR); the floor page 0x080FA000 inside it is secure, so a
+ *      non-secure access faults whatever this region says
  *   3  SRAM       0x20000000 .. U3_RAM_TOP-1     RW  NO execute (booted: the top 4 KB is the bootloader's, secure)
  *   4  periph     0x40000000 .. 0x5FFFFFFF      RW  NO execute, device memory
  * Background: the ARM default map (system memory, OTP, PPB).
@@ -50,14 +52,14 @@ static void mpu_init(void) {
     /* staging and the install record are written by u3_update.inc (stores to the address): RW, never executed */
     u3_mpu_region(1, U3_IMAGE_BASE + U3_IMAGE_CAP, BI_STAGE_ADDR - 1u, U3_MPU_ATTR_FLASH, MPU_REGION_PRIV_RO, MPU_INSTRUCTION_ACCESS_DISABLE);
     u3_mpu_region(6, BI_STAGE_ADDR, BI_CTRL_ADDR + BI_PAGE - 1u, U3_MPU_ATTR_FLASH, MPU_REGION_PRIV_RW, MPU_INSTRUCTION_ACCESS_DISABLE);
-    u3_mpu_region(7, BI_CTRL_ADDR + BI_PAGE, ES_STATE_B_ADDR - 1u, U3_MPU_ATTR_FLASH, MPU_REGION_PRIV_RO, MPU_INSTRUCTION_ACCESS_DISABLE);
+    u3_mpu_region(7, BI_CTRL_ADDR + BI_PAGE, PL_PAGE_ADDR - 1u, U3_MPU_ATTR_FLASH, MPU_REGION_PRIV_RO, MPU_INSTRUCTION_ACCESS_DISABLE);
 #else
-    u3_mpu_region(1, U3_IMAGE_BASE + U3_IMAGE_CAP, ES_STATE_B_ADDR - 1u, U3_MPU_ATTR_FLASH, MPU_REGION_PRIV_RO, MPU_INSTRUCTION_ACCESS_DISABLE);
+    u3_mpu_region(1, U3_IMAGE_BASE + U3_IMAGE_CAP, PL_PAGE_ADDR - 1u, U3_MPU_ATTR_FLASH, MPU_REGION_PRIV_RO, MPU_INSTRUCTION_ACCESS_DISABLE);
 #endif
 #if U3_IMAGE_BASE > 0x08000000u
     u3_mpu_region(5, 0x08000000u, U3_IMAGE_BASE - 1u, U3_MPU_ATTR_FLASH, MPU_REGION_PRIV_RO, MPU_INSTRUCTION_ACCESS_DISABLE);
 #endif
-    u3_mpu_region(2, ES_STATE_B_ADDR, KS_PAGE_ADDR + KS_PAGE_SIZE - 1u, U3_MPU_ATTR_FLASH, MPU_REGION_PRIV_RW, MPU_INSTRUCTION_ACCESS_DISABLE);
+    u3_mpu_region(2, PL_PAGE_ADDR, KS_PAGE_ADDR + KS_PAGE_SIZE - 1u, U3_MPU_ATTR_FLASH, MPU_REGION_PRIV_RW, MPU_INSTRUCTION_ACCESS_DISABLE);
     u3_mpu_region(3, 0x20000000u, U3_RAM_TOP - 1u, U3_MPU_ATTR_SRAM, MPU_REGION_PRIV_RW, MPU_INSTRUCTION_ACCESS_DISABLE);
     u3_mpu_region(4, 0x40000000u, 0x5FFFFFFFu, U3_MPU_ATTR_DEV,  MPU_REGION_PRIV_RW, MPU_INSTRUCTION_ACCESS_DISABLE);
     HAL_MPU_Enable(MPU_PRIVILEGED_DEFAULT);

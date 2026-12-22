@@ -25,17 +25,15 @@ static void ceremonyDrawOffer(const char* why, bool armed, bool lowBatt) {
   if (lowBatt) {
     // Dedicated warning screen — the ceremony steps are noise when the only
     // valid action is charging. Amber header, the warning as the hero.
-    uiHeader("Bitcoin", C_AMBER);
-    fSet(F_HEAD); spr.setTextColor(C_AMBER);
-    fDrawCentre("WARNING", 120, 66); fEnd();
+    uiNoHeader();   // 16 Dec 2026: BATTERY LOW is the hero; no header, no WARNING above it
     fSet(F_TITLE); spr.setTextColor(C_AMBER);
-    fDrawCentre("BATTERY LOW", 120, 96); fEnd();
+    fDrawCentre("BATTERY LOW", 120, 70); fEnd();
     fSet(F_HEAD); spr.setTextColor(C_FG);
-    fDrawCentre("CHARGE BEFORE TX", 120, 140); fEnd();
+    fDrawCentre("Charge before signing", 120, 112); fEnd();
     if (battPercent >= 0) {
       char pb[12]; snprintf(pb, sizeof(pb), "%d%%", battPercent);
       fSet(F_BODY); spr.setTextColor(C_MUTED);
-      fDrawCentre(pb, 120, 168); fEnd();
+      fDrawCentre(pb, 120, 140); fEnd();
     }
     fSet(F_BODY); spr.setTextColor(C_DIM);
     fDrawCentre("BACK TO EXIT", 120, 202); fEnd();
@@ -84,16 +82,16 @@ void ceremonyFinish(const char* msg) {
   // returns; never soft-reboots.
   pwrIdle();
   spr.fillSprite(C_BG);
-  uiHeader("Bitcoin", C_EB_BRASS);
+  uiNoHeader();   // 16 Dec 2026: SLEEPING is the hero; everything up 6 px
   fSet(F_HEAD); spr.setTextColor(C_TEXT2);
-  fDrawCentre(msg, 120, 52); fEnd();
+  fDrawCentre(msg, 120, 46); fEnd();
   fSet(F_TITLE); spr.setTextColor(C_FG);
-  fDrawCentre("SLEEPING", 120, 92); fEnd();
+  fDrawCentre("SLEEPING", 120, 86); fEnd();
   fSet(F_BODY); spr.setTextColor(C_TEXT2);
-  fDrawCentre("Wake to continue Bitcoin", 120, 140); fEnd();
+  fDrawCentre("Wake to continue Bitcoin", 120, 134); fEnd();
   fSet(F_BODY); spr.setTextColor(C_DIM);
-  fDrawCentre("Two LEFT buttons together:", 120, 176);
-  fDrawCentre("restart to use Nostr", 120, 194); fEnd();
+  fDrawCentre("Two LEFT buttons together:", 120, 172);
+  fDrawCentre("restart to use Nostr", 120, 190); fEnd();
   dispPush();
   unsigned long t0 = millis();
   while (millis() - t0 < 3000UL) { esp_task_wdt_reset(); delay(50); }

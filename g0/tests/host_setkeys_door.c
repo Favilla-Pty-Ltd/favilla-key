@@ -27,6 +27,8 @@ static int ss_erase(void) { return 1; }
 static int ks_store(const uint8_t *a, const uint8_t *b, const uint8_t *c, uint8_t g) { (void)a; (void)b; (void)c; (void)g; return 1; }
 static void gen_set(uint8_t g) { (void)g; }
 static void uv_clear(void) {}
+static void psec_forget(void) {}   /* PIN mods, 13 Dec 2026 */
+static int pl_erase(void) { return 1; }
 static void entropy_mix(const uint8_t *p, size_t n) { (void)p; (void)n; }
 #include "extracted_setkeys.inc"
 static int fails = 0;

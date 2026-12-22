@@ -26,7 +26,7 @@
  *            outputs sealed32 || xonly_pub32 || check8, where sealed = k_pub
  *            under K_G0 (useless to the ESP32) and check = HMAC(K_vault, "CHK")[0:8].
  *            The ESP32 wraps sealed under K_PKN and stores it as SE_OBJ_VPUB,
- *            which VSIGN_INIT reads in a NOSTR life. No budget: it opens nothing.
+ *            (v31: nothing is sealed, see vpub_glue.inc). No budget: it opens nothing.
  * op 5 IMPORT (v15): opens the import window (pk_glue.inc).
  * op 6 LABEL (v15, 3 Nov 2026, Vault spec 7f P4-8): data = a sealed record of
  *            kind 2 (a password entry; the kind is in the MACed header).
@@ -91,6 +91,16 @@
                               "FAVILLA-FOLDER-ANSWER-v1\0" || challenge i). Out: c x 32. No budget:
                               it opens no record. K_vault comes from the seed, so a KEY restored
                               from its words gives the same answers; K_folder never leaves the G0. */
+#define VLT_OP_HASH  12   /* 15 Dec 2026 (hchk.h): data = slot (2 BE) || a sealed password record (as OPEN). Opened here,
+                              the password's SHA-1 kept in RAM, never sent. Counts as an OPEN. Out: prefix 3 (20 bits) ||
+                              another slot with the same password (2 BE, 0xFFFF none) || strength (1..3). */
+#define VLT_OP_MATCH 13   /* data = last (0/1) || prefix 3 || k x 18 (a Have I Been Pwned bucket part, as the phone packs it).
+                              No SE. PASSKEY life. Out on the last part only: slot (2 BE) || breached (1) for each slot
+                              HASH armed with that prefix (then disarmed: one verdict per HASH); nothing for a part. */
+#define VLT_OP_VSIGN 14   /* v31 (19 Dec 2026, issue #131): start the backup event's signature. data = event id 32 || h 32.
+                          * Out: R0 (33). PASSKEY life only; AE_FINISH releases it. Opens no record: no budget. */
+#define VLT_OP_MATCH5 15  /* v32 (22 Dec 2026, issue #142): MATCH with the first 5 bytes of each suffix (k x 5), about 100 a part instead of 28. */
+#define VLT_E_SMALL  0xE4   /* MATCH: the whole bucket under 100 suffixes: no verdict, the slots disarmed */
 #define VLT_E_FOLDER 0xEF   /* FOLDER: c not 1 or 2, wrong length, or not a PASSKEY life */
 #define VLT_E_INPUT  0xE1   /* no VAULT_IN, bad op, bad length or a malformed plaintext */
 #define VLT_E_KEYS   0xE2   /* no keys, or no Door-1 boot lock this life */
@@ -109,6 +119,7 @@
 #define VLT_TOTP_FWD  1200u
 static uint64_t g_totp_last = 0;   /* v17: the time of the last code served this power-on life (0: none yet) */
 static int vlt_pubseal(const uint8_t kv[32], uint8_t out72[72]);   /* vpub_glue.inc (v14) */
+static int vlt_vsign(const uint8_t kv[32], const uint8_t in64[64], uint8_t r0[33]);   /* vpub_glue.inc (v31) */
 
 static uint8_t g_vlt_in[VLT_IN_LEN]; static volatile uint8_t g_vlt_in_valid = 0;
 static uint8_t g_vlt_out[VLT_OUT_LEN];
@@ -141,6 +152,16 @@ static int do_vault(void) {
     /* Input shape first: nothing is fetched for a request that cannot be served. */
     if (!g_vlt_in_valid || n > VLT_DATA_MAX) res = VLT_E_INPUT;
     else if (op == VLT_OP_LIMIT) { if (n != 0) res = VLT_E_INPUT; else { vlt_lim_out(o); on = 6; goto out; } }   /* v24: no keys, no SE */
+#ifdef FAV_HCHK   /* 15 Dec 2026: the vault TEST image and the U375 (1.1 KB; the plain G0 image has not the room: the ESP32 falls back) */
+    else if (op == VLT_OP_MATCH || op == VLT_OP_MATCH5) {   /* no SE, the hashes HASH left here */
+        const size_t w = op == VLT_OP_MATCH5 ? HC_SHORT : 18u;
+        if (n < 4 || (n - 4) % w || in[0] > 1) res = VLT_E_INPUT;
+        else if (!g_keys_valid || g_door != DOOR_PASSKEY) res = VLT_E_KEYS;
+        else { int m = hc_match(in[0], in + 1, in + 4, (n - 4) / w, w, o, VLT_DATA_MAX); if (m < 0) res = VLT_E_SMALL; else on = 3u * (size_t)m; }
+        goto out;
+    }
+    else if (op == VLT_OP_HASH) { if (n < 2 + VLT_OVER + 16 || (n - 2 - VLT_OVER) % 16 || in[2 + 12] != VLT_KIND_PASSWORD || (((uint16_t)in[0] << 8) | in[1]) >= HC_SLOTS) res = VLT_E_INPUT; else if (g_vlt_limit && !g_vlt_open_left) res = VLT_E_BUDGET; }
+#endif
     else if (op == VLT_OP_SETLIM) { if (n != 1 || !VLT_LIM_OK(in[0])) res = VLT_E_LIMIT; else if (!armed || g_door != DOOR_PASSKEY) res = VLT_E_LIMIT; }
     else if (op == VLT_OP_RDPLOCK) { if (n != 1 || in[0] < 1 || in[0] > 2 || !armed || g_door != DOOR_PASSKEY) res = VLT_E_RDP; }   /* v25: as SETLIM */
     else if (op == VLT_OP_SEAL) { if (n < VLT_HDR + 2 || n - VLT_HDR > VLT_PT_MAX || in[VLT_HDR] == 0 || in[VLT_HDR] > 253 || 1u + in[VLT_HDR] > n - VLT_HDR) res = VLT_E_INPUT;   /* site 1..253 (review 2 Nov) */
@@ -153,6 +174,7 @@ static int do_vault(void) {
                if (g_totp_last && (t + VLT_TOTP_BACK < g_totp_last || t > g_totp_last + VLT_TOTP_FWD)) res = VLT_E_TIME; } }
     else if (op == VLT_OP_TAG)  { if (n < 1 || n > 253) res = VLT_E_INPUT; else if (!impT && g_vlt_limit && !g_vlt_tag_left) res = VLT_E_TAGBUDGET; }
     else if (op == VLT_OP_PUBSEAL) { if (n != 0) res = VLT_E_INPUT; }
+    else if (op == VLT_OP_VSIGN) { if (n != 64 || g_door != DOOR_PASSKEY) res = VLT_E_INPUT; }   /* v31 */
     else if (op == VLT_OP_FOLDER) { if (n < 1 || (in[0] != 1 && in[0] != 2) || n != 1u + 32u * in[0] || g_door != DOOR_PASSKEY) res = VLT_E_FOLDER; }   /* v28 */
     else if (op == VLT_OP_LABEL) { if (n < VLT_OVER + 16 || (n - VLT_OVER) % 16 || (in[12] != VLT_KIND_PASSWORD && in[12] != VLT_KIND_TOTP)) res = VLT_E_INPUT; else if (g_lbl_used >= VLT_LABEL_PER_LIFE) res = VLT_E_LABEL; }
     else if (op == VLT_OP_IMPORT) { if (n != 0) res = VLT_E_INPUT; else if (!armed || g_door != DOOR_PASSKEY || g_imp_used) res = VLT_E_IMPORT; }   /* v19: imports happen in VAULT mode */
@@ -198,6 +220,9 @@ static int do_vault(void) {
     } else if (op == VLT_OP_PUBSEAL) {
         if (vlt_pubseal(kv, o) != 0) { res = VLT_E_PUBKEY; goto out; }
         on = 72;
+    } else if (op == VLT_OP_VSIGN) {   /* v31: the master read above proves the VAULT PIN window is open */
+        if (vlt_vsign(kv, in, o) != 0) { res = VLT_E_PUBKEY; goto out; }
+        on = 33;
     } else if (op == VLT_OP_TAG) {
         vlt_sub(kv, "SITE", in, n, h); memcpy(o, h, 8); on = 8;
         if (impT) g_imp_tag--; else if (g_vlt_limit) g_vlt_tag_left--;
@@ -215,9 +240,11 @@ static int do_vault(void) {
         hmac_sha256(km, 32, o, VLT_HDR + 24 + ct, o + VLT_HDR + 24 + ct);
         on = VLT_OVER + ct;
         if (impS) g_imp_seal--; else if (g_vlt_limit) g_vlt_tag_left--;
-    } else {   /* OPEN, LABEL (v15) and TOTP (v17) */
-        uint64_t tnow = 0;
+    } else {   /* OPEN, LABEL (v15), TOTP (v17) and HASH (15 Dec 2026) */
+        uint64_t tnow = 0; uint16_t hslot = 0;
         if (op == VLT_OP_TOTP) { for (int i = 0; i < 8; i++) tnow = (tnow << 8) | in[i]; in += 8; n -= 8; }
+        if (op == VLT_OP_HASH) { hslot = (uint16_t)(((uint16_t)in[0] << 8) | in[1]); in += 2; n -= 2; }
+        (void)hslot;
         size_t ct = n - VLT_OVER;
         hmac_sha256(km, 32, in, n - 32, h);
         uint8_t d = 0; for (int i = 0; i < 32; i++) d |= (uint8_t)(h[i] ^ in[n - 32 + i]);
@@ -243,6 +270,17 @@ static int do_vault(void) {
             if (!ok) { res = VLT_E_AUTH; goto out; }   /* not a TOTP record's shape */
             if (g_vlt_limit) g_vlt_open_left--;
             g_totp_last = tnow;
+#ifdef FAV_HCHK
+        } else if (op == VLT_OP_HASH) {   /* [sl][site][ul][user][pl][pass]...: only the prefix, a reuse and the strength leave */
+            size_t pl = ct - pad, k = 0, wl = 0;
+            if (pl >= 1) { k = 1u + p[0]; if (k < pl) { k += 1u + p[k]; if (k < pl) { wl = p[k]; k++; } } }
+            if (!wl || k + wl > pl) { res = VLT_E_AUTH; goto out; }   /* not a password entry's shape */
+            uint8_t sh[20], r5[5]; g0_sha1(p + k, wl, sh);
+            const uint8_t st = hc_strength(p + k, wl);
+            (void)hc_put(hslot, sh, r5); secure_wipe(sh, 20);
+            secure_wipe(o, VLT_OUT_LEN - 12); memcpy(o, r5, 5); o[5] = st; on = 6;
+            if (g_vlt_limit) g_vlt_open_left--;
+#endif
         } else if (op == VLT_OP_LABEL) {   /* keep [siteLen][site][uLen][user]; the password and note never leave */
             size_t pl = ct - pad, k = 0;
             if (pl >= 1) { k = 1u + p[0]; if (k < pl) k += 1u + p[k]; else k = pl + 1; }

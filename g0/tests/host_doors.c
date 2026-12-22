@@ -28,7 +28,7 @@
 #define G0_CMD_DOORPASSKEY 0x20
 #define G0_CMD_MODEDOOR 0x21
 #define G0_CMD_PKSIGN 0x22   /* restorable passkeys, 30 Oct 2026 */
-#define G0_CMD_VSIGN_INIT 0x29   /* v14 vault backup signature */
+#define G0_CMD_VSIGN_INIT 0x29   /* RETIRED v31: no handler, not accepted */
 #define G0_CMD_VAULT 0x28    /* vault records, 2 Nov 2026 */
 #define G0_CMD_EM_HEADER 0x30
 #define G0_CMD_EM_SET 0x31
@@ -46,7 +46,7 @@
 #define AE_KIND_NONE 0
 #define AE_KIND_SCHNORR 1
 #define AE_KIND_BTC 2
-static struct { uint8_t kind; } g_ae;
+static struct { uint8_t kind, vault; } g_ae;   /* v31: vault = a backup signature (VAULT op VSIGN) */
 #define DOOR_UNSET 0
 #define DOOR_NOSTR 1
 #define DOOR_BTC 2
@@ -126,13 +126,18 @@ int main(void) {
         { G0_CMD_EM_AWAY,     {1,1,0,0}, "EM_AWAY"     }, { G0_CMD_EM_STATUS,   {1,1,1,1}, "EM_STATUS" },
         { G0_CMD_MODERESET,   {1,1,1,1}, "MODERESET"   }, { G0_CMD_WIPEALL,     {1,1,1,1}, "WIPEALL" },
         { G0_CMD_DOORPASSKEY, {1,1,1,1}, "DOORPASSKEY (first-wins is in do_door)" },
-        { G0_CMD_PKSIGN,      {0,0,0,1}, "PKSIGN (v19: PASSKEY only)" }, { G0_CMD_VSIGN_INIT, {1,1,0,0}, "VSIGN_INIT (v14: NOSTR only, never PASSKEY)" }, { G0_CMD_VAULT, {0,0,0,1}, "VAULT (v19: PASSKEY only)" },
+        { G0_CMD_PKSIGN,      {0,0,0,1}, "PKSIGN (v19: PASSKEY only)" }, { G0_CMD_VAULT, {0,0,0,1}, "VAULT (v19: PASSKEY only)" },
     };
     int tbl = 1;
     for (unsigned i = 0; i < sizeof T / sizeof T[0]; i++)
         for (int d = 0; d < 4; d++) { g_door = d; if (door_permits(T[i].c) != T[i].want[d]) { printf("      %s in door %d: got %d\n", T[i].n, d, door_permits(T[i].c)); tbl = 0; } }
     check(tbl, "door_permits: every listed command x every door (UNSET, NOSTR, BTC, PASSKEY) as the table says");
-    g_door = DOOR_PASSKEY; g_ae.kind = AE_KIND_SCHNORR; check(door_permits(G0_CMD_AE_FINISH) == 0, "AE_FINISH of a Schnorr INIT refused in a PASSKEY life");
+    g_door = DOOR_PASSKEY; g_ae.kind = AE_KIND_SCHNORR; g_ae.vault = 0; check(door_permits(G0_CMD_AE_FINISH) == 0, "AE_FINISH of a Nostr Schnorr INIT refused in a PASSKEY life");
+    g_ae.vault = 1; check(door_permits(G0_CMD_AE_FINISH) == 1, "v31: AE_FINISH of a backup signature (VAULT op VSIGN) allowed in a PASSKEY life");
+    g_door = DOOR_NOSTR; check(door_permits(G0_CMD_AE_FINISH) == 0, "v31: AE_FINISH of a backup signature refused in a NOSTR life");
+    g_door = DOOR_UNSET; check(door_permits(G0_CMD_AE_FINISH) == 0, "v31: and in an unset life");
+    g_door = DOOR_BTC;   check(door_permits(G0_CMD_AE_FINISH) == 0, "v31: and in a BTC life");
+    g_ae.vault = 0; g_door = DOOR_PASSKEY;
     g_door = DOOR_NOSTR;  check(door_permits(G0_CMD_AE_FINISH) == 1, "... and still allowed in a NOSTR life");
     g_ae.kind = AE_KIND_NONE;
 

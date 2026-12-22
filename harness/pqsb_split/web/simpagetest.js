@@ -22,7 +22,7 @@ const WORDS = 'abandon abandon abandon abandon abandon abandon abandon abandon a
   await S.waitForSelector('#simShow');
   ok(!(await S.$('[data-pick="Level64"]')) && !!(await S.$('[data-pick="Level80"]')) && !!(await S.$('[data-pick="Level88"]')), 'restored; the menu offers levels 80 and 88 only, as a KEY does');
   await S.evaluate(() => __vault.sim().levels.push(64)); await S.click('#back'); await S.click('#simOpen');     // level 64 for the test: a quick search
-  await S.selectOption('#simIndex', '7'); await S.click('[data-pick="Level64"]'); await S.click('#simShow');
+  await S.selectOption('#simIndex', '7'); await S.click('[data-pick="Level64"]'); await S.click('[data-pick="LockV2"]'); await S.click('#simShow');   // 17 Dec 2026: Strong is the default now; this test spends a V2 vault made before
   const lockParts = await t.grab(S, '#simLockQr');
   for (const pg of [S, W]) await pg.evaluate(() => { window.__clip = ''; Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async x => { window.__clip = x; }, readText: async () => window.__clip } }); });
   await S.click('#simLockCopy'); const lockText = await S.evaluate(() => window.__clip);

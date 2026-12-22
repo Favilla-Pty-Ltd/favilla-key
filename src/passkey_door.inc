@@ -346,14 +346,18 @@ bool se_pk_master_read(uint8_t out64[64]) {
   if (!ok) { mbedtls_platform_zeroize(out64, 64); Serial.println("[PK2B] master: K_PK refused (not at V_3?)"); }
   return ok;
 }
-// Phase 3, v19: the vault backup publishing key copy. sealed32 is k_pub under
-// K_G0 (G0 VAULT PUBSEAL, PASSKEY life, kept in nvs_sec until now). Written in
-// the NOSTR life inside the daily session with the Nostr key's policy: G0 READ
-// only while Door 1 is unlocked, daily PIN DELETE, RECOVER DELETE. VSIGN strips
-// the daily layer and then K_G0.
+// Issue #131 (19 Dec 2026): the vault backup is signed in the VAULT life (G0 v31,
+// VAULT op VSIGN), so the publishing key copy under the daily PIN is no longer
+// made or read. A KEY set up before that still holds one (SE_OBJ_VPUB: k_pub
+// under K_G0 under the daily layer): the first daily unlock deletes it. The
+// daily PIN may DELETE it (its policy, as the Nostr key's).
 bool se_vpub_present() { return g_ready && se_object_exists(SE_OBJ_VPUB); }
-bool se_vpub_write(const uint8_t sealed32[32]) {
-  return provisionScalarInto(SE_OBJ_VPUB, sealed32, "vault backup publishing key (daily layer)");
+bool se_vpub_delete_in_session() {
+  if (!g_pin_session_open) return false;
+  if (!se_object_exists(SE_OBJ_VPUB)) return true;
+  bool ok = deleteInSession(g_session_id, SE_OBJ_VPUB);
+  Serial.printf("[VAULT] old publishing key copy (daily layer) %s\n", ok ? "deleted" : "delete FAILED");
+  return ok && !se_object_exists(SE_OBJ_VPUB);
 }
 // ---------------------------------------------------------------------------
 // v19: K_IXN is no longer made (no NOSTR copies); present/delete stay so an

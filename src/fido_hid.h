@@ -189,6 +189,11 @@ static void setBackend(const Backend& b) { g_be = b; }
 struct UpReq { volatile uint8_t state; char rp[256];   // 11cv: a whole DNS name (253), never cut on the prompt
                 char what[24]; volatile uint32_t seq; volatile uint8_t kind; };
 static UpReq g_up = { 0, {0}, {0}, 0, 0 };
+// 16 Dec 2026 (Josh: "feels a little disconnected"): how an answered request
+// ended, for the KEY's Signing in / Signed in pages. seq is written last.
+struct UpDone { volatile uint32_t seq; volatile uint8_t st; volatile uint8_t reg; };
+static UpDone g_upDone = { 0, 0, 0 };
+static volatile uint8_t g_lastCborSt = 0;   // the status byte of the last CBOR reply sent
 // kind 3 (2 Nov 2026): the account picker for a sign-in with no username. The
 // FIDO task fills g_pick before the request, the main loop draws it and writes
 // the chosen row to sel before it sets state 2. Choosing is the presence.
@@ -234,6 +239,7 @@ static volatile uint32_t g_kaCid = 0;
 static volatile uint8_t  g_kaSt = 0;
 static void sendMsgLocked(uint32_t cid, uint8_t cmd, const uint8_t* data, size_t n) {
   if (cmd != CMD_KEEPALIVE && cid == g_kaCid) g_kaCid = 0;   // the reply ends the keepalives
+  if (cmd == CMD_CBOR && n) g_lastCborSt = data[0];
   if (cid == CID_BLE) { if (g_bleTx) g_bleTx(cmd, data, n); return; }   // 9a: Bluetooth replies leave by Bluetooth
   uint8_t pkt[64]; size_t off = 0; uint8_t seq = 0;
   memset(pkt, 0, 64); wr32(pkt, cid); pkt[4] = 0x80 | cmd; pkt[5] = n >> 8; pkt[6] = n & 0xFF;
@@ -904,8 +910,10 @@ static void handle(uint32_t cid, uint8_t cmd, const uint8_t* d, size_t n) {
       uint8_t r[96]; size_t rn = buildGetInfo(r); sendMsg(cid, CMD_CBOR, r, rn); g_getinfo++;
       Serial.printf("[FIDO] getInfo answered (%u bytes)\n", (unsigned)rn);
       return; }
-    case CTAP2_MAKE_CREDENTIAL: Serial.printf("[FIDO] makeCredential (%u bytes)\n", (unsigned)n); kaBegin(cid, KA_PROCESSING); doMakeCredential(cid, d + 1, n - 1); kaEnd(); return;
-    case CTAP2_GET_ASSERTION:   Serial.printf("[FIDO] getAssertion (%u bytes)\n", (unsigned)n);   kaBegin(cid, KA_PROCESSING); doGetAssertion(cid, d + 1, n - 1); kaEnd(); return;
+    case CTAP2_MAKE_CREDENTIAL: Serial.printf("[FIDO] makeCredential (%u bytes)\n", (unsigned)n); kaBegin(cid, KA_PROCESSING); doMakeCredential(cid, d + 1, n - 1); kaEnd();
+      g_upDone.st = g_lastCborSt; g_upDone.reg = 1; g_upDone.seq = g_up.seq; return;
+    case CTAP2_GET_ASSERTION:   Serial.printf("[FIDO] getAssertion (%u bytes)\n", (unsigned)n);   kaBegin(cid, KA_PROCESSING); doGetAssertion(cid, d + 1, n - 1); kaEnd();
+      g_upDone.st = g_lastCborSt; g_upDone.reg = 0; g_upDone.seq = g_up.seq; return;
     default:
       sendStatus(cid, ST_INVALID_COMMAND);
       Serial.printf("[FIDO] CTAP2 command 0x%02X refused (not in step 2)\n", d[0]);

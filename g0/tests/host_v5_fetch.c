@@ -57,6 +57,13 @@ int scp03_cmd(scp03_session_t *s, uint8_t ins, uint8_t p1, uint8_t p2, const uin
     s->last_sw = 0x6985; return -1; }
 int scp03_close(scp03_session_t *s) { memset(s, 0, sizeof(*s)); return 0; }
 void scp03_wipe(scp03_session_t *s) { memset(s, 0, sizeof(*s)); }
+/* PIN mods (13 Dec 2026): the door 2 secret is modelled as held; the real door
+ * code (PINKEY, references, try log) is tested by the whole-G0 harness. */
+static uint8_t g_ref2[8]; static int g_ref2_set = 0, n_pl_ok = 0;
+static int pl_ok(uint8_t d) { (void)d; n_pl_ok++; return 1; }
+static int door_key(uint8_t d, uint8_t out[32]) { if (d != 2) return -1; memset(out, 0x5D, 32); return 0; }
+static int door_ref_set(uint8_t d, const uint8_t *sec, size_t n) { uint8_t h[32]; (void)d; sha256(sec, n, h); memcpy(g_ref2, h, 8); g_ref2_set = 1; return 1; }
+static int door_check(uint8_t d, const uint8_t *sec, size_t n) { uint8_t h[32]; (void)d; sha256(sec, n, h); return g_ref2_set && !memcmp(h, g_ref2, 8); }
 #include "extracted.inc"
 /* ── tests ── */
 static uint8_t neutral[32], btc[32], spent[32];

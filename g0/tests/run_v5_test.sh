@@ -10,7 +10,7 @@ def grab(a, b):
 parts=[grab("static const uint8_t INNER_PKT_MAGIC[4]", "\n")+"\n",
        grab("static const uint8_t MODE_CONST_SPENT[32]", "};")+"};\n",
        grab("static int g0_read_mode_pcr(scp03_session_t *s, uint8_t out[32]) {", "/* Generic doors (30 Oct 2026): do_modedoor(d)"),
-       grab("static void kseed_key(uint8_t key[32]) {", "/* SEEDSEAL: onboarding only."),
+       grab("static int kseed_key(uint8_t key[32]) {", "/* SEEDSEAL: onboarding only."),
        grab("/* v5.1: refused while a seed is stored here", "/* ===========================================================================\n * v4 (24 Sep 2026)")]
 open("/tmp/extracted.inc","w").write("".join(parts))
 PY

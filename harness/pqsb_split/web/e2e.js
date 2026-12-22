@@ -12,7 +12,7 @@ const T = __dirname + '/t'; fs.mkdirSync(T, { recursive: true });
   const b = await chromium.launch(); const pg = await t.page(b, { viewport: { width: 400, height: 860 } });
   ok((await pg.textContent('main')).includes('No vault yet'), 'the first page: no vault yet, one button');
   await t.addVault(pg, V.fvpl_hex);
-  ok((await pg.textContent('main')).includes('Vault 7 · level 64') && (await pg.textContent('#vChip')) === 'READY' && (await pg.textContent('#vAddr')) === V.address, 'the vault from the KEY\'s moving code: READY, its address');
+  ok((await pg.textContent('#barName')) === 'Vault 7' && (await pg.textContent('#vDetail')).includes('Level 64') && (await pg.textContent('#vChip')) === 'READY' && (await pg.textContent('#vAddr')) === V.address, 'the vault from the KEY\'s moving code: READY, its address');
   const prevDisp = C.hex(C.unhex(V.funding.txid_internal_hex).reverse());
   const badRaw = C.unhex(V.funding.tx_hex); badRaw[10] ^= 1;
   await t.depositByHand(pg, prevDisp, C.hex(badRaw));

@@ -187,11 +187,21 @@ constexpr uint8_t  G0_SELFTEST_VER_RDP = 25;  // SELFTEST v25: the owner's reado
 constexpr uint8_t  G0_SELFTEST_VER_NOCACHEKEY = 27;  // SELFTEST v27: CACHEKEY retired (#78): never asked
 constexpr uint8_t  G0_SELFTEST_VER_FOLDER = 28;  // SELFTEST v28 (3 Dec 2026, #111): VAULT op FOLDER, the sealed folder's answers
 constexpr uint8_t  G0_VAULT_LIMIT = 8, G0_VAULT_SETLIM = 9;   // v24: LIMIT out = now || next || OPENs left || TAGs left (0xFF none) || refills used || refills max; SETLIM in = 0/8/16/32/64/128, only straight after a right UVCHECK
+constexpr uint8_t  G0_VAULT_HASH = 12, G0_VAULT_MATCH = 13, G0_VAULT_MATCH5 = 15;   // 15 Dec 2026 (g0/src/hchk.h): the breach check's hashes stay on the G0
+constexpr uint8_t  G0_VAULT_VSIGN = 14;          // v31 (19 Dec 2026, #131): data = event id 32 || h 32 -> R0 (33); AE_FINISH -> sig. PASSKEY life only
+constexpr uint8_t  G0_SELFTEST_VER_MATCH5 = 32;  // SELFTEST v32: VAULT op MATCH5 (#142)
+constexpr uint8_t  G0_SELFTEST_VER_VSIGNV = 31;  // SELFTEST v31: a vault backup is signed in the VAULT life (VAULT op VSIGN); 0x29 is retired
 constexpr uint8_t  G0_VAULT_FOLDER = 11; // v28 (#111): in = n (1..2) || n x challenge 32, PASSKEY life only; out = n x answer 32 (HMAC under K_folder, seed-derived)
 constexpr uint8_t  G0_VAULT_TOTP = 7;   // v17: in = unix time (8, BE) || sealed kind 3 record; out = code (4, BE) || digits (1) || period (1)
 constexpr uint8_t  G0_VAULT_IMPORT = 5, G0_VAULT_LABEL = 6;   // v15: IMPORT out = SEALs left16 || TAGs left16; LABEL out = left16 || hdr13 || [sLen][site] || [uLen][user]
-constexpr uint8_t  G0_CMD_VSIGN_INIT = 0x29;   // v14: AE_IN = event id || h -> R0; AE_FINISH -> sig (vault backup)
+// 0x29 was VSIGN_INIT (v14 to v30: the backup signature in the NOSTR life). Retired in v31: never sent.
 constexpr uint8_t  G0_CMD_UVSET = 0x25, G0_CMD_UVCHECK = 0x26, G0_CMD_UVCLEAR = 0x27;
+// PIN mods (13 Dec 2026, firmware issue #128): the SE051 never holds a PIN. PINKEY turns the typed
+// PIN into the stand-in the SE's PIN object holds (8 bytes) and gives the G0 the door's secret for
+// this power-on life; the G0 writes the try to its own flash first and refuses at 10 tries with no
+// success after them. PINFORGET drops every door secret (lock). PINCHECK lets the G0 check the
+// passkey PIN against the master's inner layer at the door (it clears the G0's count; releases nothing).
+constexpr uint8_t  G0_CMD_PINKEY = 0x2C, G0_CMD_PINFORGET = 0x2D, G0_CMD_PINCHECK = 0x2E;
 constexpr uint8_t  G0_CMD_MODEDOOR    = 0x21; // mint V_d for the door the G0 holds (BTC or PASSKEY), from an ARMed latch
 constexpr uint8_t  G0_REG_AE_IN        = 0x19; // W, exactly 64 bytes
 constexpr uint8_t  G0_REG_AE_T         = 0x1A; // W, exactly 32 bytes
@@ -271,6 +281,8 @@ void g0_window_batch_begin();
 void g0_window_batch_end();
 bool g0_pk2b_present();   // SELFTEST v13
 bool g0_vpub_present();
+bool g0_match5_present();   // SELFTEST v32: VAULT op MATCH5 (#142)
+bool g0_vsignv_present();   // SELFTEST v31: VAULT op VSIGN (#131)
 bool g0_caps_known();   // 11 Nov 2026: the self-test register was read this boot (false = capabilities unknown, not old)   // SELFTEST v14: the vault backup publishing key ops
 bool g0_limit_present();  // SELFTEST v24: the owner's vault limit (VAULT ops 8 and 9)
 bool g0_v17_present();    // SELFTEST v17: VAULT TOTP
@@ -717,5 +729,13 @@ bool g0_pqv(uint8_t op, uint8_t level, uint32_t index, const uint8_t* req, size_
 bool g0_uv_set(const char* pin);
 int  g0_uv_check(const char* pin, uint8_t* left);
 void g0_uv_clear();
+// PIN mods. g0_pinkey: door 1 daily, 2 spend, 3 passkey; pin = 6 ASCII digits. Returns the G0's rc
+// (0 ok and s filled; 0xE2 locked: 10 tries with no success, wipe and restore; 0xE4 the wallet was
+// made before the PIN mods: wipe and restore; others: refused) or -1 if the G0 did not answer.
+// *tries (if given) = the tries the G0 has counted, this one included.
+int  g0_pinkey(uint8_t door, const char* pin, uint8_t s[8], uint8_t* tries);
+void g0_pin_forget();
+int  g0_pincheck(uint8_t door, bool forUpdate = false);   // 0 the G0's check passed (the count is clear), else its rc, -1 no answer.
+                                                         // forUpdate (U375, 14 Dec 2026): a right check arms one signer update for 60 s
 
 #endif

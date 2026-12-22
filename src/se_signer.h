@@ -161,7 +161,7 @@ extern uint32_t SE_OBJ_PK_MASTER;    // 0x20000038 + gen: the NOSTR copy of S_pk
 extern uint32_t SE_OBJ_K_PK;         // 0x20000039 + gen: AES, outer key of the PASSKEY copy
 extern uint32_t SE_OBJ_K_PKN;        // 0x2000003A + gen: AES, outer key of the NOSTR copy
 extern uint32_t SE_OBJ_PK_MASTER_P;  // 0x2000003B + gen: the PASSKEY copy of S_pk
-extern uint32_t SE_OBJ_VPUB;         // 0x2000003C + gen: IV || AES(K_PKN, AES(K_G0, k_pub)), the vault backup publishing key (phase 3)
+extern uint32_t SE_OBJ_VPUB;         // 0x2000003C + gen: RETIRED (#131, 19 Dec 2026). Was the vault backup publishing key under the daily layer; deleted at the first daily unlock
 // 3 Nov 2026 (Vault spec P4-10): the NOSTR life's wrap key for the site index key. Passkey PIN ENC|WRITE|DELETE
 // at V_3; daily PIN DEC|DELETE; RECOVER DELETE. Made when the gate opens, deleted when it closes. ESP32 only (not in the G0's list).
 extern uint32_t SE_OBJ_K_IXN;        // 0x2000003D + gen
@@ -171,6 +171,15 @@ extern uint32_t SE_OBJ_K_IXN;        // 0x2000003D + gen
 // encrypts the phone's challenge with it; that is the DM cache answer. The G0
 // is not involved (its CACHEKEY output could not be checked by this chip).
 extern uint32_t SE_OBJ_DM_KEY;       // 0x2000003E + gen
+// 17 Dec 2026 (#87): the latest-copy table for the sealed Bitcoin state and the
+// coin memory (src/fresh_table.h, src/fresh_se.inc). Readable and writable only
+// while MODE_PCR == SPENT (a Bitcoin life); RECOVER may delete it.
+extern uint32_t SE_OBJ_FRESH;        // 0x2000003F + gen
+bool se_fresh_exists();
+bool se_fresh_create(const char* why);          // onboarding, or the first Bitcoin life of an older KEY
+bool se_fresh_read(uint8_t* out);               // the whole table, FT_SIZE bytes
+bool se_fresh_write(uint32_t off, const uint8_t* d, uint32_t n);
+void se_fresh_bench_check();                    // serial "fresh test"
 bool se_provision_dm_key(const uint8_t nostr_priv[32]);   // daily session open (onboarding)
 bool se_dm_key_exists();
 // The answer to a 32-byte challenge: SHA-256("FAVILLA-DM-ANSWER-v1\0" ||
@@ -185,8 +194,8 @@ bool se_pk2b_create_keys();                       // onboarding: K_PK with its v
 // Inside an open passkey window with the session kept (se_pk_window_open(pin, true)).
 bool se_pk2b_write_copies(const uint8_t pkm64[64]);   // first PASSKEY login: PK_MASTER_P = IV || AES(K_PK, inner || tag), 80 B
 bool se_pk_master_read(uint8_t out64[64]);            // each window: inner || tag for the G0's PKM_IN
-bool se_vpub_present();                          // phase 3: the publishing key copy exists
-bool se_vpub_write(const uint8_t sealed32[32]);  // v19: NOSTR life, daily session open (daily layer over K_G0)
+bool se_vpub_present();                          // an old publishing key copy under the daily PIN still exists (made before #131)
+bool se_vpub_delete_in_session();                // #131: NOSTR life, daily session open: delete that copy (true when none is left)
 // P4-10 (3 Nov 2026): the site index key K_IDX, wrapped as IV(16) || AES(key, K_IDX)(32). Session-bound:
 // K_PK needs the passkey session at V_3 (a window with the session kept); K_IXN ENC likewise, DEC the daily session.
 bool se_idx_kixn_present();
@@ -682,6 +691,14 @@ bool se_pin_provision(const uint8_t *pin, size_t pin_len);
 //     only strands the seed (same as lockout) — it never exposes spend
 //     authority. The legacy 2-arg se_pin_provision targets SE_OBJ_PIN_DAILY.
 bool se_pin_provision_obj(uint32_t pinObjId, const uint8_t *pin, size_t pin_len);
+// PIN mods (13 Dec 2026, firmware issue #128). se_g0_deliver_keys: the G0 gets this wallet's keys
+// (SETKEYS) right after se_provision_recovery_auth and mode_btc_secret_begin, BEFORE the PIN objects,
+// whose stand-ins it makes. se_pin_forget_all: on every lock - the G0's door secrets and the stand-ins
+// kept for the life go. g_pinkey_last_rc: the G0's last PINKEY refusal (0xE2 locked, 0xE4 a wallet
+// made before the PIN mods: both mean wipe and restore).
+bool se_g0_deliver_keys();
+void se_pin_forget_all();
+extern int g_pinkey_last_rc;
 
 // ── se_pin_destroy (M5 — authenticated PIN deletion) ─────────────
 //

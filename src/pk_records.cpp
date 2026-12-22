@@ -61,6 +61,7 @@ static int      s_limit = -1;           // 25 Nov 2026: the G0's vault limit now
 static int      s_labelLeft = -1;
 static std::mutex s_mx;
 static void siteSetLocked(int s, const char* site, size_t n, const char* user, size_t un);   // P4-10 (3 Nov 2026), below; 11ey: user (nullptr = not known)
+static uint8_t s_settle = 0; static uint8_t* s_settleSnap = nullptr;   // rk_list_settle: [health, known] per slot, PSRAM
 static bool siteValidLocked(int s);   // 11ey: labelLocked asks the index first
 // 11fc: the kinds the site index carries: passwords and codes (site, account), passkeys (site, name/display)
 static bool ixKind(uint8_t k) { return k == RK_KIND_PASSWORD || k == RK_KIND_TOTP || k == RK_KIND_PASSKEY; }
@@ -354,7 +355,8 @@ static bool isKind(int i, uint8_t k) { return R->idx[i].used && R->idx[i].clear[
 #define s_hlth (R->hlth)         // 11dr: PSRAM (RkRam)
 #define s_hlthId (R->hlthId)
 static bool s_hlthLoaded = false, s_hlthDirty = false;
-struct PwHash { uint8_t id8[8]; uint8_t sha[20]; bool on; };
+struct PwHash { uint8_t id8[8]; uint8_t sha[20]; bool on; bool g0; };   // g0 (15 Dec 2026): sha holds the 20-bit prefix and a stand-in, the hash is on the G0
+static bool s_g0HashOff = false;   // the G0 has no VAULT HASH (older firmware): the ESP32 hashes, as before
 static PwHash* s_pwHash = nullptr;   // PSRAM, RAM only, wiped on lock
 #define s_bucketHit (R->bucketHit)   // 11dr: PSRAM; 11bc: a hit in an earlier part of a bucket that comes in parts
 static void hlthLoadLocked() {
@@ -417,6 +419,41 @@ static void hashNoteLocked(int s, const char* pw, size_t n) {
   mbedtls_platform_zeroize(sha, sizeof sha);
 }
 static bool hashOnLocked(int s) { return s_pwHash && s_pwHash[s].on && isKind(s, RK_KIND_PASSWORD) && !memcmp(s_pwHash[s].id8, R->idx[s].clear, 8); }
+// 15 Dec 2026 (the owner): the breach check's hash stays on the G0 (g0/src/hchk.h). VAULT HASH opens the
+// record there and gives back only the 20-bit prefix, another slot with the same password, and the strength.
+// The rest of sha is a stand-in, the same for slots that share a password (the reuse marks and classes work
+// on it unchanged), never a hash. RK_OK, RK_E_FORMAT (not this G0: fall back), or the vault error.
+static int g0HashLocked(int s) {
+  if (s_g0HashOff) return RK_E_FORMAT;
+  if (!isKind(s, RK_KIND_PASSWORD)) return RK_E_FORMAT;
+  if (!s_pwHash) { s_pwHash = (PwHash*)rkAlloc(sizeof(PwHash) * RK_MAX); if (!s_pwHash) return RK_E_NVS; memset(s_pwHash, 0, sizeof(PwHash) * RK_MAX); }
+  Preferences p; char k[5]; key(s, k); size_t n = 0;
+  if (p.begin(RK_NS, true, RK_PART)) { n = p.isKey(k) ? p.getBytesLength(k) : 0; if (n && n + 2 <= sizeof R->blob) n = p.getBytes(k, R->blob + 2, n); else n = 0; p.end(); }
+  if (!n) return RK_E_NVS;
+  R->blob[0] = (uint8_t)(s >> 8); R->blob[1] = (uint8_t)s;
+  size_t on = 0;
+  int r = vault(G0_VAULT_HASH, R->blob, n + 2, R->buf, &on);
+  mbedtls_platform_zeroize(R->blob, sizeof R->blob);
+  if (r == RK_E_G0 && s_lastRes == 0xE1) { s_g0HashOff = true; Serial.printf("[PW] this G0 has no VAULT HASH: the ESP32 hashes for the breach check, as before\n"); return RK_E_FORMAT; }
+  if (r) return r;
+  if (on < 6) { mbedtls_platform_zeroize(R->buf, sizeof R->buf); return RK_E_G0; }
+  const int same = (R->buf[3] << 8) | R->buf[4];
+  PwHash& me = s_pwHash[s]; memcpy(me.id8, R->idx[s].clear, 8); me.on = true; me.g0 = true;
+  memset(me.sha, 0, 20); me.sha[0] = R->buf[0]; me.sha[1] = R->buf[1]; me.sha[2] = (uint8_t)(R->buf[2] & 0xF0);
+  me.sha[3] = 0xA5; me.sha[4] = (uint8_t)(s >> 8); me.sha[5] = (uint8_t)s;   // the stand-in: this slot's own
+  uint8_t h = hlthGetLocked(s);
+  if (!(h & RK_H_STRENGTH)) h = (uint8_t)((h & ~RK_H_STRENGTH) | (R->buf[5] & RK_H_STRENGTH));
+  h = (uint8_t)(h & ~RK_H_REUSED);
+  if (same >= 0 && same < RK_MAX && hashOnLocked(same) && s_pwHash[same].g0) {
+    memcpy(me.sha + 3, s_pwHash[same].sha + 3, 17); h |= RK_H_REUSED;   // shares the other's stand-in
+    const uint8_t ho = hlthGetLocked(same); if (!(ho & RK_H_REUSED)) hlthSetLocked(same, ho | RK_H_REUSED);
+  }
+  hlthSetLocked(s, h);
+  s_bucketHit[s] = false;
+  mbedtls_platform_zeroize(R->buf, sizeof R->buf);
+  hlthFlushLocked();
+  return RK_OK;
+}
 static void hashForgetLocked() { if (s_pwHash) mbedtls_platform_zeroize(s_pwHash, sizeof(PwHash) * RK_MAX); if (R) memset(s_bucketHit, 0, sizeof s_bucketHit); }
 
 static int countKind(uint8_t k) { int n = 0; for (int i = 0; i < RK_MAX; i++) n += isKind(i, k); return n; }
@@ -1026,7 +1063,7 @@ static int pwOpenLocked(int s, RkPass* out) {
     const size_t pn = strnlen(out->pass, sizeof out->pass);
     uint8_t h = hlthGetLocked(s);
     if (!(h & RK_H_STRENGTH)) { h = (uint8_t)((h & ~RK_H_STRENGTH) | strengthOf(out->pass, pn)); hlthSetLocked(s, h); }
-    hashNoteLocked(s, out->pass, pn);
+    if (s_g0HashOff) hashNoteLocked(s, out->pass, pn);   // 15 Dec 2026: with VAULT HASH the full hash is never kept here; the check asks the G0
     hlthFlushLocked();
   }
   return RK_OK;
@@ -1451,7 +1488,7 @@ static void ixFlushLocked(bool force) {
   else Serial.printf("[RK] site index: %s - names fall back to labels\n", !room ? "not written: nvs_vault is too full to keep a record's room" : "write FAILED");
 }
 static void ixCloseLocked() {
-  mbedtls_platform_zeroize(s_ixKey, sizeof s_ixKey); s_ixHave = false; s_ixBatch = false; s_ixDirty = 0;
+  mbedtls_platform_zeroize(s_ixKey, sizeof s_ixKey); s_ixHave = false; s_ixBatch = false; s_ixDirty = 0; s_settle = 0;
   if (R) for (int i = 0; i < RK_MAX; i++) if (R->sites[i]) { mbedtls_platform_zeroize(R->sites[i], sizeof(SiteE)); free(R->sites[i]); R->sites[i] = nullptr; }
 }
 uint32_t rk_lock_epoch() { std::lock_guard<std::mutex> g(s_mx); return s_lockEpoch; }
@@ -1523,6 +1560,27 @@ static bool ixHmacLocked(const char* label, const uint8_t* d, size_t n, uint8_t 
   mbedtls_platform_zeroize(m, ll + n); free(m);
   return ok;
 }
+static uint8_t listKnownLocked(int s) {
+  RkLabel* l = R->labels[s];
+  const bool lab = l && l->slot == s && l->updated == rd32(R->idx[s].clear + 8) && !memcmp(l->id8, R->idx[s].clear, 8);
+  const bool site = siteValidLocked(s);
+  return (uint8_t)((lab || site ? 1 : 0) | (lab || (site && R->sites[s]->uKnown) ? 2 : 0));
+}
+void rk_list_settle(uint8_t bit, bool on) {
+  if (!rk_ready()) return;
+  std::lock_guard<std::mutex> g(s_mx);
+  loadLocked();
+  if (!on) { s_settle &= (uint8_t)~bit; return; }
+  if (!R || (s_settle & bit)) return;
+  if (!s_settleSnap) s_settleSnap = (uint8_t*)rkAlloc(2 * RK_MAX);
+  if (!s_settleSnap) return;
+  for (int s = 0; s < RK_MAX; s++) {
+    const bool u = R->idx[s].used;
+    if (bit & RK_SETTLE_HEALTH) s_settleSnap[2 * s] = u ? hlthGetLocked(s) : 0;
+    if (bit & RK_SETTLE_NAMES) s_settleSnap[2 * s + 1] = u ? listKnownLocked(s) : 0;
+  }
+  s_settle |= bit;
+}
 bool rk_list_state(uint8_t out[32]) {
   if (!rk_ready()) return false;
   std::lock_guard<std::mutex> g(s_mx);
@@ -1536,11 +1594,8 @@ bool rk_list_state(uint8_t out[32]) {
     if (!R->idx[s].used) continue;
     uint8_t* e = buf + n; n += E;
     e[0] = (uint8_t)(s >> 8); e[1] = (uint8_t)s; memcpy(e + 2, R->idx[s].clear, CLEAR);
-    e[2 + CLEAR] = hlthGetLocked(s);
-    RkLabel* l = R->labels[s];
-    const bool lab = l && l->slot == s && l->updated == rd32(R->idx[s].clear + 8) && !memcmp(l->id8, R->idx[s].clear, 8);
-    const bool site = siteValidLocked(s);
-    e[2 + CLEAR + 1] = (uint8_t)((lab || site ? 1 : 0) | (lab || (site && R->sites[s]->uKnown) ? 2 : 0));
+    e[2 + CLEAR] = (s_settle & RK_SETTLE_HEALTH) ? s_settleSnap[2 * s] : hlthGetLocked(s);
+    e[2 + CLEAR + 1] = (s_settle & RK_SETTLE_NAMES) ? s_settleSnap[2 * s + 1] : listKnownLocked(s);
   }
   const bool ok = ixHmacLocked("FAVILLA-LIST-STATE-v1", buf, n, out);
   free(buf);
@@ -2050,6 +2105,11 @@ int rk_pw_index_of_id(const uint8_t id8[8]) {
   for (int s = 0; s < RK_MAX; s++) { if (!isKind(s, RK_KIND_PASSWORD)) continue; if (!memcmp(R->idx[s].clear, id8, 8)) return k; k++; }
   return -1;
 }
+bool rk_health_all_at_once() {
+  if (!rk_ready() || s_g0HashOff) return false;
+  if (s_limit < 0) rk_limit_read(nullptr);
+  return s_limit == 0;
+}
 int rk_health_unseen() {
   if (!rk_ready()) return 0;
   std::lock_guard<std::mutex> g(s_mx); loadLocked();
@@ -2090,7 +2150,9 @@ int rk_health_prefixes(uint8_t (*out)[3], int max) {
 static uint8_t  s_bkPrefix[3] = {0, 0, 0};
 static uint32_t s_bkCount = 0;
 static bool     s_bkOpen = false;
-int rk_health_bucket(const uint8_t prefix[3], const uint8_t* suffixes, int n, bool last) {
+bool rk_health_short_ok() { return g0_match5_present(); }
+int rk_health_bucket(const uint8_t prefix[3], const uint8_t* suffixes, int n, bool last, int width) {
+  if (width != 18 && width != 5) return 0;
   if (!rk_ready() || !prefix || n < 0) return 0;
   std::lock_guard<std::mutex> g(s_mx); loadLocked();
   const uint8_t p2 = (uint8_t)(prefix[2] & 0xF0);
@@ -2102,8 +2164,51 @@ int rk_health_bucket(const uint8_t prefix[3], const uint8_t* suffixes, int n, bo
   const bool tooSmall = last && s_bkCount < RK_HEALTH_MIN_BUCKET;
   if (last) s_bkOpen = false;
   int decided = 0;
+  // 15 Dec 2026: slots hashed on the G0 are matched there, the part fed in chunks of 28; the G0 answers
+  // after the last chunk of the last part only, slot || breached, once per HASH.
+  bool g0Here = false;
+  for (int s = 0; s < RK_MAX && !g0Here; s++) if (hashOnLocked(s) && s_pwHash[s].g0 && s_pwHash[s].sha[0] == prefix[0] && s_pwHash[s].sha[1] == prefix[1] && (s_pwHash[s].sha[2] & 0xF0) == p2) g0Here = true;
+  if (g0Here) {
+    // v32 (#142): the first 5 bytes of each suffix are enough, 101 a part instead of 28
+    const bool shortOp = g0_match5_present();
+    const size_t w = shortOp ? 5 : 18; const int per = shortOp ? 101 : 28;
+    if (!shortOp && width != 18) { mbedtls_platform_zeroize(R->blob, sizeof R->blob); return 0; }   // the caller asks rk_health_short_ok() first
+    bool g0Small = false, g0Answered = false;   // answered: the G0 gave its verdict (or said too small) for this prefix
+    auto chunk = [&](bool fin, const uint8_t* src, int c) -> bool {
+      uint8_t* q = R->blob; q[0] = fin ? 1 : 0; q[1] = prefix[0]; q[2] = prefix[1]; q[3] = p2;
+      for (int i = 0; i < c; i++) memcpy(q + 4 + (size_t)i * w, src + (size_t)i * width, w);
+      size_t on = 0;
+      const int r = vault(shortOp ? G0_VAULT_MATCH5 : G0_VAULT_MATCH, q, 4 + (size_t)c * w, R->buf, &on);
+      if (!fin) { if (r) Serial.printf("[PW] breach match part on the G0 failed (%s)\n", rk_err_name(r)); return !r; }
+      if (r == RK_E_G0 && s_lastRes == 0xE4) { g0Small = true; g0Answered = true; return true; }
+      if (r) { Serial.printf("[PW] breach match on the G0 failed (%s, 0x%02X): those entries stay pending\n", rk_err_name(r), s_lastRes); return false; }
+      g0Answered = true;
+      for (size_t i = 0; i + 3 <= on; i += 3) {
+        const int t = (R->buf[i] << 8) | R->buf[i + 1];
+        if (t < 0 || t >= RK_MAX || !hashOnLocked(t) || !s_pwHash[t].g0) continue;
+        const uint8_t h = hlthGetLocked(t);
+        uint8_t nh = (uint8_t)((h | RK_H_CHECKED) & ~RK_H_BREACHED); if (R->buf[i + 2]) nh |= RK_H_BREACHED;
+        if (nh != h) hlthSetLocked(t, nh);
+        decided++;
+      }
+      return true;
+    };
+    int k = 0;
+    while (k < n) {
+      const int c = (n - k) > per ? per : (n - k);
+      if (!chunk(last && k + c >= n, suffixes + (size_t)k * width, c)) break;
+      k += c;
+    }
+    if (last && n == 0) chunk(true, nullptr, 0);   // an empty last part: the G0 still needs its last chunk for the verdict
+    if (last && g0Answered)   // the G0 has disarmed every slot of this prefix: one with no verdict now needs a fresh HASH (it shows as not yet scored). A failed call disarms nothing: they stay pending for the next bucket
+      for (int t = 0; t < RK_MAX; t++)
+        if (hashOnLocked(t) && s_pwHash[t].g0 && s_pwHash[t].sha[0] == prefix[0] && s_pwHash[t].sha[1] == prefix[1] && (s_pwHash[t].sha[2] & 0xF0) == p2 &&
+            !(hlthGetLocked(t) & RK_H_CHECKED)) s_pwHash[t].on = false;
+    mbedtls_platform_zeroize(R->buf, sizeof R->buf); mbedtls_platform_zeroize(R->blob, sizeof R->blob);
+    if (g0Small && !tooSmall) Serial.printf("[PW] the G0 found the bucket too small: no verdict\n");
+  }
   for (int s = 0; s < RK_MAX; s++) {
-    if (!hashOnLocked(s)) continue;
+    if (!hashOnLocked(s) || s_pwHash[s].g0) continue;   // G0 slots were decided above
     const uint8_t* sha = s_pwHash[s].sha;
     if (sha[0] != prefix[0] || sha[1] != prefix[1] || (sha[2] & 0xF0) != (prefix[2] & 0xF0)) continue;
     // our suffix: the low nibble of byte 2 then bytes 3..19 (35 hex digits), packed as the phone packs it
@@ -2112,7 +2217,7 @@ int rk_health_bucket(const uint8_t prefix[3], const uint8_t* suffixes, int n, bo
     mine[17] = (uint8_t)((sha[19] & 0x0F) << 4);
     if (tooSmall) { mbedtls_platform_zeroize(mine, sizeof mine); s_bucketHit[s] = false; continue; }   // no verdict from a bucket this small
     bool hit = false;
-    for (int k = 0; k < n && !hit; k++) hit = !memcmp(suffixes + k * 18, mine, 18);
+    for (int k = 0; k < n && !hit; k++) hit = !memcmp(suffixes + k * width, mine, (size_t)width);
     mbedtls_platform_zeroize(mine, sizeof mine);
     if (!last) { if (hit) s_bucketHit[s] = true; continue; }   // a part: the verdict waits for the last one
     hit = hit || s_bucketHit[s]; s_bucketHit[s] = false;
@@ -2147,6 +2252,7 @@ bool rk_health_backfill_one() {
     if (!isKind(s, RK_KIND_PASSWORD)) continue;
     const uint8_t h = hlthGetLocked(s);
     if ((h & RK_H_STRENGTH) && (hashOnLocked(s) || (h & RK_H_CHECKED))) continue;
+    { const int g = g0HashLocked(s); if (g != RK_E_FORMAT) return g == RK_OK; }   // 15 Dec 2026: the G0 keeps the hash
     RkPass* a = (RkPass*)rkAlloc(sizeof(RkPass)); if (!a) return false;
     int e = pwOpenLocked(s, a);   // notes strength and the hash itself
     rk_pw_wipe(a); free(a);
@@ -2171,6 +2277,7 @@ int rk_health_assess_slot(int slot) {
   if (!isKind(slot, RK_KIND_PASSWORD)) return -1;
   const uint8_t h = hlthGetLocked(slot);
   if ((h & RK_H_STRENGTH) && (hashOnLocked(slot) || (h & RK_H_CHECKED))) return 0;
+  { const int g = g0HashLocked(slot); if (g != RK_E_FORMAT) return g ? g : 1; }   // 15 Dec 2026: the G0 keeps the hash
   RkPass* a = (RkPass*)rkAlloc(sizeof(RkPass)); if (!a) return RK_E_NVS;
   int e = pwOpenLocked(slot, a);   // notes strength and the hash, as the backfill does
   rk_pw_wipe(a); free(a);

@@ -20,5 +20,5 @@ disp=grab(src,"        switch (cmd) {\n        case G0_CMD_SIGN_INIT:", "default
 assert "rc = do_modedoor(g_door)" in disp, "MODEDOOR must mint for the HELD door"
 print("PASS  commit_write accepts DOORPASSKEY and MODEDOOR; dispatch mints for the held door only")
 PY
-gcc -O1 -Wall -Wno-unused-function -Iinclude -Ilib/g0crypto -Ilib/scp03 -I/tmp tests/host_doors.c lib/g0crypto/sha256.c -o /tmp/g0_doors
+gcc -O1 -Wall -Wno-unused-function -Iinclude -Isrc -Ilib/g0crypto -Ilib/scp03 -I/tmp tests/host_doors.c lib/g0crypto/sha256.c -o /tmp/g0_doors
 /tmp/g0_doors

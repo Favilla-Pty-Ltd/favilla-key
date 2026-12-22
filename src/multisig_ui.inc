@@ -310,8 +310,8 @@ static void msVerifyAddress(ms_wallet_t* w) {
   size_t sl = ms_addr_to_spk(qrResultBuf, spk, sizeof(spk));
   if (sl == 0) { dispError("Not a Bitcoin address"); errorPause(); return; }
   if (sl != 34 || spk[0] != 0x00 || spk[1] != 0x20) { dispError("Not a P2WSH address"); errorPause(); return; }
-  spr.fillSprite(C_BG); uiHeader("VERIFYING", C_BTC_ACCENT);
-  fSet(F_HEAD); spr.setTextColor(C_EB_INK); fDrawCentre("Searching addresses...", 120, 100); fEnd();
+  spr.fillSprite(C_BG); uiNoHeader();   // 16 Dec 2026: the words say it
+  fSet(F_HEAD); spr.setTextColor(C_EB_INK); fDrawCentre("Searching addresses", 120, 100); fEnd();
   fSet(F_BODY); spr.setTextColor(C_DIM); fDrawCentre("both chains, 0-1000", 120, 124); fEnd();
   dispPush();
   pwrBoost();
@@ -321,24 +321,24 @@ static void msVerifyAddress(ms_wallet_t* w) {
   char addr[100]; addr[0] = 0;
   spr.fillSprite(C_BG);
   if (found) {
-    uiHeader("ADDRESS IS YOURS", C_BTC_ACCENT);
-    drawTick(104, 44, C_BTC_ACCENT);
-    char l[40]; snprintf(l, sizeof(l), "%s #%u", c ? "Change" : "Receive", (unsigned)i);
-    fSet(F_HEAD); spr.setTextColor(C_BTC_ACCENT); fDrawCentre(l, 120, 66); fEnd();
-    fSet(F_BODY); spr.setTextColor(C_EB_GREY); fDrawCentre(w->name, 120, 90); fEnd();
+    uiNoHeader();   // 16 Dec 2026: the tick and "Yours:" carry it; the address gets the room
+    uiBigTick(120, 38, C_BTC_ACCENT);   // centred (the old small tick sat at x 104)
+    char l[40]; snprintf(l, sizeof(l), "Yours: %s #%u", c ? "Change" : "Receive", (unsigned)i);
+    fSet(F_HEAD); spr.setTextColor(C_BTC_ACCENT); fDrawCentre(l, 120, 56); fEnd();
+    fSet(F_BODY); spr.setTextColor(C_EB_GREY); fDrawCentre(w->name, 120, 82); fEnd();
     ms_address(w, c, i, addr, sizeof(addr));
-    psbtDrawAddrWrapped(addr, 10, 116, C_EB_GREY);
+    psbtDrawAddrWrapped(addr, 10, 110, C_EB_GREY);
     // 29 Oct 2026: persist the advance here. Receive used to write its own
     // (lower) index back on exit, undoing it, and Verify from the menu never saved.
     if (!c && i > w->recv_bookmark) { w->recv_bookmark = i; ms_store_save(); }
   } else {
-    uiHeader("NOT THIS WALLET", C_RED);
-    spr.drawWideLine(108, 40, 132, 56, 3, C_RED); spr.drawWideLine(132, 40, 108, 56, 3, C_RED);
-    fSet(F_HEAD); spr.setTextColor(C_RED); fDrawCentre("Address not found", 120, 70); fEnd();
+    uiNoHeader();   // 16 Dec 2026: the red cross and "Not this wallet" carry it
+    spr.drawWideLine(108, 46, 132, 62, 3, C_RED); spr.drawWideLine(132, 46, 108, 62, 3, C_RED);
+    fSet(F_HEAD); spr.setTextColor(C_RED); fDrawCentre("Not this wallet", 120, 76); fEnd();
     fSet(F_BODY); spr.setTextColor(C_EB_GREY);
-    fDrawCentre("Not in the first 1000", 120, 96);
-    fDrawCentre("addresses of this wallet.", 120, 114);
-    fDrawCentre("Do not send to it.", 120, 140); fEnd();
+    fDrawCentre("Not in the first 1000", 120, 102);
+    fDrawCentre("addresses of this wallet.", 120, 120);
+    fDrawCentre("Do not send to it.", 120, 146); fEnd();
   }
   dispPush();
   msWaitEnterBack(60000);
@@ -605,6 +605,36 @@ static int msPickFrom(const char* title, const char** items, int n, const char**
     else if (btn2.isPressed()) { g_ceremonyStart = millis(); return idx; }
   }
 }
+// 13 Dec 2026 (the owner): the same list with the vault door's fast scroll (passkey_life.inc, 11az): a tap moves
+// one row and wraps; held, UP or DOWN repeats after 0.4 s (8 rows a second), 25 a second after 1.5 s, and stops at
+// the ends. Letting go stops on that row.
+static int msPickFast(const char* title, const char** items, int n, const char** descs = nullptr) {
+  int idx = 0, hDir = 0; uint32_t hT0 = 0, hLast = 0;
+  drainButtonsAfterTransition();
+  dispCardList(title, items, descs, n, idx, C_BTC_ACCENT, true);
+  while (true) {
+    esp_task_wdt_reset(); delay(5);
+    if (tickSleepGesture()) continue;
+    bool draw = false;
+    if (btn1.isPressed())      { idx = (idx + 1) % n;     hDir = 1;  hT0 = btn1.pressStart; hLast = millis(); draw = true; }
+    else if (btn3.isPressed()) { idx = (idx + n - 1) % n; hDir = -1; hT0 = btn3.pressStart; hLast = millis(); draw = true; }
+    else if (btn4.isPressed()) { g_ceremonyStart = millis(); return -1; }
+    else if (btn2.isPressed()) { g_ceremonyStart = millis(); return idx; }
+    else if (hDir) {
+      Button& b = hDir > 0 ? btn1 : btn3;
+      if (b.stable != LOW || b.pressStart != hT0) hDir = 0;
+      else {
+        const uint32_t el = millis() - hT0;
+        if (el >= 400 && millis() - hLast >= (el >= 1500 ? 40u : 125u)) {
+          hLast = millis();
+          const int ns = idx + hDir;
+          if (ns >= 0 && ns < n) { idx = ns; draw = true; }
+        }
+      }
+    }
+    if (draw) { g_ceremonyStart = millis(); dispCardList(title, items, descs, n, idx, C_BTC_ACCENT, true); }
+  }
+}
 // Wallet descriptions: "2 of 3 multisig" for registered wallets.
 static void msWalletDesc(const ms_wallet_t* w, char* out, size_t cap) {
   snprintf(out, cap, "%u of %u multisig", (unsigned)w->m, (unsigned)w->n);
@@ -789,6 +819,7 @@ static const char* pqvRcText(uint8_t rc) {
     case 0x8A: return "Not the approved number";
     case 0x8B: return "Payment not approved first";
     case 0xC4: return "Another payment approved";   // one approval a vault (12 Dec 2026)
+    case 0xC5: return "Approval limit reached";     // 13 Dec 2026: at most 3 approvals a vault, the extra ones confirmed
     case 0xC2: return "Vault records full";
     case 0xC3: return "Record write failed";
     default:   return "Vault not opened";
@@ -805,10 +836,11 @@ static bool pqvReady() {
   return true;
 }
 
+#define PQV_VAULTS 100   // 13 Dec 2026 (the owner): vaults 0 to 99, picked with the fast scroll (was 0 to 9)
 static void btcVaultShow() {
-  static const char* items[10]; static const char* descs[10]; static char it[10][16];
-  for (int k = 0; k < 10; k++) { snprintf(it[k], sizeof it[k], "Vault %d", k); items[k] = it[k]; descs[k] = "One deposit only"; }
-  const int k = msPickFrom("Show vault", items, 10, descs);
+  static const char* items[PQV_VAULTS]; static const char* descs[PQV_VAULTS]; static char it[PQV_VAULTS][12];
+  for (int k = 0; k < PQV_VAULTS; k++) { snprintf(it[k], sizeof it[k], "Vault %d", k); items[k] = it[k]; descs[k] = "One deposit only"; }
+  const int k = msPickFast("Show vault", items, PQV_VAULTS, descs);
   if (k < 0) return;
   static const char* lvItems[] = { "Level 80", "Level 88" };
   static const char* lvDescs[] = { "The quicker search", "256x harder to forge" };
@@ -816,12 +848,13 @@ static void btcVaultShow() {
   if (lp < 0) return;
   // 10 Dec 2026, the strong option (docs/PQSB_SPLIT.md 13): a strong vault has secrets of its own, and the G0 opens
   // it only for a payment approved on this KEY before the search (Scan a vault code). Its change can go into the next one.
-  static const char* lkItems[] = { "New vault (V2)", "Strong vault (V2)", "Made before (V1)" };
-  static const char* lkDescs[] = { "20x fewer tries", "Approve first, change", "Vaults of 6 to 8 Dec" };
-  const int lk = msPickFrom("Vault lock", lkItems, 3, lkDescs);
-  if (lk < 0 || !pqvReady()) return;
-  const bool strong = lk == 1;
-  const uint8_t level = (uint8_t)((lp == 1 ? 88 : 80) | (lk == 2 ? 0 : 0x80));
+  // 17 Dec 2026 (the owner): strong vaults only. The plain vault lets a hacked phone or searching computer pick
+  // the nonce (#123); the strong one is what the outside review covers (docs/PQSB_SPLIT.md 13.7). A plain vault
+  // made before still spends as it always did (op 2 is unchanged), so a funded one can be moved out; this menu
+  // just no longer makes new ones.
+  if (!pqvReady()) return;
+  const bool strong = true;
+  const uint8_t level = (uint8_t)((lp == 1 ? 88 : 80) | 0x80);
   uint8_t pkt[G0_SEED_IN_LEN] = {0}; uint8_t kind = 0;
   if (pqvSpendPin(pkt, &kind, "MAKING VAULT", "VAULT READY") != 1) return;
   static PS_ARRAY(uint8_t, lock, 3200);
@@ -838,7 +871,7 @@ static void btcVaultShow() {
   char lbl[28];
   if (strong) snprintf(lbl, sizeof lbl, "STRONG %d  LEVEL %u", k, level & 0x7F); else snprintf(lbl, sizeof lbl, "VAULT %d  LEVEL %u %s", k, level & 0x7F, pqvLockName(level));
   char tail[24]; snprintf(tail, sizeof tail, "%.8s...%.6s", addr, addr + strlen(addr) - 6);
-  pqvCard(lbl, "Quantum-safe", tail, "Send it one payment only.");   // audit V3: a second coin here is stuck
+  pqvCard(lbl, "Quantum vault", tail, "Send it one payment only.");   // audit V3: a second coin here is stuck
   pqvShowUr(lock, n);
 }
 
@@ -906,7 +939,7 @@ static void btcVaultSignMsg(const uint8_t* msg, size_t m) {
   pqv_req_view v;
   if (!pqvParseReq(req, (size_t)rl, &v) || v.amount != proven) { dispError("Not a vault spend"); errorPause(); return; }
   if (v.timelocked) { dispError("Spend is time-locked"); errorPause(); return; }
-  if (!pqvLevelOk(v.level) || v.index > 9 || (strong && !(v.level & 0x80))) { dispError("Not a vault of this KEY"); errorPause(); return; }
+  if (!pqvLevelOk(v.level) || v.index > PQV_VAULTS - 1 || (strong && !(v.level & 0x80))) { dispError("Not a vault of this KEY"); errorPause(); return; }
 
   // What it pays, before anything is opened.
   char vaddr[100], a[100], amt[32];
@@ -927,6 +960,7 @@ static void btcVaultSignMsg(const uint8_t* msg, size_t m) {
     char t[200]; snprintf(t, sizeof t, "\nSEND %s sats\n%s\n", amt, a);
     strncat(approvalBody, t, APPROVAL_BODY_SZ - 1 - strlen(approvalBody));
   }
+  if (sum > v.amount || !pqv_fee_ok(v.amount, v.amount - sum)) { approvalBody[0] = 0; dispError(sum > v.amount ? "Outputs not accepted" : "Fee too high: check the fee"); errorPause(); return; }
   formatSats(v.amount - sum, amt);
   { char t[200]; snprintf(t, sizeof t, "\nFEE %s sats\n\nThis vault opens once, for this transaction only.%s", amt, strong ? " It must be the payment you approved." : ""); strncat(approvalBody, t, APPROVAL_BODY_SZ - 1 - strlen(approvalBody)); }
   g_approval_scroll = 0;
@@ -963,6 +997,34 @@ static void btcVaultSignMsg(const uint8_t* msg, size_t m) {
   mbedtls_platform_zeroize(ans, n);
 }
 
+// 13 Dec 2026: the warning before a second or third approval for one vault. HOLD ENTER (1.5 s) goes on, BACK stops.
+static bool pqvMoreApprovalOk(uint32_t index, unsigned level) {
+  snprintf(approvalLine1, sizeof approvalLine1, "Vault %lu again", (unsigned long)index);
+  snprintf(approvalBody, APPROVAL_BODY_SZ,
+           "A DIFFERENT PAYMENT for this vault was approved before.\n\n"
+           "Approving another gives a hacked phone or searching computer a slightly better chance to forge the spend: "
+           "with 2 approvals level %u acts like %u, with 3 (the most) like about %u.\n\n"
+           "Only go on if you are sure this phone was not compromised.\n\n"
+           "The vault still opens once, for one of the approved payments.", level, level - 1, level - 2);
+  g_approval_scroll = 0;
+  dispApproval();
+  drainButtonsAfterTransition();
+  bool go = false;
+  while (true) {
+    esp_task_wdt_reset(); delay(20);
+    int maxScroll = g_approval_content_h - APV_VIEW_H; if (maxScroll < 0) maxScroll = 0;
+    const int STEP = APV_VIEW_H * 3 / 4;
+    if (btn3.isPressed()) { if (g_approval_scroll > 0) { g_approval_scroll -= STEP; if (g_approval_scroll < 0) g_approval_scroll = 0; dispApprovalScroll(g_approval_scroll); } continue; }
+    if (btn1.isPressed()) { if (maxScroll > 0) { g_approval_scroll += STEP; if (g_approval_scroll > maxScroll) g_approval_scroll = maxScroll; dispApprovalScroll(g_approval_scroll); } continue; }
+    if (btn4.isPressed()) break;
+    if (apvHoldTick(g_apv_shown_ms)) { go = true; break; }
+    g_ceremonyStart = millis();
+  }
+  approvalBody[0] = 0;
+  if (!go) { dispError("Cancelled"); delay(800); }
+  return go;
+}
+
 // APPROVE A PAYMENT (10 Dec 2026, the strong option, docs/PQSB_SPLIT.md 13). Before any search the phone shows
 // the payment of a strong vault (FVPN): the deposit proves the amount (src/pqv_req.h), the owner sees the address,
 // the change and the fee, and on ENTER and the spend PIN the G0 records the approval and gives the payment's
@@ -975,10 +1037,10 @@ static void btcVaultApproveMsg(const uint8_t* msg, size_t m) {
   const int pr = (pl > 0) ? pqv_req_from_fvpn(pay, (size_t)pl, &body, &f) : PQVR_FORMAT;
   if (pr != PQVR_OK) {
     dispError(pr == PQVR_PREV ? "Deposit does not match" : pr == PQVR_NOT_VAULT ? "Deposit not to this vault" :
-              pr == PQVR_AMOUNT ? "Amount does not match" : "Not a payment to approve");
+              pr == PQVR_AMOUNT ? "Amount does not match" : pr == PQVR_FEE ? "Fee too high: check the fee" : "Not a payment to approve");
     errorPause(); return;
   }
-  if (!pqvLevelOk(f.level) || f.index > 8 + (f.change == 1 ? 0 : 1)) { dispError("Not a vault of this KEY"); errorPause(); return; }
+  if (!pqvLevelOk(f.level) || f.index > PQV_VAULTS - 2 + (f.change == 1 ? 0 : 1)) { dispError("Not a vault of this KEY"); errorPause(); return; }
 
   char vaddr[100], a[100], amt[32];
   pqvAddr(pay + 10, vaddr);
@@ -996,7 +1058,7 @@ static void btcVaultApproveMsg(const uint8_t* msg, size_t m) {
   } else if (f.change == 2) {
     if (!psbtSpkToAddr(f.change_spk, f.change_spk_len, a)) { approvalBody[0] = 0; dispError("Outputs not accepted"); errorPause(); return; }
     formatSats(f.change_amount, amt);
-    char t[240]; snprintf(t, sizeof t, "\nCHANGE %s sats\n%s\nAn ordinary address: NOT quantum-safe.\n", amt, a); strncat(approvalBody, t, APPROVAL_BODY_SZ - 1 - strlen(approvalBody));
+    char t[240]; snprintf(t, sizeof t, "\nCHANGE %s sats\n%s\nAn ordinary address: an ordinary key.\n", amt, a); strncat(approvalBody, t, APPROVAL_BODY_SZ - 1 - strlen(approvalBody));
   }
   formatSats(f.amount - f.pay - f.change_amount, amt);
   { char t[200]; snprintf(t, sizeof t, "\nFEE %s sats\n\nApprove before the search. The vault will open for this payment only.", amt); strncat(approvalBody, t, APPROVAL_BODY_SZ - 1 - strlen(approvalBody)); }
@@ -1024,14 +1086,22 @@ static void btcVaultApproveMsg(const uint8_t* msg, size_t m) {
   uint8_t ap[32 + 44 + 43 + 1 + 8 + 35]; size_t al = 32 + 44;
   if (body < 87 || body - 87 > sizeof ap - al) { dispError("Not a payment to approve"); errorPause(); return; }
   memcpy(ap, pay + 10, 32); memcpy(ap + 32, pay + 42, 44); memcpy(ap + al, pay + 87, body - 87); al += body - 87;
-  uint8_t pkt[G0_SEED_IN_LEN] = {0}; uint8_t kind = 0;
-  if (pqvSpendPin(pkt, &kind, "APPROVING", "APPROVED") != 1) return;
   static PS_ARRAY(uint8_t, got, 3200);
   static PS_ARRAY(uint8_t, reply, 3300);
-  size_t n = 0; uint8_t rc = 0xFF; bool ok;
-  emberWorkingArm(32);
-  { BgSpin _s(C_EB_BRASS); ok = g0_pqv(3, f.level, f.index, ap, al, pkt, kind, got, sizeof got, &n, &rc); }
-  mbedtls_platform_zeroize(pkt, sizeof pkt);
+  size_t n = 0; uint8_t rc = 0xFF; bool ok = false;
+  // 13 Dec 2026 (the owner): a vault already approved for a different payment is not a flat refusal. The KEY warns
+  // what another approval costs and asks for a HOLD of ENTER, then the spend PIN again, and the G0 takes it (op 7)
+  // up to 3 approvals a vault. The vault still opens once.
+  for (int pass = 0; pass < 2; pass++) {
+    uint8_t pkt[G0_SEED_IN_LEN] = {0}; uint8_t kind = 0;
+    if (pqvSpendPin(pkt, &kind, "APPROVING", "APPROVED") != 1) return;
+    n = 0; rc = 0xFF;
+    emberWorkingArm(32);
+    { BgSpin _s(C_EB_BRASS); ok = g0_pqv(pass ? 7 : 3, f.level, f.index, ap, al, pkt, kind, got, sizeof got, &n, &rc); }
+    mbedtls_platform_zeroize(pkt, sizeof pkt);
+    if (pass == 0 && ok && rc == 0xC4) { if (!pqvMoreApprovalOk(f.index, f.level & 0x7F)) return; continue; }
+    break;
+  }
   const bool withVault = f.change == 1;
   if (!ok || rc != 0 || n < 32 || (withVault ? (n < 32 + 42 || memcmp(got + 32, "FVPL", 4) || got[36] != 2) : n != 32)) { dispError(pqvRcText(rc)); errorPause(); return; }
   pinAnimSuccess();
@@ -1135,9 +1205,16 @@ static void btcForgetCoinHistory() {
   if (go) { cmForgetAll(); dispSuccess("Forgotten", "Coin history cleared", C_BTC_ACCENT); errorPause(); }
   drainButtonsAfterTransition();
 }
+// USB data in the BITCOIN door (14 Dec 2026): the owner's switch, Coldcard style. Off detaches the KEY from the
+// computer at once and on every entry to the door; the cable still charges.
+static void btcUsbToggle() {
+  const bool on = !btcUsbOn();
+  btcUsbSave(on); btcUsbApply(on);
+  dispSuccess(on ? "USB data on" : "USB data off", on ? "USB works as before" : "Charging only in BITCOIN", C_BTC_ACCENT); errorPause();
+}
 void btcWalletsMenu() {
-  const char* items[MS_MAX_WALLETS + 4]; int slots[MS_MAX_WALLETS + 4];
-  const char* descs[MS_MAX_WALLETS + 4]; static char wd[MS_MAX_WALLETS][20];
+  const char* items[MS_MAX_WALLETS + 5]; int slots[MS_MAX_WALLETS + 5];
+  const char* descs[MS_MAX_WALLETS + 5]; static char wd[MS_MAX_WALLETS][20];
   while (true) {
     int n = 0;
     items[n] = "Single-sig"; descs[n] = "Info, address book, export"; slots[n] = -1; n++;
@@ -1145,12 +1222,14 @@ void btcWalletsMenu() {
     items[n] = "Import multisig";     descs[n] = "Scan a wallet config"; slots[n] = -2; n++;
     items[n] = "Join a multisig";     descs[n] = "Public key only, can't spend"; slots[n] = -3; n++;   // 29 Oct 2026: was "Share this KEY's key"
     items[n] = "Forget coin history"; descs[n] = "Clear remembered amounts"; slots[n] = -4; n++;   // 23 Nov 2026 (#57)
+    if (btcUsbSwitchable()) { items[n] = "USB data"; descs[n] = btcUsbOn() ? "On. Select to turn off" : "Off: charging only"; slots[n] = -5; n++; }   // 14 Dec 2026
     int pick = msPickFrom("Wallets", items, n, descs);
     if (pick < 0) return;
     if (slots[pick] == -1)      btcSingleSigMenu();
     else if (slots[pick] == -2) { if (g_ms) msImportScan(); else { dispError("No memory"); errorPause(); } }
     else if (slots[pick] == -3) msExportKey();
     else if (slots[pick] == -4) btcForgetCoinHistory();
+    else if (slots[pick] == -5) btcUsbToggle();
     else                        msWalletMenu(slots[pick]);
   }
 }

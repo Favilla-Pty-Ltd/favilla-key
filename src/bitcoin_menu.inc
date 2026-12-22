@@ -104,6 +104,14 @@ static bool btcStateSave();     // re-seal with a fresh nonce and write
 static void btcStateWipe();     // zeroise key + plaintext
 static void cmRecord(const psbt_t* ps);   // 23 Nov 2026 (#57): coin memory, defined before beginPsbtConfirm
 static void cmSleepWipe();
+#include "fresh_table.h"   // 17 Dec 2026 (#87)
+// 17 Dec 2026 (#87): the latest-copy table (src/fresh_table.h, SE object in
+// src/fresh_se.inc). True while a stale or missing copy was caught this life:
+// signing and saving are refused until the owner holds ENTER to start fresh.
+static bool g_bstTampered = false;
+static bool g_cmTampered  = false;
+static bool btcTamperPage();   // shown when caught and on each sign attempt; true = started fresh
+void cmForgetAll();
 
 
 // Working copy <-> sealed state
@@ -333,6 +341,91 @@ static const char* bstLegacyKeyName() {
   return k;
 }
 
+// ── Latest-copy table (17 Dec 2026, #87) ─────────────────────────────────────
+// One RAM image of the SE table per Bitcoin life. States:
+//   g_ftState  0 not read yet | 1 ready | 2 no table (create failed: behave as
+//   before 17 Dec, nothing is tracked) | -1 present but unreadable (saves are
+//   refused so a later read never sees a copy it was not told about).
+static uint8_t* g_ftImg   = nullptr;
+static int      g_ftState = 0;
+static const uint8_t FT_COIN_TAG[FT_TAG] = { 'C','O','I','N','M','E','M','1' };
+static const uint8_t* g_ftBlob = nullptr; static size_t g_ftBlobLen = 0; static const char* g_ftNs = nullptr; static const char* g_ftKey = nullptr;
+static bool ftSeWrite(void*, uint32_t off, const uint8_t* d, uint32_t n) { return favilla::se_fresh_write(off, d, n); }
+static bool ftBlobWrite(void*) {
+  Preferences p;
+  if (!g_ftNs || !p.begin(g_ftNs, false, NVSPART_SEC)) return false;
+  size_t w = p.putBytes(g_ftKey, g_ftBlob, g_ftBlobLen);
+  p.end();
+  return w == g_ftBlobLen;
+}
+static const FtIo g_ftIo = { nullptr, ftSeWrite, ftBlobWrite };
+static void ftDigest(const uint8_t* d, size_t n, uint8_t out[FT_DIG]) {
+  uint8_t h[32]; mbedtls_sha256(d, n, h, 0); memcpy(out, h, FT_DIG);
+  if (ftZero(out, FT_DIG)) out[0] = 1;   // all zero means "none" in the table
+}
+// This wallet's tag: from its sealed-state key, so it says nothing outside a
+// Bitcoin life that holds that key.
+static void ftWalletTag(uint8_t out[FT_TAG]) {
+  uint8_t h[32]; const char* label = "favilla-fresh-tag-v1";
+  mbedtls_sha256_context c; mbedtls_sha256_init(&c); mbedtls_sha256_starts(&c, 0);
+  mbedtls_sha256_update(&c, (const uint8_t*)label, strlen(label));
+  mbedtls_sha256_update(&c, g_bst_key, 32);
+  mbedtls_sha256_finish(&c, h); mbedtls_sha256_free(&c);
+  memcpy(out, h, FT_TAG);
+}
+static bool ftEnsure() {
+  if (g_ftState == 1) return true;
+  if (g_ftState == 2) return false;
+  if (!g_ftImg) { g_ftImg = (uint8_t*)heap_caps_malloc(FT_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); if (!g_ftImg) { g_ftState = -1; return false; } }
+  if (!favilla::se_fresh_exists() && !favilla::se_fresh_create("first Bitcoin life since the update")) {
+    g_ftState = 2;
+    LOG_BOOT("[fresh] no latest-copy table on this KEY and it could not be made: copies are not tracked\n");
+    return false;
+  }
+  bool rd = false;
+  for (int t = 0; t < 3 && !rd; t++) { rd = favilla::se_fresh_read(g_ftImg); if (!rd) delay(20); }
+  if (!rd) { g_ftState = -1; LOG_BOOT("[fresh] latest-copy table UNREADABLE (is the latch SPENT?): saves refused this life\n"); return false; }
+  if (!ftPrepare(&g_ftIo, g_ftImg)) LOG_BOOT("[fresh] table header write failed (retried at the next save)\n");
+  int used = 0; for (int i = 0; i < FT_SLOTS; i++) if (ftSeq(ftSlotC(g_ftImg, i))) used++;
+  LOG_BOOT("[fresh] latest-copy table read: %d of %d slots in use\n", used, FT_SLOTS);
+  g_ftState = 1;
+  return true;
+}
+static void ftSleepWipe() {
+  if (g_ftImg) { mbedtls_platform_zeroize(g_ftImg, FT_SIZE); heap_caps_free(g_ftImg); g_ftImg = nullptr; }
+  g_ftState = 0;
+}
+// Write a blob through the table (stage, NVS, commit). Without a table, a
+// plain write as before 17 Dec 2026. false = NOT written.
+static bool ftGuardedWrite(const char* ns, const char* key, const uint8_t* blob, size_t n, const uint8_t tag[FT_TAG], const char* what) {
+  g_ftNs = ns; g_ftKey = key; g_ftBlob = blob; g_ftBlobLen = n;
+  bool ok;
+  if (ftEnsure()) {
+    uint8_t d[FT_DIG]; ftDigest(blob, n, d);
+    ok = ftSave(&g_ftIo, g_ftImg, tag, d, FT_COIN_TAG);
+    if (!ok) LOG_BOOT("[fresh] %s NOT saved: the table refused the stage or the write failed\n", what);
+  } else if (g_ftState == 2) {
+    ok = ftBlobWrite(nullptr);
+  } else {
+    LOG_BOOT("[fresh] %s NOT saved: the latest-copy table is unreadable this life\n", what);
+    ok = false;
+  }
+  g_ftBlob = nullptr; g_ftBlobLen = 0;
+  return ok;
+}
+// Check a copy just read. true = use it (or nothing there); false = refused.
+static bool ftGuardedOpen(const uint8_t tag[FT_TAG], const uint8_t* blob, size_t n, const char* what) {
+  // No table, or one this life cannot read: open as before 17 Dec 2026 (saves
+  // are refused while unreadable, so nothing new escapes the table). Code in a
+  // Nostr life cannot make it unreadable: it can neither write nor delete it.
+  if (!ftEnsure()) { LOG_BOOT("[fresh] %s: not checked (table %s)\n", what, g_ftState == 2 ? "absent" : "unreadable"); return true; }
+  uint8_t d[FT_DIG]; if (n) ftDigest(blob, n, d); else memset(d, 0, FT_DIG);
+  FtCheck r = ftOpen(&g_ftIo, g_ftImg, tag, n != 0, d);
+  static const char* nm[] = { "latest", "latest (finished a cut save)", "not tracked", "STALE - an older copy", "MISSING - the latest copy was deleted" };
+  LOG_BOOT("[fresh] %s: %s\n", what, nm[(int)r]);
+  return r == FT_OK || r == FT_OK_PENDING || r == FT_UNTRACKED;
+}
+
 static bool btcStateSave() {
   if (!g_bst || !g_bst_key_valid || !g_bst_loaded) {
     LOG_BOOT("[bst] save refused (bst=%d key=%d loaded=%d)\n", g_bst != nullptr, g_bst_key_valid, g_bst_loaded);
@@ -346,13 +439,14 @@ static bool btcStateSave() {
   size_t n = bst_seal(g_bst_key, g_bst, bstRng, scratch, out, BST_SEALED_MAX);
   if (g_bstRngFail) { LOG_BOOT("[bst] seal refused: no randomness from the secure element\n"); mbedtls_platform_zeroize(out, BST_SEALED_MAX); return false; }
   if (!n) { LOG_BOOT("[bst] seal failed\n"); return false; }
-  Preferences p;
-  if (!p.begin(BST_NS, false, NVSPART_SEC)) return false;
-  size_t w = p.putBytes(bstKeyName(), out, n);
-  p.end();
+  // 17 Dec 2026 (#87): never write over a copy caught as stale or missing (it
+  // is the evidence), and record the new copy in the latest-copy table.
+  if (g_bstTampered) { LOG_BOOT("[bst] save refused: the saved copy was caught as changed - start fresh first\n"); return false; }
+  uint8_t tag[FT_TAG]; ftWalletTag(tag);
+  bool ok = ftGuardedWrite(BST_NS, bstKeyName(), out, n, tag, "sealed state");
   LOG_BOOT("[bst] sealed %u bytes (%u addr, %u wallet) -> nvs_sec %s\n",
-           (unsigned)n, (unsigned)g_bst->addr_count, (unsigned)g_bst->ms.count, w == n ? "ok" : "WRITE FAILED");
-  return w == n;
+           (unsigned)n, (unsigned)g_bst->addr_count, (unsigned)g_bst->ms.count, ok ? "ok" : "WRITE FAILED");
+  return ok;
 }
 
 // No sealed blob yet: start EMPTY. Until 11as (audit finding 7) this point
@@ -403,6 +497,18 @@ static bool btcStateEnsure() {
         }
       }
       p.end(); } }
+  // 17 Dec 2026 (#87): the copy (or its absence) must be the latest one the
+  // latest-copy table knows. A stale or deleted copy is never opened; the
+  // owner is told and signing is blocked until they start fresh.
+  { uint8_t tag[FT_TAG]; ftWalletTag(tag);
+    if (!ftGuardedOpen(tag, in, len, "sealed state")) {
+      bst_init(g_bst);
+      g_bst_loaded = true;
+      g_bstTampered = true;
+      LOG_BOOT("[bst] SEALED STATE REFUSED: not the latest copy (written outside a Bitcoin life?) - signing blocked\n");
+      btcTamperPage();
+      return true;
+    } }
   if (len == 0) {
     btcStateStartEmpty();
     return true;
@@ -436,6 +542,101 @@ static void btcStateWipe() {
   g_bst_key_valid = false; g_bst_loaded = false;
   memset(g_addrbook, 0, sizeof(g_addrbook)); g_addrbook_count = 0;
   g_btc_recv_index = 0;
+  g_bstTampered = false; g_cmTampered = false;   // 17 Dec 2026 (#87): checked again in the next life
+  ftSleepWipe();
+}
+
+#ifdef FAVILLA_BENCH_PROBES
+// ── Bench (17 Dec 2026, #87): play the rollback attack on purpose ────────────
+// "fresh snap" in a Bitcoin life copies this wallet's sealed blob and the coin
+// memory to nvs_sec "freshsnap". "fresh rollback" in ANY life (a Nostr life is
+// the real test) writes them back over the live copies, exactly what code in a
+// Nostr life could do. The next Bitcoin life must refuse them.
+void freshBenchSerial(const String& line) {
+  String a = line.substring(5); a.trim();
+  static uint8_t* buf = nullptr; if (!buf) buf = (uint8_t*)ps_malloc(BST_SEALED_MAX);
+  Preferences p, q;
+  if (a == "test") { favilla::se_fresh_bench_check(); return; }
+  if (!buf) { Serial.println("[fresh-bench] no memory"); return; }
+  if (a == "snap") {
+    if (!g_bst_key_valid) { Serial.println("[fresh-bench] snap needs an open Bitcoin life (the blob's name comes from its key)"); return; }
+    const char* kn = bstKeyName(); size_t len = 0, cl = 0;
+    if (p.begin(BST_NS, true, NVSPART_SEC)) { len = p.getBytesLength(kn); if (len && len <= BST_SEALED_MAX) p.getBytes(kn, buf, len); else len = 0; p.end(); }
+    if (q.begin("freshsnap", false, NVSPART_SEC)) {
+      q.clear();
+      if (len) { q.putBytes("b", buf, len); q.putString("n", kn); }
+      if (p.begin("coinmem", true, NVSPART_SEC)) { cl = p.getBytesLength("b"); if (cl && cl <= BST_SEALED_MAX) { p.getBytes("b", buf, cl); q.putBytes("c", buf, cl); } else cl = 0; p.end(); }
+      q.end();
+    }
+    Serial.printf("[fresh-bench] snapshot: sealed state %u bytes (%s), coin memory %u bytes\n", (unsigned)len, kn, (unsigned)cl);
+  } else if (a == "rollback") {
+    if (!q.begin("freshsnap", true, NVSPART_SEC)) { Serial.println("[fresh-bench] no snapshot"); return; }
+    String kn = q.getString("n", ""); size_t len = q.getBytesLength("b"), cl = q.getBytesLength("c");
+    if (kn.length() && len && len <= BST_SEALED_MAX && p.begin(BST_NS, false, NVSPART_SEC)) { q.getBytes("b", buf, len); p.putBytes(kn.c_str(), buf, len); p.end(); }
+    if (cl && cl <= BST_SEALED_MAX && p.begin("coinmem", false, NVSPART_SEC)) { q.getBytes("c", buf, cl); p.putBytes("b", buf, cl); p.end(); }
+    q.end();
+    Serial.printf("[fresh-bench] OLD copies written back (sealed state %u bytes, coin memory %u bytes). The next Bitcoin life must refuse them.\n", (unsigned)len, (unsigned)cl);
+  } else if (a == "drop") {
+    if (p.begin(BST_NS, false, NVSPART_SEC)) { p.clear(); p.end(); }
+    if (p.begin("coinmem", false, NVSPART_SEC)) { p.clear(); p.end(); }
+    Serial.println("[fresh-bench] live copies deleted. The next Bitcoin life must report them MISSING.");
+  } else {
+    Serial.println("[fresh-bench] usage: fresh test | snap | rollback | drop");
+  }
+}
+#endif
+
+// ── Caught a changed copy (17 Dec 2026, #87) ─────────────────────────────────
+// The saved Bitcoin settings (or the coin memory) are not the latest copy the
+// SE's table knows: something rewrote or deleted them outside a Bitcoin life.
+// Nothing is opened, nothing is deleted, signing is refused. Holding ENTER
+// starts fresh: empty settings (multisig wallets registered again from the
+// owner's backup) and a fresh coin memory, recorded as the latest copies.
+static bool btcTamperPage() {
+  spr.fillSprite(C_BG); uiHeader("SETTINGS CHANGED", C_RED);
+  fEndHard(); spr.loadFont(FONT_Archivo_Bold_20_full); spr.setTextColor(C_EB_INK);
+  { const char* a1 = "Saved settings"; const char* a2 = "were changed";
+    spr.drawString(a1, 120 - spr.textWidth(a1) / 2, 50); spr.drawString(a2, 120 - spr.textWidth(a2) / 2, 76); }
+  fEndHard();
+  fSet(F_BODY); spr.setTextColor(C_EB_GREY);
+  fDrawCentre("outside a Bitcoin session.", 120, 110);
+  fDrawCentre("Signing is blocked.", 120, 132);
+  fDrawCentre("Reset, then add your", 120, 154);
+  fDrawCentre("multisig wallets again.", 120, 172);
+  fEnd();
+  uiHoldFooter("HOLD ENTER TO RESET", "BACK keeps it blocked", 0.0f, C_RED);
+  dispPush();
+  bool go = false;
+  { unsigned long shown = millis(), t0 = millis(); float last = 0;
+    drainButtonsAfterTransition();
+    while (millis() - t0 < 60000UL) {
+      esp_task_wdt_reset(); delay(10);
+      if (btn4.isPressed()) break;
+      btn2.isPressed();
+      float hp = holdSince(btn2, shown, 3000);
+      if (hp >= 1.0f) { go = true; btn2.resetHold(); break; }
+      if (hp > 0 || last > 0) { uiHoldFooter("HOLD ENTER TO RESET", hp > 0 ? "Let go to stop" : "BACK keeps it blocked", hp, C_RED);
+                                dispPushRegion(0, 196, 240, 44); last = hp; t0 = millis(); }
+    } }
+  drainButtonsAfterTransition();
+  if (!go) { LOG_BOOT("[fresh] owner kept the changed copy blocked\n"); return false; }
+  bool ok = true;
+  if (g_bstTampered) {
+    uint8_t tag[FT_TAG]; ftWalletTag(tag);
+    ok &= ftEnsure() && ftForgetIo(&g_ftIo, g_ftImg, tag);
+    if (ok) {
+      g_bstTampered = false;
+      if (g_bst) bst_init(g_bst);
+      g_bst_loaded = true;
+      addrbookFromState(); g_btc_recv_index = 0;
+      ok &= btcStateSave();   // the empty state becomes the latest copy
+    }
+  }
+  if (ok && g_cmTampered) cmForgetAll();   // clears g_cmTampered and the table's record
+  LOG_BOOT("[fresh] owner started fresh: %s\n", ok ? "ok" : "FAILED (table not writable)");
+  if (ok) { dispSuccess("Started fresh", "Add multisig again", C_BTC_ACCENT); errorPause(); }
+  else { dispError("Could not start fresh"); errorPause(); }
+  return ok && !g_bstTampered && !g_cmTampered;
 }
 
 // Which registered wallet the in-flight PSBT belongs to (-1 = single-sig).
@@ -1759,63 +1960,17 @@ static void psbtClearSpendPin();   // defined below (declaration-order rule — 
 // wipe), but it is a Bitcoin door closed until wipe + restore, so it gets the
 // same escalating delays and the same hard stop at 9. Buttons only: there is
 // no remote path to the spend PIN.
-static int g_spendFails = -1;   // -1 = not loaded yet
-static void btcSpendFailsLoad() {
-  if (g_spendFails >= 0) return;
-  Preferences p; g_spendFails = 0;
-  if (p.begin("device", true, NVSPART_SEC)) { g_spendFails = p.getInt("spFails", 0); p.end(); }
-  if (g_spendFails < 0) g_spendFails = 0;
-}
-static void btcSpendFailsSave() {
-  Preferences p;
-  if (p.begin("device", false, NVSPART_SEC)) { p.putInt("spFails", g_spendFails); p.end(); }
-}
-static bool btcSpendBudgetSpent() { btcSpendFailsLoad(); return g_spendFails >= PIN_SEND_MAX; }
-// 31 Oct 2026: COUNT BEFORE SEND, as the daily and passkey PINs. Counted and
-// saved before the spend PIN reaches the SE, so a power cut between the SE's
-// decrement and our save can never leave the SE an attempt ahead of the guard.
-static void btcSpendPinCountBeforeSend() {
-  btcSpendFailsLoad();
-  if (g_spendFails < PIN_ATTEMPT_MAX) g_spendFails++;
-  btcSpendFailsSave();
-  Serial.printf("[PIN] spend PIN attempt counted and saved before the SE check: %d of %d\n", g_spendFails, PIN_SEND_MAX);
-}
-// The SE refused it: already counted by btcSpendPinCountBeforeSend().
-static void btcSpendPinFailed() {
-  btcSpendFailsLoad();
-  uint32_t lk = (g_spendFails <= PIN_ATTEMPT_MAX) ? PIN_LOCKOUT_SECS[g_spendFails] : 0;
-  if (g_spendFails >= PIN_SEND_MAX) { dispPinBudgetSpentForever(); }   // never returns
-  if (lk == 0) return;
-  // Escalating wait, same table as the daily PIN. Blocking is fine here: this
-  // is a ceremony boot, nothing else needs the loop.
-  uint32_t t0 = millis();
-  while (true) {
-    uint32_t el = (millis() - t0) / 1000UL; if (el >= lk) break;
-    uint32_t r = lk - el;
-    spr.fillSprite(C_BG); uiHeader("WRONG BTC PIN", C_RED);
-    fSet(F_HEAD); spr.setTextColor(C_FG); fDrawCentre("Wait before trying again", 120, 70); fEnd();
-    char t[24];
-    if (r >= 3600) snprintf(t, sizeof t, "%lu h %lu min", (unsigned long)(r / 3600), (unsigned long)((r % 3600) / 60));
-    else if (r >= 60) snprintf(t, sizeof t, "%lu min %lu s", (unsigned long)(r / 60), (unsigned long)(r % 60));
-    else snprintf(t, sizeof t, "%lu s", (unsigned long)r);
-    fSet(F_TITLE); spr.setTextColor(C_BTC_ACCENT); fDrawCentre(t, 120, 104); fEnd();
-    char a[32]; snprintf(a, sizeof a, "%d attempts left", PIN_SEND_MAX - g_spendFails);
-    fSet(F_BODY); spr.setTextColor(C_RED); fDrawCentre(a, 120, 160); fEnd();
-    dispPush();
-    esp_task_wdt_reset(); delay(250);
-  }
-  clearButtonPending();
-}
-static void btcSpendPinOk() {
-  btcSpendFailsLoad();
-  if (g_spendFails) { g_spendFails = 0; btcSpendFailsSave(); }
-}
+// 22 Dec 2026 (issue #139): the count and the wait live in g_btcPins, saved like
+// the NOSTR door's; the wait itself is shown by doorPinHold, before the next pad.
+static void btcSpendPinHold() { doorPinHold(g_btcPins, "BTC PIN"); }
 
 static int btcWitnessedSpendOpen(bool showUi, bool keepPin = false, uint8_t* inner_pkt_out = nullptr, uint8_t* kind_out = nullptr) {
-  if (btcSpendBudgetSpent()) { psbtClearSpendPin(); dispPinBudgetSpentForever(); }   // never returns
-  btcSpendPinCountBeforeSend();
-  if (!favilla::se_pin_session_open_obj(favilla::SE_OBJ_PIN_SPEND, g_psbt_pin)) { psbtClearSpendPin(); btcSpendPinFailed(); return 0; }
-  btcSpendPinOk();
+  if (g_btcPins.spent()) { psbtClearSpendPin(); bgSpinnerStop(); dispPinBudgetSpentForever(); }   // never returns
+  if (g_btcPins.left()) { psbtClearSpendPin(); pinAnimTriesOf(g_btcPins); LOG_BOOT("[PIN] BTC PIN not sent: the door is still waiting\n"); return 0; }   // every pad waits first (btcSpendPinHold); no path sends early
+  g_btcPins.countBeforeSend();
+  Serial.printf("[PIN] spend PIN attempt counted and saved before the SE check: %d of %d\n", g_btcPins.fails, PIN_SEND_MAX);
+  if (!favilla::se_pin_session_open_obj(favilla::SE_OBJ_PIN_SPEND, g_psbt_pin)) { psbtClearSpendPin(); g_btcPins.refused(doorPinClosedInChip()); pinAnimTriesOf(g_btcPins); return 0; }
+  g_btcPins.ok();
   int st = favilla::mode_pcr_btc_state_in_open_session();
   if (st < 0) {
     favilla::se_pin_session_close(); psbtClearSpendPin();
@@ -2170,6 +2325,7 @@ static bool psbtPollSpendPin() {
       // 10-attempt lockout on the spend PIN itself.
       LOG_BOOT("[psbt] spend-PIN: wrong PIN → relock\n");
       pinAnimFail("WRONG BTC PIN");
+      btcSpendPinHold();
       snprintf(g_psbt_error, sizeof(g_psbt_error), "Wrong BTC PIN");
       g_psbt_state = PSBT_STATE_REJECTED;
       g_psbt_drawn = false;
@@ -2316,14 +2472,21 @@ static bool cmLoad() {
   if (!g_cmBlob) return false;
   Preferences p; size_t got = 0;
   if (p.begin(CM_NS, true, NVSPART_SEC)) { if (p.getBytesLength("b") == n) got = p.getBytes("b", g_cmBlob, n); p.end(); }
+  // 17 Dec 2026 (#87): the coin memory must be the latest copy too. An older
+  // copy, or none where the table knows one, means it was swapped or wiped
+  // outside a Bitcoin life: refuse (cmCheck then refuses to sign).
+  if (!ftGuardedOpen(FT_COIN_TAG, g_cmBlob, got == n ? n : 0, "coin memory")) {
+    g_cmTampered = true;
+    mbedtls_platform_zeroize(g_cmBlob, n); heap_caps_free(g_cmBlob); g_cmBlob = nullptr;
+    LOG_BOOT("[psbt] coin memory REFUSED: not the latest copy - signing blocked\n");
+    return false;
+  }
   if (got != n) esp_fill_random(g_cmBlob, n);   // first use, or wiped: all random, nothing to learn
   return true;
 }
 static bool cmSave() {
-  Preferences p;
-  if (!g_cmBlob || !p.begin(CM_NS, false, NVSPART_SEC)) return false;
-  bool ok = p.putBytes("b", g_cmBlob, CM_SLOTS * 2 * CM_TAG) == (size_t)(CM_SLOTS * 2 * CM_TAG);
-  p.end(); return ok;
+  if (!g_cmBlob || g_cmTampered) return false;
+  return ftGuardedWrite(CM_NS, "b", g_cmBlob, CM_SLOTS * 2 * CM_TAG, FT_COIN_TAG, "coin memory");
 }
 static void cmTags(const psbt_t* ps, uint8_t i, uint8_t coin[CM_TAG], uint8_t amt[CM_TAG]) {
   uint8_t m[1 + 32 + 4 + 8 + 1 + PSBT_MAX_SCRIPT_LEN], h[32]; size_t k = 0;
@@ -2382,8 +2545,12 @@ static void cmRecord(const psbt_t* ps) {
 void cmForgetAll() {
   if (g_cmBlob) esp_fill_random(g_cmBlob, CM_SLOTS * 2 * CM_TAG);
   Preferences p; if (p.begin(CM_NS, false, NVSPART_SEC)) { p.clear(); p.end(); }
+  // 17 Dec 2026 (#87): the table forgets it too, so "none" is the latest copy.
+  if (ftEnsure() && !ftForgetIo(&g_ftIo, g_ftImg, FT_COIN_TAG)) LOG_BOOT("[fresh] coin memory forget: table write failed\n");
+  g_cmTampered = false;
 }
 static void cmSleepWipe() {
+  ftSleepWipe();   // 17 Dec 2026 (#87): the table image goes with the life
   mbedtls_platform_zeroize(g_cmKey, sizeof g_cmKey); g_cmKeyOk = false;
   if (g_cmBlob) { mbedtls_platform_zeroize(g_cmBlob, CM_SLOTS * 2 * CM_TAG); heap_caps_free(g_cmBlob); g_cmBlob = nullptr; }
 }
@@ -2427,6 +2594,12 @@ static int beginPsbtConfirm(const uint8_t *psbt_bytes, size_t psbt_len, char *er
     g_cmLieInput = -1;
   }
 #endif
+  // 17 Dec 2026 (#87): a changed copy of the saved settings or the coin memory
+  // blocks every signature until the owner starts fresh.
+  if (!g_cmTampered && cmKeyGet()) cmLoad();   // the coin memory is checked against the table on load
+  if (g_bstTampered || g_cmTampered) {
+    if (!btcTamperPage()) { if (err) snprintf(err, 48, "Saved settings changed"); return PSBT_BEGIN_SUMMARY_FAIL; }
+  }
   if (g_pending_psbt.tx.n_inputs >= 2) {
     int bad = cmCheck(&g_pending_psbt);
     if (bad == -1) LOG_BOOT("[psbt] coin memory: no input's amount differs from a past sign\n");
@@ -2673,6 +2846,7 @@ int airgapPsbtConfirmAndSign(const uint8_t *psbt_bytes, size_t psbt_len,
           if (n > 0) pinAnimSuccess();
           if (n == 0) {
             pinAnimFail("WRONG BTC PIN");
+            btcSpendPinHold();
             // Wrong PIN: the spend-open already tore down the daily session, so
             // we can't cleanly retry in place — abort and relock. (Matches the
             // network path.) The SE enforces the 10-attempt lockout itself.
@@ -2886,6 +3060,7 @@ static void prePinDrawBtc(const char* pin, int digit, bool armed) {
   psbtDrawSpendPin();
 }
 static bool btcCollectSpendPin() {
+  btcSpendPinHold();   // issue #139: a wait from before a restart, or PIN LOCKED, comes before the pad
   psbtClearSpendPin();
   for (int i = 0; i < PIN_NEW_LEN; i++) g_psbt_pin[i] = '0';
   g_psbt_pin[PIN_NEW_LEN] = 0;
@@ -3317,6 +3492,7 @@ static bool emberBenchDoorPoll() {
       buf.trim();
       if (buf == "em" || buf.startsWith("em ")) { emberBenchSerial(buf); ran = true; }
       else if (buf.startsWith("cm ")) { cmBenchSerial(buf); ran = true; }   // 23 Nov 2026 (#57): coin memory proof
+      else if (buf.startsWith("fresh")) { freshBenchSerial(buf); ran = true; }   // 17 Dec 2026 (#87): latest-copy table
       buf = "";
     } else if (buf.length() < 512) buf += c;
   }

@@ -30,7 +30,21 @@ enum {
   PQVR_PREV = 3,        /* the deposit transaction does not hash to the request's txid, or has no such output */
   PQVR_NOT_VAULT = 4,   /* that output does not pay this vault's address */
   PQVR_AMOUNT = 5,      /* that output's value is not the request's amount */
+  PQVR_FEE = 6,         /* the fee looks like a typo: over half the coin, or over 150 sat/vB of the largest vault spend */
 };
+
+/* Fee typo guard (14 Dec 2026). The KEY cannot see the size of the spend, so it bounds it: no vault spend is
+ * bigger than PQV_FEE_MAX_VB (the largest, a V1 lock with change and a 34-byte payee, is about 1,200 vB), at
+ * PQV_FEE_MAX_RATE sat/vB. The vault page refuses the same at its exact size; a vault opens once, so a fee typed
+ * wrong cannot be fixed afterwards. */
+#define PQV_FEE_MAX_RATE 150u
+#define PQV_FEE_MAX_VB   1400u
+static int pqv_fee_ok(uint64_t amount, uint64_t fee) {
+  if (fee > amount) return 0;
+  if (fee > amount / 2) return 0;
+  if (fee > (uint64_t)PQV_FEE_MAX_RATE * PQV_FEE_MAX_VB) return 0;
+  return 1;
+}
 
 /* The length of the v1 part of an FVPS (version byte not looked at), 0 if malformed. */
 static size_t pqv_req_v1_len(const uint8_t *p, size_t n) {
@@ -114,6 +128,7 @@ static int pqv_req_from_fvpn(const uint8_t *p, size_t n, size_t *body, pqv_fvpn_
   if (sl != 34 || spk[0] != 0x00 || spk[1] != 0x20 || memcmp(spk + 2, p + 10, 32)) return PQVR_NOT_VAULT;
   if (value != o->amount) return PQVR_AMOUNT;
   if (o->pay > o->amount || o->change_amount > o->amount - o->pay) return PQVR_AMOUNT;   /* never more out than in */
+  if (!pqv_fee_ok(o->amount, o->amount - o->pay - o->change_amount)) return PQVR_FEE;
   *body = k;
   return PQVR_OK;
 }

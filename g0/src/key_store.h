@@ -125,8 +125,46 @@ int  ss_erase(void);
 int ks_flash_erase_page(uint32_t addr);
 int ks_flash_program(uint32_t addr, const uint8_t *d, size_t n);
 
+
+/* =============================================================================
+ * PIN mods (13 Dec 2026, firmware issue #128). Two things live here:
+ *
+ * 1. THE PIN TRY LOG, its own page. Every PINKEY writes a try (T) for its door
+ *    BEFORE it answers; a door's successful inner unwrap, checked against the
+ *    reference below, writes an ok (K). A door's tries = the T records after its
+ *    last K. PINKEY refuses at PL_MAX. When the page is full it is erased and the
+ *    open tries written back; a power cut in that window forgets them, which an
+ *    attacker cannot use: filling the page needs successes (a right PIN).
+ *    Records are doublewords: 'P','L', kind ('T'|'K'), door, 0x5A, 0xA5, ~kind, ~door.
+ *
+ * 2. THE PIN-MODS MARKER AND THE DOOR REFERENCES, in the key page after the key
+ *    record (offset 128..159, write-once, erased only with the keys). The marker
+ *    is written by ks_store, so a wallet made before the PIN mods has none and
+ *    PINKEY refuses it (wipe and restore). A reference is 8 bytes of SHA-256 over
+ *    a label and the door's secret (door 1 the Nostr scalar, door 2 the seed,
+ *    door 3 the passkey master), written when the G0 seals it at onboarding.
+ *    It lets the G0 itself tell a right PIN from a wrong one after an unwrap;
+ *    it gives nothing to someone holding this flash alone, since the inner
+ *    ciphertext it would be tested against is behind the SE's PIN-gated layer.
+ * ========================================================================== */
+#if defined(FAV_U3)
+#define PL_PAGE_ADDR   0x080F9000u   /* bank 2 page 121, below the bootloader's floor page (122) */
+#elif defined(FAV_PQV)
+#define PL_PAGE_ADDR   0x0801E800u   /* Emberwill's plan page: Emberwill is not in the vault image */
+#else
+#define PL_PAGE_ADDR   0x0801D000u   /* below Emberwill state B; the image is capped below it */
+#endif
+#define PL_MAX         10u
+int pl_tries(uint8_t door);          /* tries since the door's last success (0..255) */
+int pl_try(uint8_t door);            /* append a try; 1 only if it reads back */
+int pl_ok(uint8_t door);             /* append a success if the door has tries; 1 ok */
+int pl_erase(void);                  /* wipe: 1 ok */
+int ks_pm_present(void);             /* the PIN-mods marker is in the key page */
+int ks_ref_load(uint8_t door, uint8_t ref[8]);          /* 1 present */
+int ks_ref_store(uint8_t door, const uint8_t ref[8]);   /* write-once; 1 if it reads back */
+
 #ifdef FAV_PQV
 /* 6 Dec 2026, vault TEST image only (src/pqv_glue.inc): the record page 0x0801D000 and nothing else. 0 ok. */
-int ks_pqv_erase(void);
+int ks_pqv_erase_page(uint32_t addr);   /* 13 Dec 2026: three record pages, 0x0801D000..0x0801E7FF */
 int ks_pqv_program(uint32_t addr, const uint8_t *d, size_t n);
 #endif

@@ -12,7 +12,7 @@ const FEEDS = { clean: 'scale=-1:900,pad=1280:960:(ow-iw)/2:(oh-ih)/2:color=gray
   tilted: 'scale=-1:700,rotate=7*PI/180:c=0x202020:ow=rotw(7*PI/180):oh=roth(7*PI/180),gblur=sigma=1.2,pad=1280:960:(ow-iw)/2:(oh-ih)/2:color=0x202020,noise=alls=10:allf=t' };
 (async () => {
   let b = await chromium.launch(); const S = await t.page(b, { viewport: { width: 390, height: 844 } }); let bad = 0;
-  await S.click('#simOpen'); await S.fill('#simWords', 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about'); await S.click('#simRestore'); await S.click('#simShow'); await S.waitForSelector('#simLockQr img');
+  await S.click('#simOpen'); await S.fill('#simWords', 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about'); await S.click('#simRestore'); await S.click('[data-pick="LockV2"]'); await S.click('#simShow'); await S.waitForSelector('#simLockQr img');
   const n = +(await S.evaluate(() => document.querySelector('#simLockQr .cap').textContent)).match(/of (\d+)/)[1];
   for (let i = 0; i < 200; i++) { await S.screenshot({ path: `${T}/f${String(i).padStart(3, '0')}.png` }); await S.waitForTimeout(55); }   // about 10 a second, 20 s
   await b.close();

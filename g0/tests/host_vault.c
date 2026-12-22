@@ -53,7 +53,13 @@ static void entropy_mix(const uint8_t *d, size_t n) {
 #include "hedge.inc"   /* v18: the firmware's own hedge32 (pk_glue.inc uses it) */
 static void host_challenge(uint8_t hc[8]) { uint8_t h[32]; entropy_mix((const uint8_t *)"hc", 2); sha256(g_pool, 32, h); memcpy(hc, h, 8); }
 static int relay_xfer(void *c, const uint8_t *a, size_t al, uint8_t *r, size_t rc, size_t *rl) { (void)c;(void)a;(void)al;(void)r;(void)rc;(void)rl; return -1; }
-#include "extracted_pk.inc"   /* REAL kg0_iv + kg0_seal from main.c */
+/* 19 Dec 2026: the PIN mods (13 Dec, #128) replaced kg0_iv / kg0_seal with the
+ * door-PIN layers (door_key, door_ref_set, door_check in main.c). Stood in for
+ * here as host_v5_fetch.c does, for door 3 (the VAULT PIN). */
+static uint8_t g_ref3[8]; static int g_ref3_set = 0;
+static int door_key(uint8_t d, uint8_t out[32]) { if (d != 3) return -1; memset(out, 0x5D, 32); return 0; }
+static int door_ref_set(uint8_t d, const uint8_t *sec, size_t n) { uint8_t h[32]; (void)d; sha256(sec, n, h); memcpy(g_ref3, h, 8); g_ref3_set = 1; return 1; }
+static int door_check(uint8_t d, const uint8_t *sec, size_t n) { uint8_t h[32]; (void)d; sha256(sec, n, h); return g_ref3_set && !memcmp(h, g_ref3, 8); }
 
 /* ---- fake SE ---- */
 #ifdef HOST_VPUB
@@ -184,8 +190,6 @@ void secp256k1_default_illegal_callback_fn(const char *m, void *d){(void)d;print
 void secp256k1_default_error_callback_fn(const char *m, void *d){(void)d;printf("ERROR: %s\n",m);}
 static secp256k1_context *g_ctx; static uint8_t g_ctx_buf[512] __attribute__((aligned(16)));
 static uint32_t HAL_GetTick(void) { return 1000; }
-#define AE_IN_LEN 64
-static uint8_t g_ae_in[AE_IN_LEN]; static int g_ae_in_valid = 0;
 typedef struct { uint8_t kind, key[32], k0[32], r0[33], h[32], msg[32], pub33[33], btc_kind, vault; uint32_t t0; } ae_pending_t;
 static ae_pending_t g_ae;
 static void ae_wipe(void) { memset(&g_ae, 0, sizeof(g_ae)); }
@@ -217,6 +221,7 @@ static uint8_t g_rdp_boot = 0xAA;
 #ifndef HOST_VPUB
 /* v14: PUBSEAL needs libsecp256k1; built with -DHOST_VPUB (run_vault_test.sh, second build) it is the real one. */
 static int vlt_pubseal(const uint8_t kv[32], uint8_t out72[72]) { (void)kv; (void)out72; return -1; }
+static int vlt_vsign(const uint8_t kv[32], const uint8_t in64[64], uint8_t r0[33]) { (void)kv; (void)in64; (void)r0; return -1; }   /* v31 */
 #else
 #include "vpub_glue.inc"
 #endif
@@ -596,33 +601,35 @@ int main(void) {
       g_door = DOOR_PASSKEY; uint8_t ol = g_vlt_open_left, tl = g_vlt_tag_left;
       CHECK(run(VLT_OP_PUBSEAL, NULL, 0, o72, &on) == 0 && on == 72, "PUBSEAL in a PASSKEY life: 72 bytes");
       CHECK(!memcmp(o72 + 32, ref_p, 32) && !memcmp(o72 + 64, ref_c, 8), "PUBSEAL: x-only P and the check value match an independent derivation");
-      CHECK(memcmp(o72, ref_k, 32) != 0, "PUBSEAL: the key leaves only sealed under K_G0");
-      { uint8_t iv[16], k2[32]; vpub_iv(iv); mbedtls_aes_context a; mbedtls_aes_init(&a); mbedtls_aes_setkey_dec(&a, g_kg0, 256);
-        mbedtls_aes_crypt_cbc(&a, MBEDTLS_AES_DECRYPT, 32, iv, o72, k2); mbedtls_aes_free(&a);
-        CHECK(!memcmp(k2, ref_k, 32), "PUBSEAL: sealed = AES-CBC(K_G0, vault-pub IV, k_pub)"); }
+      { uint8_t z[32] = {0}; CHECK(!memcmp(o72, z, 32), "v31 PUBSEAL: the first 32 bytes are zero, the key does not leave in any form"); }
       CHECK(g_vlt_open_left == ol && g_vlt_tag_left == tl, "PUBSEAL spends no OPEN and no TAG");
       CHECK(run(VLT_OP_PUBSEAL, (const uint8_t *)"x", 1, o72, &on) == VLT_E_INPUT, "PUBSEAL with data: refused");
       uint8_t p2[80]; CHECK(run(VLT_OP_PUBSEAL, NULL, 0, p2, &on) == 0 && !memcmp(p2 + 32, o72 + 32, 40), "PUBSEAL is deterministic (same P and check)");
-      /* VSIGN_INIT: NOSTR life, the copy on the SE (IV16 || the sealed bytes; v19: the daily layer is the identity here) */
-      memset(vpub_blob, 0, 16); memcpy(vpub_blob + 16, o72, 32); vpub_ok = 1; g_door = DOOR_NOSTR;
-      uint8_t msg[32], t[32], hc[32]; for (int i = 0; i < 32; i++) { msg[i] = (uint8_t)(0x11 * i); t[i] = (uint8_t)(0x77 + i); }
+      /* v31 (19 Dec 2026, issue #131): VAULT op 14 VSIGN, PASSKEY life, k_pub from K_vault. No SE_OBJ_VPUB. */
+      vpub_ok = 0;   /* the old copy is gone: a read of it would fail */
+      uint8_t msg[32], t[32], hc[32], vin[64], r0[40]; for (int i = 0; i < 32; i++) { msg[i] = (uint8_t)(0x11 * i); t[i] = (uint8_t)(0x77 + i); }
       ae_host_commit(AE_KIND_SCHNORR, t, hc);
-      memcpy(g_ae_in, msg, 32); memcpy(g_ae_in + 32, hc, 32); g_ae_in_valid = 1; ae_wipe();
-      int o0 = opens;
-      CHECK(do_vsign_init() == 0 && g_ae.kind == AE_KIND_SCHNORR && g_ae.vault == 1 && !memcmp(g_ae.pub33, ref_p, 32), "VSIGN_INIT: pending Schnorr with k_pub, P kept for the release check");
-      CHECK(opens == o0 + 1 && sessions_live == 0, "VSIGN_INIT: one SE session, closed");
-      CHECK(daily_used > 0 && master_obj_touched == 0, "v19: VSIGN_INIT strips the daily layer, never K_PKN or K_PK");
-      CHECK(!memcmp(g_ae.key, ref_k, 32) && !memcmp(g_sig_out, g_ae.r0, 33), "VSIGN_INIT: the key is k_pub and SIG_OUT carries R0");
+      memcpy(vin, msg, 32); memcpy(vin + 32, hc, 32); ae_wipe();
+      g_door = DOOR_PASSKEY; int d0 = daily_used; ol = g_vlt_open_left; tl = g_vlt_tag_left;
+      CHECK(run(VLT_OP_VSIGN, vin, 64, r0, &on) == 0 && on == 33 && g_ae.kind == AE_KIND_SCHNORR && g_ae.vault == 1 && !memcmp(g_ae.pub33, ref_p, 32), "VSIGN: pending Schnorr with k_pub, P kept for the release check");
+      CHECK(sessions_live == 0 && daily_used == d0, "VSIGN: the SE session is closed and the daily layer is never used");
+      CHECK(!memcmp(g_ae.key, ref_k, 32) && !memcmp(r0, g_ae.r0, 33), "VSIGN: the key is k_pub and the answer carries R0");
+      CHECK(g_vlt_open_left == ol && g_vlt_tag_left == tl, "VSIGN spends no OPEN and no TAG");
       { uint8_t sig[64]; secp256k1_xonly_pubkey xp; secp256k1_xonly_pubkey_parse(g_ctx, &xp, ref_p);
         int ok = ae_schnorr_finish(g_ctx, g_ae.key, g_ae.msg, g_ae.k0, g_ae.r0, t, sig) == 0 && secp256k1_schnorrsig_verify(g_ctx, sig, msg, 32, &xp);
         CHECK(ok, "the finished signature verifies against P (BIP-340)"); }
-      CHECK(do_vsign_init() != 0 && g_ae.vault == 1, "a second VSIGN_INIT while one is pending: refused, the pending one kept");
-      ae_wipe(); g_door1_locked = 0;
-      CHECK(do_vsign_init() != 0 && g_ae.kind == AE_KIND_NONE, "no Door-1 boot lock this life: refused");
-      g_door1_locked = 1; vpub_ok = 0;
-      CHECK(do_vsign_init() != 0 && g_ae.kind == AE_KIND_NONE && sessions_live == 0, "no VPUB copy on the SE: refused, session closed");
-      vpub_ok = 1; vpub_blob[20] ^= 1;
-      { int r = do_vsign_init(); CHECK(r != 0 || memcmp(g_ae.pub33, ref_p, 32) != 0, "an altered copy never signs as P"); ae_wipe(); }
+      CHECK(run(VLT_OP_VSIGN, vin, 64, r0, &on) != 0 && g_ae.vault == 1 && !memcmp(g_ae.pub33, ref_p, 32), "a second VSIGN while one is pending: refused, the pending one kept");
+      ae_wipe();
+      CHECK(run(VLT_OP_VSIGN, vin, 63, r0, &on) == VLT_E_INPUT && run(VLT_OP_VSIGN, vin, 0, r0, &on) == VLT_E_INPUT && g_ae.kind == AE_KIND_NONE, "VSIGN with the wrong length: refused, nothing pending");
+      g_door = DOOR_NOSTR;
+      CHECK(run(VLT_OP_VSIGN, vin, 64, r0, &on) != 0 && g_ae.kind == AE_KIND_NONE, "VSIGN in a NOSTR life: refused (backups are signed in VAULT mode only)");
+      g_door = DOOR_UNSET;
+      CHECK(run(VLT_OP_VSIGN, vin, 64, r0, &on) != 0 && g_ae.kind == AE_KIND_NONE, "VSIGN in an unset life: refused");
+      g_door = DOOR_PASSKEY; g_door1_locked = 0;
+      CHECK(run(VLT_OP_VSIGN, vin, 64, r0, &on) != 0 && g_ae.kind == AE_KIND_NONE, "no Door-1 boot lock this life: refused");
+      g_door1_locked = 1; master_ok = 0; give_pkm();
+      CHECK(run(VLT_OP_VSIGN, vin, 64, r0, &on) != 0 && g_ae.kind == AE_KIND_NONE && sessions_live == 0, "the master not readable (no VAULT PIN window): refused, session closed");
+      master_ok = 1; give_pkm();
       /* vector for the ESP32's own derivation (vault_backup.cpp host test) */
       { printf("VECTOR spk="); for (int i = 0; i < 32; i++) printf("%02x", spk[i]);
         printf(" P="); for (int i = 0; i < 32; i++) printf("%02x", ref_p[i]);

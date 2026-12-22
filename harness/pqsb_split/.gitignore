@@ -3,3 +3,4 @@ host_pqv.bin_glue
 __pycache__/
 req_v2.bin
 sim/sim.wasm
+host_pqv.bin*

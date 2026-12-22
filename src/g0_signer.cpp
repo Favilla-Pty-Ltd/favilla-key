@@ -61,6 +61,8 @@ static uint8_t s_v15Present = 0;     // 3 Nov 2026: SELFTEST v15 = IMPORT + LABE
 static uint8_t s_pk2bPresent = 0;    // 2 Nov 2026: SELFTEST v13 = Vault phase 2b
 static uint8_t s_doorPinPresent = 0; // 13 Nov 2026: SELFTEST v19 = one door one PIN
 static uint8_t s_rdp = 0;            // SELFTEST v19 byte 26
+static uint8_t s_match5Present = 0;  // 22 Dec 2026 (#142): SELFTEST v32 = VAULT op MATCH5
+static uint8_t s_vsignvPresent = 0;   // 19 Dec 2026 (#131): SELFTEST v31 = VAULT op VSIGN
 static uint8_t s_folderPresent = 0;   // 3 Dec 2026 (#111): SELFTEST v28 = VAULT FOLDER
 static uint8_t s_noCacheKey = 0;   // 11fv: SELFTEST v27, the G0 has no CACHEKEY (#78)
 static uint8_t s_rdpPresent = 0;     // 25 Nov 2026: SELFTEST v25 = the owner's readout lock
@@ -95,6 +97,8 @@ static void capsFromSelfTest(const uint8_t* selfTest) {
   s_rdpPresent = (selfTest[4] >= G0_SELFTEST_VER_RDP) ? 1 : 0;
   s_noCacheKey = (selfTest[4] >= G0_SELFTEST_VER_NOCACHEKEY) ? 1 : 0;
   s_folderPresent = (selfTest[4] >= G0_SELFTEST_VER_FOLDER) ? 1 : 0;
+  s_match5Present = (selfTest[4] >= G0_SELFTEST_VER_MATCH5) ? 1 : 0;
+  s_vsignvPresent = (selfTest[4] >= G0_SELFTEST_VER_VSIGNV) ? 1 : 0;
   s_chip = selfTest[27];   // Dec 2026: 0 = G0 (it answers 0 past its register), bit 0 U375, bit 1 updates
   s_stSeen = true;
 }
@@ -731,41 +735,6 @@ bool g0_schnorr_sign(const uint8_t msg32[32], uint8_t sig_out[G0_SIG_LEN]) {
   { char hx[131]; for (int i = 0; i < 32; i++) sprintf(hx + 2*i, "%02x", t[i]); Serial.printf("[SIGNDIAG] ae t=%s\n", hx);
     for (int i = 0; i < 33; i++) sprintf(hx + 2*i, "%02x", r0[i]); Serial.printf("[SIGNDIAG] ae R0=%s\n", hx); }
 #endif
-  memcpy(sig_out, out, 64);
-  mbedtls_platform_zeroize(out, 64); mbedtls_platform_zeroize(t, 32);
-  return true;
-}
-
-// Phase 3 (2 Nov 2026): a vault backup signature. The same two steps and host
-// checks as g0_schnorr_sign; the key is k_pub, read by the G0 from SE_OBJ_VPUB.
-bool g0_vault_sign(const uint8_t msg32[32], const uint8_t pub32[32], uint8_t sig_out[64]) {
-  if (!s_present || s_vpubPresent != 1) { Serial.println("[G0] vault sign denied: G0 has no VSIGN (self-test < v14)"); return false; }
-  if (s_aeFault) { Serial.println("[G0] vault sign denied: ANTI-EXFIL FAULT latched this boot"); return false; }
-  uint8_t t[32], ae_in[64], r0[33], out[64];
-  if (!ae_draw_t(t)) return false;
-  memcpy(ae_in, msg32, 32); ae_host_commit(AE_KIND_SCHNORR, t, ae_in + 32);
-  bool ok = false;
-  bus_lock();
-  do {
-    if (!g0_ae_exchange(G0_REG_AE_IN, ae_in, 64, G0_CMD_VSIGN_INIT, out, "vault sign init")) break;
-    memcpy(r0, out, 33);
-    if (!g0_ae_exchange(G0_REG_AE_T, t, 32, G0_CMD_AE_FINISH, out, "vault sign finish")) break;
-    ok = true;
-  } while (0);
-  if (!ok) g0_cmd(G0_CMD_RESET);
-  bus_unlock();
-  if (!ok) { mbedtls_platform_zeroize(t, 32); mbedtls_platform_zeroize(out, 64); return false; }
-  if (!ae_host_check(AE_KIND_SCHNORR, r0, t, out)) {
-    ae_fault("Vault: x(R0 + H(R0||t)G) != R");
-    mbedtls_platform_zeroize(out, 64); mbedtls_platform_zeroize(t, 32);
-    return false;
-  }
-  // A wrong stored public key is not a G0 fault (no latch): refuse and say so.
-  if (!schnorr_verify(pub32, msg32, out)) {
-    Serial.println("[G0] vault sign: the signature does not verify against the stored publishing key - not published");
-    mbedtls_platform_zeroize(out, 64); mbedtls_platform_zeroize(t, 32);
-    return false;
-  }
   memcpy(sig_out, out, 64);
   mbedtls_platform_zeroize(out, 64); mbedtls_platform_zeroize(t, 32);
   return true;
@@ -1913,17 +1882,22 @@ bool g0_vpub_present() { capsRecheck(); return s_vpubPresent == 1; }
 bool g0_v15_present() { capsRecheck(); return s_v15Present == 1; }
 bool g0_v17_present() { capsRecheck(); return s_v17Present == 1; }
 bool g0_folder_present() { capsRecheck(); return s_folderPresent == 1; }
+bool g0_match5_present() { capsRecheck(); return s_match5Present == 1; }
+bool g0_vsignv_present() { capsRecheck(); return s_vsignvPresent == 1; }
 bool g0_limit_present() { capsRecheck(); return s_limPresent == 1; }
 // 2 Nov 2026: one VAULT command. The bus lock is held from the first status
 // read to the RESET at the end (the FIDO task calls this, see g0_pk_run). The
 // RESET wipes VAULT_OUT on the G0, so an opened record does not stay there.
-static bool g0_vault_inner(uint8_t op, const uint8_t* data, size_t n, uint8_t* out, size_t* outN, uint8_t* res, uint8_t* left);
+static bool g0_vault_inner(uint8_t op, const uint8_t* data, size_t n, uint8_t* out, size_t* outN, uint8_t* res, uint8_t* left, bool keep = false);
 bool g0_vault(uint8_t op, const uint8_t* data, size_t n, uint8_t* out, size_t* outN, uint8_t* res, uint8_t* left) {
   // 11fa (26 Nov 2026, Josh: Settings took seconds to open): LIMIT reads the
   // G0's own counters, with no keys and no secure element (G0 v24), so it needs
   // no passkey window. Opening one (a secure element session with the PIN) for
   // it was the wait on every Settings page.
-  if (s_winOpen && op != G0_VAULT_LIMIT) {   // 2b: PASSKEY life - one window around this VAULT op
+  // 16 Dec 2026 (bench: Check breaches went round and round): MATCH compares against the hashes HASH
+  // left on the G0, with no keys and no secure element either. A window for each of its ~70 chunks a
+  // bucket made one bucket take minutes, so the app timed out and asked again.
+  if (s_winOpen && op != G0_VAULT_LIMIT && op != G0_VAULT_MATCH && op != G0_VAULT_MATCH5) {   // 2b: PASSKEY life - one window around this VAULT op
     if (res) *res = 0xFF;
     if (outN) *outN = 0;
     bus_lock();   // review (H1): ARM, op and burn as one locked section
@@ -1935,7 +1909,9 @@ bool g0_vault(uint8_t op, const uint8_t* data, size_t n, uint8_t* out, size_t* o
   }
   return g0_vault_inner(op, data, n, out, outN, res, left);
 }
-static bool g0_vault_inner(uint8_t op, const uint8_t* data, size_t n, uint8_t* out, size_t* outN, uint8_t* res, uint8_t* left) {
+// keep (v31, VSIGN only): no RESET at the end, so the signature the op started is still pending for
+// AE_FINISH. The caller holds the bus lock and sends the RESET itself.
+static bool g0_vault_inner(uint8_t op, const uint8_t* data, size_t n, uint8_t* out, size_t* outN, uint8_t* res, uint8_t* left, bool keep) {
   if (res) *res = 0xFF;
   if (outN) *outN = 0;
   if (!s_present || s_vaultPresent != 1 || n > G0_VAULT_DATA_MAX) return false;
@@ -1943,6 +1919,10 @@ static bool g0_vault_inner(uint8_t op, const uint8_t* data, size_t n, uint8_t* o
   // tasks call this). 2 Nov 2026: was 1 KB of static internal RAM.
   static uint8_t* s_vbuf = nullptr;
   bool ok = false;
+  // 22 Dec 2026 (#142): a MATCH part uses no keys, so the master's inner layer stays here, and it answers
+  // nothing but its 12-byte head (the last part a few bytes more): read the head, then only what is there.
+  // Each part moved about 1,100 bytes at 100 kHz, 0.1 s, for a list of about 70 parts.
+  const bool match = op == G0_VAULT_MATCH || op == G0_VAULT_MATCH5;
   bus_lock();
   if (!s_vbuf) s_vbuf = (uint8_t*)heap_caps_malloc(G0_VAULT_IN_LEN + G0_VAULT_OUT_LEN, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   if (!s_vbuf) { bus_unlock(); Serial.println("[G0] vault: no memory"); return false; }
@@ -1954,7 +1934,7 @@ static bool g0_vault_inner(uint8_t op, const uint8_t* data, size_t n, uint8_t* o
     if (g0_status(&st) && (st == G0_ST_SIG_READY || st == G0_ST_ERROR)) { g0_cmd(G0_CMD_RESET); delay(20); st = 0xFF; g0_status(&st); }
     if (st != G0_ST_IDLE) { Serial.println("[G0] vault: skipped, G0 not idle"); break; }
     if (!g0_write_reg(G0_REG_VAULT_IN, in, G0_VAULT_IN_LEN)) break;
-    if (!pkm_write()) break;   // v19: the master's inner layer from the passkey session
+    if (!match && !pkm_write()) break;   // v19: the master's inner layer from the passkey session
     if (!g0_cmd(G0_CMD_VAULT)) break;
     uint32_t start = millis(); int steps = 0;
     for (;;) {
@@ -1963,12 +1943,16 @@ static bool g0_vault_inner(uint8_t op, const uint8_t* data, size_t n, uint8_t* o
       if (!g0_status(&st)) { delay(3); continue; }
       if (st == G0_ST_NEED_RELAY) { if (++steps > G0_PK_MAX_RELAY_STEPS) break; if (!g0_pump_relay()) break; continue; }
       if (st == G0_ST_BUSY) { delay(2); continue; }
-      if (st == G0_ST_SIG_READY) { ok = g0_read_reg(G0_REG_VAULT_OUT, o, G0_VAULT_OUT_LEN); break; }
+      if (st == G0_ST_SIG_READY) {
+        ok = g0_read_reg(G0_REG_VAULT_OUT, o, match ? 12 : G0_VAULT_OUT_LEN);
+        if (ok && match) { const size_t l = ((size_t)o[8] << 8) | o[9]; if (l > G0_VAULT_DATA_MAX) ok = false; else if (l) ok = g0_read_reg(G0_REG_VAULT_OUT, o, 12 + l); }
+        break;
+      }
       if (st == G0_ST_ERROR) { Serial.println("[G0] vault: G0 ERROR (refused: wrong door?)"); break; }
       delay(1);
     }
   } while (0);
-  g0_cmd(G0_CMD_RESET);   // always: wipes VAULT_OUT on the G0
+  if (!(keep && ok)) g0_cmd(G0_CMD_RESET);   // wipes VAULT_OUT on the G0 (always, but for a VSIGN that answered: its caller does, after AE_FINISH)
   mbedtls_platform_zeroize(in, G0_VAULT_IN_LEN);
   if (ok && !(o[0] == 'V' && o[1] == 'L' && o[2] == 'T' && o[3] == '1')) ok = false;
   if (ok) {
@@ -1984,6 +1968,45 @@ static bool g0_vault_inner(uint8_t op, const uint8_t* data, size_t n, uint8_t* o
   mbedtls_platform_zeroize(o, G0_VAULT_OUT_LEN);
   bus_unlock();
   return ok;
+}
+// v31 (19 Dec 2026, issue #131): a vault backup signature, made in the VAULT
+// life. VAULT op VSIGN works k_pub out from the vault master inside one passkey
+// window (the VAULT PIN is in) and answers R0; AE_FINISH then releases the
+// signature, which the G0 has checked against k_pub. The same anti-exfil steps
+// and host checks as g0_schnorr_sign. Nothing is read from the secure element
+// under the daily PIN, and a NOSTR life cannot ask for this.
+bool g0_vault_sign(const uint8_t msg32[32], const uint8_t pub32[32], uint8_t sig_out[64]) {
+  if (!s_present || s_vsignvPresent != 1) { Serial.println("[G0] vault sign denied: the signer has no VAULT op VSIGN (self-test < v31)"); return false; }
+  if (!s_winOpen) { Serial.println("[G0] vault sign denied: not a VAULT life (no passkey window)"); return false; }
+  if (s_aeFault) { Serial.println("[G0] vault sign denied: ANTI-EXFIL FAULT latched this boot"); return false; }
+  uint8_t t[32], in[64], r0[40], out[64]; size_t on = 0; uint8_t res = 0xFF;
+  if (!ae_draw_t(t)) return false;
+  memcpy(in, msg32, 32); ae_host_commit(AE_KIND_SCHNORR, t, in + 32);
+  bool ok = false, win = false;
+  bus_lock();   // one locked section: window, VSIGN, AE_FINISH, RESET, burn
+  if ((win = win_enter())) {
+    if (g0_vault_inner(G0_VAULT_VSIGN, in, 64, r0, &on, &res, nullptr, true) && res == 0 && on == 33)
+      ok = g0_ae_exchange(G0_REG_AE_T, t, 32, G0_CMD_AE_FINISH, out, "vault sign finish");
+    else Serial.printf("[G0] vault sign: VSIGN refused (result 0x%02X, %u bytes)\n", res, (unsigned)on);
+    g0_cmd(G0_CMD_RESET);   // forgets anything still pending and wipes VAULT_OUT
+    win_leave();
+  } else Serial.println("[G0] vault sign: passkey window did not open");
+  bus_unlock();
+  if (!ok) { mbedtls_platform_zeroize(t, 32); mbedtls_platform_zeroize(out, 64); return false; }
+  if (!ae_host_check(AE_KIND_SCHNORR, r0, t, out)) {
+    ae_fault("Vault: x(R0 + H(R0||t)G) != R");
+    mbedtls_platform_zeroize(out, 64); mbedtls_platform_zeroize(t, 32);
+    return false;
+  }
+  // A wrong stored public key is not a G0 fault (no latch): refuse and say so.
+  if (!schnorr_verify(pub32, msg32, out)) {
+    Serial.println("[G0] vault sign: the signature does not verify against the stored publishing key - not published");
+    mbedtls_platform_zeroize(out, 64); mbedtls_platform_zeroize(t, 32);
+    return false;
+  }
+  memcpy(sig_out, out, 64);
+  mbedtls_platform_zeroize(out, 64); mbedtls_platform_zeroize(t, 32);
+  return true;
 }
 // One HASH_IN command answered on SIG_OUT ("UVCK" diag). PIN digits, zero padded.
 static bool g0_uv_cmd(uint8_t cmd, const char* pin, uint8_t d[64]) {
@@ -2021,6 +2044,54 @@ int  g0_uv_check(const char* pin, uint8_t* left) {
   return d[5] == 0 ? 1 : d[5] == 0xE2 ? 0 : -1;
 }
 void g0_uv_clear() { uint8_t d[64]; g0_uv_cmd(G0_CMD_UVCLEAR, nullptr, d); }
+
+// ── PIN mods (13 Dec 2026, firmware issue #128) ──────────────────────────────
+// One command with HASH_IN (or none), answer on SIG_OUT. The PIN is in RAM here
+// for the few ms of the write, as it already is for every SE session.
+static bool g0_pin_run(uint8_t cmd, const uint8_t* in32, uint8_t d[64], bool withPkm = false) {
+  if (!s_present) return false;
+  bus_lock();
+  { uint8_t st = 0xFF;
+    if (g0_status(&st) && (st == G0_ST_SIG_READY || st == G0_ST_ERROR)) { g0_reset(); delay(20); st = 0xFF; g0_status(&st); }
+    if (st != G0_ST_IDLE) { bus_unlock(); return false; } }
+  bool ok = false;
+  do {
+    if (withPkm && !pkm_write()) break;                 // after the reset above, which would clear PKM_IN
+    if (in32 && !g0_write_reg(G0_REG_HASH_IN, in32, 32)) break;
+    if (!g0_cmd(cmd)) break;
+    uint32_t start = millis();
+    for (;;) {
+      if (millis() - start > G0_POLL_TIMEOUT_MS) break;   // a flash write and two HMACs, plus an erase now and then
+      uint8_t st; if (!g0_status(&st)) break;
+      if (st == G0_ST_SIG_READY) { ok = g0_read_reg(G0_REG_SIG_OUT, d, 64); break; }
+      if (st == G0_ST_ERROR) break;
+      delay(2);
+    }
+  } while (0);
+  if (!ok) g0_cmd(G0_CMD_RESET);
+  bus_unlock();
+  return ok;
+}
+int g0_pinkey(uint8_t door, const char* pin, uint8_t s[8], uint8_t* tries) {
+  if (tries) *tries = 0;
+  if (!pin || strnlen(pin, 8) != 6) return 0xE1;
+  uint8_t in[32] = {0}, d[64] = {0};
+  in[0] = door; memcpy(in + 1, pin, 6);
+  bool ok = g0_pin_run(G0_CMD_PINKEY, in, d);
+  mbedtls_platform_zeroize(in, sizeof in);
+  if (!ok || d[0] != 'P' || d[1] != 'I' || d[2] != 'N' || d[3] != 'K') { mbedtls_platform_zeroize(d, sizeof d); return -1; }
+  if (tries) *tries = d[7];
+  int rc = d[5];
+  if (rc == 0) memcpy(s, d + 8, 8);
+  mbedtls_platform_zeroize(d, sizeof d);
+  return rc;
+}
+void g0_pin_forget() { uint8_t d[64]; (void)g0_pin_run(G0_CMD_PINFORGET, nullptr, d); mbedtls_platform_zeroize(d, sizeof d); }
+int g0_pincheck(uint8_t door, bool forUpdate) {
+  uint8_t in[32] = {0}, d[64] = {0}; in[0] = door; in[1] = forUpdate ? 'U' : 0;
+  if (!g0_pin_run(G0_CMD_PINCHECK, in, d, true) || d[0] != 'P' || d[1] != 'I' || d[2] != 'N' || d[3] != 'C') return -1;
+  return d[5];
+}
 
 void g0_pkm_set(const uint8_t pkm[G0_PKM_LEN]) { memcpy(s_pkm, pkm, G0_PKM_LEN); s_pkmValid = true; }
 void g0_pkm_clear() { mbedtls_platform_zeroize(s_pkm, sizeof s_pkm); s_pkmValid = false; }

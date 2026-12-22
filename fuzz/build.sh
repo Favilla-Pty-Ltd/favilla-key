@@ -31,6 +31,8 @@ echo "built CTAP: fuzz_ctap fuzz_ctap_pkr fuzz_ctaphid"
 VF="$CTAPF -DFAVILLA_PK_RESTORABLE=1 -I../lib/ArduinoJson/src"
 $VF fuzz_vault_restore.cpp ../host/rk_host.cpp ../src/vault_backup.cpp -lcrypto -o $OUT/fuzz_vault_restore
 $VF fuzz_rk_health.cpp ../host/rk_host.cpp -lcrypto -o $OUT/fuzz_rk_health
+# #131 (19 Dec 2026): real events and bodies for fuzz_vault_restore (no sanitizer needed): $OUT/gen_vault_seeds seeds/vault_restore
+${CXX:-clang++} -std=c++17 -O1 -DARDUINO_USB_CDC_ON_BOOT=1 -DFAVILLA_PK_RESTORABLE=1 -I../host/inc -I../src -I../host gen_vault_seeds.cpp ../host/rk_host.cpp ../src/vault_backup.cpp -lcrypto -o $OUT/gen_vault_seeds
 echo "built vault: fuzz_vault_restore fuzz_rk_health"
 # 24 Nov 2026: the breach-check floor (a too-small bucket records no verdict) and `vault recheck`: a plain test, run it
 ${CXX:-clang++} -std=c++17 -fsanitize=address,undefined -g -O1 -DARDUINO_USB_CDC_ON_BOOT=1 -DFAVILLA_PK_RESTORABLE=1 -I../host/inc -I../src -I../host -I../lib/ArduinoJson/src ../host/health_floor_test.cpp ../host/rk_host.cpp -lcrypto -o $OUT/health_floor_test && $OUT/health_floor_test | tail -1
