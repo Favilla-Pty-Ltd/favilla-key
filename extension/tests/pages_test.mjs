@@ -30,7 +30,6 @@ await sw.evaluate(async () => {
   self.__out = []; self.__ws = new Set();
   self.WebSocket = class { constructor(u) { this.url = u; this.readyState = 0; self.__ws.add(this); setTimeout(() => { this.readyState = 1; this.onopen && this.onopen(); }, 20); } send(m) { const j = JSON.parse(m); if (j[0] === 'REQ') setTimeout(() => this.onmessage({ data: JSON.stringify(['EOSE', j[1]]) }), 10); else if (j[0] === 'EVENT') self.__out.push(j[1]); } close() { self.__ws.delete(this); this.readyState = 3; } };
   chrome.action.openPopup = async () => { self.__opened = (self.__opened || 0) + 1; };
-  await chrome.storage.local.set({ linkNext: true });
 });
 const relay = ev => sw.evaluate(e => self.__ws.forEach(w => w.onmessage && w.onmessage({ data: JSON.stringify(['EVENT', 'bl', e]) })), ev);
 const status = async () => sw.evaluate(() => self.__ws.size);

@@ -46,7 +46,7 @@
   };
   L.camera = function(uri){ return 'https://favillakey.io/link/#' + uri.slice('favilla:link?'.length); };
   // The camera QR and page by page need the phone apps of issues #144 and #145; older ones refuse
-  // both. Off until those builds are out; Options has the switch.
-  L.NEXT = false;
+  // both. On since 0.7.2: the owner's bench passed on both phones (22 Dec 2026). Options can turn it off.
+  L.NEXT = true;
   L.next = function(){ return chrome.storage.local.get('linkNext').then(function(v){ return typeof v.linkNext === 'boolean' ? v.linkNext : L.NEXT; }); };
 })(typeof self !== 'undefined' ? self : globalThis);

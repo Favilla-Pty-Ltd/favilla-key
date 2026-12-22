@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Favilla KEY Login QR",
   "short_name": "Favilla Login",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "description": "Sign in with your Favilla KEY, plugged in or through your phone. Nothing is filled until you press ENTER on the KEY.",
   "action": {
     "default_title": "Favilla KEY",

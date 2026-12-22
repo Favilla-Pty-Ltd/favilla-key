@@ -22,6 +22,9 @@ const port = srv.address().port, at = (p, h = 'localhost') => `http://${h}:${por
 const ctx = await chromium.launchPersistentContext(fs.mkdtempSync(path.join(os.tmpdir(), 'fv-')), { channel: 'chromium', headless: true, args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`, '--no-sandbox'], viewport: { width: 1000, height: 800 } });
 const sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker'), id = sw.url().split('/')[2];
 
+// this file holds the route for a phone with an older app (one scan, one answer); pages_test.mjs holds the default one
+await sw.evaluate(() => chrome.storage.local.set({ linkNext: false }));
+
 // the relays: whatever is sent to one goes to everyone subscribed there
 let down = new Set(), subs = [], sent = [], filters = [];
 await ctx.routeWebSocket(/^wss:/, ws => {
