@@ -66,6 +66,14 @@ favilla-link-1
 
 **The phone refuses** a QR whose signature fails, whose time is more than 30 s ahead of the phone's clock or more than 120 s behind it, or whose fields break the forms above.
 
+**The camera form** (22 Dec 2026). The same QR as a web link, so the phone's own camera can open the app:
+
+```
+https://favillakey.io/link/#v=1&o=...&g=<signature>
+```
+
+Everything after `#` is exactly what follows `favilla:link?` in the first form: the same fields, rules, signature and 1,200 character limit (counted on the whole text). A reader takes either prefix, exactly as written, and nothing else (no `www.`, no `http:`, no query). The part after `#` is never sent to a web server. favillakey.io/link/ is the page a phone without the app sees; it removes the fragment from the address bar. The apps must check a link that arrives this way as they check a scanned one, trust rules included: any web page on the phone can open such a link. The extension shows the first form until both apps read the second.
+
 ## The code
 
 ```

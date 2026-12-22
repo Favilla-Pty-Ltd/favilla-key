@@ -96,6 +96,10 @@ else {
   const v = JSON.parse(fs.readFileSync(path, 'utf8'));
   ok(v.qr.uri === q.uri && v.code === c && v.hello.content === hello.content && v.hello.event_id === hello.id && v.qr.digest === vec.qr.digest, 'this code still makes the kept vectors byte for byte');
   ok(L.readQr(v.qr.uri, v.qr.now).site === f.site && L.open(esk, v.hello.event).body.n === 'iPhone' && L.open(esk, v.result.event).body.p === 'Corr3ct-Horse!battery' && L.open(psk, v.done.event).body.filled === 2, 'the kept vectors open');
+  const web = 'https://favillakey.io/link/#' + v.qr.uri.slice(13);
+  ok(JSON.stringify(L.readQr(web, v.qr.now)) === JSON.stringify(L.readQr(v.qr.uri, v.qr.now)), 'the camera form reads to the same fields');
+  ok(['http://favillakey.io/link/#', 'https://www.favillakey.io/link/#', 'https://favillakey.io.evil.example/link/#', 'https://favillakey.io/link/?', 'https://favillakey.io/link#', ' https://favillakey.io/link/#'].every(p => throws(() => L.readQr(p + v.qr.uri.slice(13), v.qr.now))), 'and no other address does');
+  ok(v.qr_refused.every(([, uri, now]) => uri.indexOf('favilla:link?') !== 0 || throws(() => L.readQr('https://favillakey.io/link/#' + uri.slice(13), now))), 'every kept bad QR is refused in the camera form too');
   ok(v.qr_refused.every(([, uri, now]) => throws(() => L.readQr(uri, now))), 'every kept bad QR is refused');
 }
 console.log(fails ? `\n${fails} FAILED` : '\nall passed'); process.exit(fails ? 1 : 0);

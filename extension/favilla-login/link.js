@@ -8,6 +8,7 @@
   'use strict';
   var N = root.FavillaNostr;
   var KIND = 28333, QR_TTL = 120, SKEW = 30, SESSION_TTL = 300;
+  var APP = 'favilla:link?', WEB = 'https://favillakey.io/link/#';   // the app's own scanner; the phone's camera
   var OPS = { NEW: 1, CHANGE: 2, FILL: 3 };
   var te = new TextEncoder();
   var PLAIN = /^[\x20-\x7E]*$/, RELAY = /^[a-z0-9]([a-z0-9.-]{0,98}[a-z0-9])?(:\d{1,5})?$/;
@@ -46,9 +47,10 @@
 
   // Phone app (reference): read and check a QR. Throws unless every check passes.
   function readQr(uri, now) {
-    if (typeof uri !== 'string' || uri.length > 1200 || uri.indexOf('favilla:link?') !== 0) throw new Error('not a link QR');
+    var pre = typeof uri === 'string' && uri.length <= 1200 ? [APP, WEB].filter(function (p) { return uri.indexOf(p) === 0; })[0] : null;
+    if (!pre) throw new Error('not a link QR');
     var q = {}, seen = 0;
-    uri.slice(13).split('&').forEach(function (kv) {
+    uri.slice(pre.length).split('&').forEach(function (kv) {
       var i = kv.indexOf('='); if (i < 1) throw new Error('bad field');
       var k = kv.slice(0, i); if (Object.prototype.hasOwnProperty.call(q, k)) throw new Error('field twice');
       if ('vobetrnsug'.indexOf(k) < 0 || k.length !== 1) throw new Error('unknown field');
