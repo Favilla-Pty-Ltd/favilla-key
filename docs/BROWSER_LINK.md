@@ -134,6 +134,7 @@ The QR, the hello, the code, the trust rules and the events are as above. After 
 - The session ends 5 minutes after the QR was made, at `end`, or when either side goes away.
 - The phone shows what is being asked each time ("the page asks for your username"), that it is waiting for the next page in between, and a Stop button all the time.
 - The extension (0.7.0) runs the session in its service worker, so it lives on when the pop-up closes. It asks by itself once for each kind of page, and again only when the owner presses the Favilla button in the box. It remembers the username between pages, in memory, never the password. The camera form and op 4 are behind one switch in Options, "My phone has the new Favilla app", off until the apps are out.
+- After a password is filled (0.7.1) the extension looks at the tab every 1.5 s and sends `end` once three looks running find no password box, no code box and no words of a second step, so the phone says it is finished within about 5 s of signing in. If it cannot tell, `end` goes 90 s after the password.
 - Tests in a real Chromium: `NODE_PATH=$(npm root -g) node extension/tests/pages_test.mjs`.
 - Vectors: `extension/link_pages_vectors.json`, ten steps in order. Tests: `node extension/tests/link_pages_test.mjs`.
 

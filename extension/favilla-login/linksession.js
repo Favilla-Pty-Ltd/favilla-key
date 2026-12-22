@@ -24,7 +24,7 @@
 
   function stop(why){   // why: a last line for the pop-up; none when the owner stopped it
     var c = cur; if(!c) return; cur = null;
-    clearInterval(c.live); clearTimeout(c.after); clearTimeout(c.wait); clearTimeout(c.more);
+    clearInterval(c.live); clearTimeout(c.after); clearInterval(c.gone); clearTimeout(c.wait); clearTimeout(c.more);
     var ev = c.s && !c.s.over() ? c.s.end(now()) : null;
     if(ev) c.relays.forEach(function(x){ x.send(ev); });
     setTimeout(function(){ c.relays.forEach(function(x){ x.close(); }); c.esk.fill(0); }, 1500);   // let "end" go out
@@ -85,9 +85,24 @@
       if(res.max){ say(c, 'This site\u2019s box takes ' + res.max + ' characters and the password is longer. Do not send the form.', true); return; }
       say(c, FILLED[w]);
       if(w === 'user') return;
-      if(w === 'login'){ clearTimeout(c.after); c.after = setTimeout(function(){ if(cur === c) stop(FILLED[w]); }, AFTER); }   // a code page may follow
+      if(w === 'login'){ clearTimeout(c.after); c.after = setTimeout(function(){ if(cur === c) stop(FILLED[w]); }, AFTER); c.signed = true; watch(c); }   // a code page may follow
       else stop(FILLED[w]);
     });
+  }
+
+  // The password is in the page. Once the sign-in page has gone for good, tell the phone it is over
+  // (owner's bench, 22 Dec 2026: signed in, and the phone went on waiting for a next page).
+  function watch(c){
+    var clear = 0; clearInterval(c.gone);
+    c.gone = setInterval(function(){
+      if(cur !== c){ clearInterval(c.gone); return; }
+      if(c.s.waiting()){ clear = 0; return; }
+      L.inPage(c.tab, L.pageBusy).catch(function(){ return true; }).then(function(busy){
+        if(cur !== c || c.s.waiting()) return;
+        clear = busy === false ? clear + 1 : 0;
+        if(clear >= 3) stop('Finished. The sign-in page has gone.');
+      });
+    }, 1500);
   }
 
   // What does the page in front of the owner have? Ask for it: by itself once for each kind of
@@ -102,6 +117,7 @@
         if(!w || c.s.waiting()){ if(pressed && w) say(c, ASK[c.s.waiting()]); return; }
         if(i.typed) c.user = i.typed;
         if(w === 'user' && i.typed && !pressed){ c.phase = 'code'; say(c, 'Press the site\u2019s own button to go on. Favilla fills the next page.'); return; }   // the owner has typed it
+        if(w === 'user' && c.signed && !pressed) return;   // signed in: an email box now is a newsletter's, not a sign-in
         if(c.asked[w] && !pressed) return;
         var ev = c.s.ask(w, w === 'user' ? '' : c.user, now());
         if(!ev){ if(w === 'new' && !c.user) say(c, 'The KEY needs a username for a new login. Press Stop in the Favilla pop-up, choose Make a password, and type it there.', true); return; }

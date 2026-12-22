@@ -14,7 +14,7 @@
   var prev = window.__favillaContent;
   // 0.6.1 (bench 22 Dec): new files on disk without a reload of the extension: the pop-up was new and
   // this script, still running, was old and alive. A copy of another version is replaced too.
-  var VER = '0.7.0';
+  var VER = '0.7.1';
   if(prev && prev.ver === VER && typeof prev.alive === 'function' && prev.alive()) return;
   if(prev && typeof prev.stop === 'function'){ try { prev.stop(); } catch(e){} }
   if(prev === true){   // a 0.5.4 or older copy: take its button off the page

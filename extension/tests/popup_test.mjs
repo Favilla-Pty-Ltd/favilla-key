@@ -147,7 +147,7 @@ const PW = 'Vk7#mTq2-xLw9!pRz4', OLD = 'old-Pass-1';
   ok((await val(p, '#relays')) === 'relay.example.com\nnos.lol', 'Options tidies and keeps the relays'); await p.fill('#relays', 'http://x/y'); await p.click('#relaysave'); ok(/Not a relay/.test(await p.textContent('#relayhint')), 'and refuses a bad one'); await p.click('#relayreset');
   if (shots) await p.screenshot({ path: path.join(shots, '9-options.png'), fullPage: true });
   await p.click('#linkforget'); await p.waitForTimeout(150); ok(!(await sw.evaluate(() => chrome.storage.local.get('linkKey'))).linkKey, 'Reset phone pairing drops the browser key');
-  const o2 = await open(at('signin.html')); await o2.pop.click('#keyqr>summary'); await shot(o2.pop, '10-camera'); ok(await o2.pop.isVisible('#qr') && await o2.pop.isVisible('#user'), 'the KEY\'s camera code is still there'); await close(o2);
+  const o2 = await open(at('signin.html')); await o2.pop.click('#keyqr>summary'); await o2.pop.waitForSelector('#qr', { state: 'visible', timeout: 3000 }).catch(() => {}); await shot(o2.pop, '10-camera'); ok(await o2.pop.isVisible('#qr') && await o2.pop.isVisible('#user'), 'the KEY\'s camera code is still there'); await close(o2);
 }
 ok(!errs.length, 'no errors on the extension\'s pages' + (errs.length ? ': ' + errs.join(' | ') : ''));
 console.log(bad ? `\n${bad} FAILED` : '\nall passed'); await ctx.close(); srv.close(); process.exit(bad ? 1 : 0);

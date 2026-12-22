@@ -28,6 +28,14 @@
   };
   // Both run in the extension's own world beside content.js, never in the page's.
   L.pageInfo = function(){ var c = window.__favillaContent; return c && c.linkInfo ? c.linkInfo() : null; };
+  // 0.7.1: is a sign-in still going on in front of the owner? A password box, a code box, or a page
+  // that talks of a second step (choose SMS or app: it has no box yet). A loading page counts as yes.
+  L.pageBusy = function(){
+    var c = window.__favillaContent; if(!c || !c.linkInfo || document.readyState === 'loading') return true;
+    var i = c.linkInfo(); if(i.boxes || i.code) return true;
+    var t = location.pathname + ' ' + document.title + ' ' + Array.prototype.slice.call(document.querySelectorAll('h1,h2'), 0, 6).map(function(h){ return h.textContent.slice(0, 120); }).join(' ');
+    return /verif|two.?(step|factor)|2.?step|\b2fa\b|\bmfa\b|\botp\b|passcode|authenticator|security code|one.?time|challenge/i.test(t);
+  };
   L.pageFill = function(d){
     if(location.hostname.replace(/^www\./i, '') !== d.host) return { moved: true };   // the tab went to another site: nothing is filled
     if(location.protocol !== 'https:' && !/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) return { moved: true };
