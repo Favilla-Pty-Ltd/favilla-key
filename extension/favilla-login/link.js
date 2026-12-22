@@ -146,6 +146,7 @@
       over: function () { return over; },
       phone: function () { return phone; },
       waiting: function () { return open1 ? open1.w : null; },
+      drop: function () { open1 = null; },   // given up on: a late answer to it is ignored
       // the event asking for this page's boxes, or null: before the hello, with one still open, after 8, or when over
       ask: function (w, user, now) {
         if (over || !phone || open1 || n >= MAX_ASKS || late(now) || ASKS.indexOf(w) < 0) return null;

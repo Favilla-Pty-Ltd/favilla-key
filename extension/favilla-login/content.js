@@ -14,7 +14,7 @@
   var prev = window.__favillaContent;
   // 0.6.1 (bench 22 Dec): new files on disk without a reload of the extension: the pop-up was new and
   // this script, still running, was old and alive. A copy of another version is replaced too.
-  var VER = '0.6.3';
+  var VER = '0.7.0';
   if(prev && prev.ver === VER && typeof prev.alive === 'function' && prev.alive()) return;
   if(prev && typeof prev.stop === 'function'){ try { prev.stop(); } catch(e){} }
   if(prev === true){   // a 0.5.4 or older copy: take its button off the page
@@ -130,6 +130,8 @@
       chrome.runtime.sendMessage({ type: 'favilla-code', explicitAsk: explicitAsk, submit: true }, function(r){
         if(chrome.runtime.lastError || !r){ dbg('code ask: no answer from the extension' + (chrome.runtime.lastError ? ' (' + chrome.runtime.lastError.message + ')' : '')); return; }
         dbg('code ask: ' + (r.ok ? 'on the KEY' : 'not sent: ' + (r.why || ('status ' + r.status))));
+        if(r.why === 'phone') return;
+        if(r.toolbar){ chip('Click Favilla in the toolbar'); return; }
         if(r.ok){ try { box.focus(); box.select(); } catch(e){} if(explicitAsk) chip('Check the KEY'); }
         else if(explicitAsk) chip(r.why === 'unpaired' ? 'Pair the KEY first (extension Options)' : r.why === 'nokey' ? 'KEY not connected' :
                                   r.status === 4 ? 'KEY not in VAULT mode' : r.status === 5 ? 'Enter the PIN on the KEY' : r.status === 6 ? 'The KEY is busy' : r.status === 3 ? 'No code for this site on the KEY' : 'The KEY could not take it');
@@ -228,7 +230,9 @@
   function pwBoxes(){ return Array.prototype.filter.call(document.querySelectorAll('input[type="password" i]'), visible); }
   function linkInfo(){
     var f = findForm(), n = pwBoxes().length, l = findLogin();
-    return { boxes: n, kind: f ? (f.change ? 2 : 1) : 3, first: !n && !!(l && l.user), user: f && f.change ? pageUser() : '' };
+    var u = l && l.user && !(f && f.change) ? l.user.value.trim() : '';
+    return { boxes: n, kind: f ? (f.change ? 2 : 1) : 3, first: !n && !!(l && l.user), code: !n && !(l && l.user) && !!findCode(), user: f && f.change ? pageUser() : '',
+             typed: u.length <= 100 && !/[^\x20-\x7E]/.test(u) ? u : '' };
   }
   function put(el, v){
     try { el.focus({ preventScroll: true }); } catch(e){}
@@ -237,8 +241,17 @@
     el.dispatchEvent(new FocusEvent('blur')); el.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
     return el.value === v;
   }
+  function fillCode(v){   // one box, or a row of single-digit boxes
+    var c = !pwBoxes().length && findCode(); if(!c || !/^\d{6,8}$/.test(v)) return 0;
+    if(parseInt(c.getAttribute('maxlength') || '0', 10) !== 1) return put(c, v) ? 1 : 0;
+    var row = Array.prototype.filter.call(document.querySelectorAll('input'), function(e){ return visible(e) && parseInt(e.getAttribute('maxlength') || '0', 10) === 1; });
+    if(row.length !== v.length) return 0;
+    return row.filter(function(e, i){ return put(e, v[i]); }).length;
+  }
   function linkFill(d){   // d: { op, user, password, current? }
     var f = findForm(), l = findLogin(), all = pwBoxes(), user = null, cur = null, to = [];
+    if(d.w === 'user') return { filled: !all.length && l && l.user && d.user && put(l.user, d.user) ? 1 : 0, passwords: 0, max: 0 };   // page by page: the username page
+    if(d.w === 'code') return { filled: fillCode(d.code), passwords: 0, max: 0 };
     if(d.op === 3){   // a saved login: the current box of a change page, the new boxes of a sign-up page, else the sign-in box
       if(f && f.change) to = [f.lead]; else if(f) to = [f.pw, f.conf]; else to = [(l && l.pw) || all[0]];
       if(!(f && f.change)) user = l && l.user;
@@ -301,10 +314,10 @@
   }
 
   // ---- the small button inside the username (or password) box ----------------
-  function chip(text){
+  function chip(text, ms){
     if(!shadow) return;
     var c = shadow.querySelector('.chip'); c.textContent = text; c.hidden = false;
-    clearTimeout(chip.t); chip.t = setTimeout(function(){ c.hidden = true; }, 3500);
+    clearTimeout(chip.t); chip.t = setTimeout(function(){ c.hidden = true; }, ms || 3500);
   }
   function placeButton(){
     if(!btnHost || !btnField || !btnField.isConnected || !visible(btnField)){ if(btnHost) btnHost.style.display = 'none'; return; }
@@ -334,7 +347,7 @@
       btnHost.style.cssText = 'position:absolute;z-index:2147483646;display:none;';
       var sh = shadow = btnHost.attachShadow({ mode: 'closed' });
       sh.innerHTML = '<style>button{all:initial;cursor:pointer;display:block;width:100%;height:100%;border-radius:4px;background:#000;box-shadow:0 0 0 1px #5C4A2C}button:hover{box-shadow:0 0 0 1px #C9A45C}svg{display:block;width:100%;height:100%}' +
-        '.chip{position:absolute;right:0;top:calc(100% + 6px);white-space:nowrap;font:600 11px/1.3 system-ui,sans-serif;color:#F4F2EE;background:#0d0d0d;border:1px solid #5C4A2C;border-radius:4px;padding:5px 8px}</style>' +
+        '.chip{position:absolute;right:0;top:calc(100% + 6px);white-space:normal;width:max-content;max-width:240px;font:600 11px/1.35 system-ui,sans-serif;color:#F4F2EE;background:#0d0d0d;border:1px solid #5C4A2C;border-radius:4px;padding:5px 8px}</style>' +
         '<button title="Favilla KEY: sign in, make a password, or type the code" aria-label="Favilla KEY: sign in, make a password, or type the code"><svg viewBox="0 0 100 100" shape-rendering="crispEdges"><path d="M43 7h14v14H43zM43 79h14v14H43zM7 43h14v14H7zM79 43h14v14H79z" fill="#5C4A2C"/><path d="M25 25h14v14H25zM61 25h14v14H61zM25 61h14v14H25zM61 61h14v14H61z" fill="#7A6238"/><path d="M43 25h14v14H43zM43 61h14v14H43zM25 43h14v14H25zM61 43h14v14H61z" fill="#C9A45C"/><path d="M43 43h14v14H43z" fill="#F4F2EE"/></svg></button><div class="chip" hidden></div>';
       sh.querySelector('button').addEventListener('mousedown', function(e){ e.preventDefault(); });   // keep the field's focus
       // 0.5.20: the page never sees a press on the button (an outside-click handler would close its drawer)
@@ -346,6 +359,13 @@
     placeButton();
   }
 
+  // 0.7.0: page by page: what to do next, beside the box, since the pop-up is closed by then
+  chrome.runtime.onMessage.addListener(function(m){ if(m && m.type === 'favilla-say' && window.__favillaContent === me) chip(String(m.text), 12000); });
+  var told = '';
+  function tellPage(){   // the boxes on the page changed: an open scan may have something for them
+    var i = linkInfo(), k = location.href + '#' + [i.boxes, i.kind, i.first, i.code].join(); if(k === told) return; told = k;
+    if(i.boxes || i.first || i.code) try { chrome.runtime.sendMessage({ type: 'favilla-page' }, function(){ void chrome.runtime.lastError; }); } catch(e){}
+  }
   chrome.runtime.onMessage.addListener(function(m){
     if(!m || m.type !== 'favilla-result' || window.__favillaContent !== me) return;
     disarm();
@@ -353,7 +373,13 @@
     if(t && (m.status !== 3 || lastExplicit)) chip(t);   // an automatic ask with nothing saved stays silent
   });
 
-  function scan(){
+  function scan(){ look(); tellPage(); }
+  document.addEventListener('change', function(e){   // the username typed on a username-only page, for an open scan
+    if(window.__favillaContent !== me || !me.alive() || !e.isTrusted) return;
+    var l = findLogin(); if(!l || l.pw || l.user !== e.target) return;
+    try { chrome.runtime.sendMessage({ type: 'favilla-page', user: l.user.value.trim() }, function(){ void chrome.runtime.lastError; }); } catch(x){}
+  }, true);
+  function look(){
     var nf = findForm();   // 11az: a sign-up or change page: the button makes or changes a password; no automatic sign-in ask
     if(nf){ addButton({ user: nf.change ? null : nf.lead, pw: nf.change ? (nf.lead || nf.pw) : nf.pw }); if(newAsked !== location.href) { newAsked = location.href; dbg((nf.change ? 'change-password' : 'sign-up') + ' page: the Favilla button asks the KEY'); } return; }
     var f = findLogin();

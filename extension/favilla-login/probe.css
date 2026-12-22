@@ -41,6 +41,7 @@ pre.klog{height:260px;overflow-y:auto;border:1px solid var(--border2);border-rad
 
 /* 0.6.0: the phone link's card */
 .ltext{font-size:13px;color:var(--grey);line-height:1.55;margin-bottom:14px}
+#nextrow{margin:4px 0 16px}
 #linkcard textarea{margin-top:2px}
 #linkcard .hint{color:var(--grey)}
 #linkcard .hint.bad{color:var(--fail)}

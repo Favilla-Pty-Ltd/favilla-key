@@ -85,6 +85,7 @@ textarea:focus{border-color:var(--brass3)}
 .rnum{font-size:44px;line-height:1.2;font-weight:700;letter-spacing:.04em;text-align:center;margin:6px 0 12px;font-variant-numeric:tabular-nums}
 .rtext{font-size:13px;color:var(--ink);line-height:1.5}
 .rtitle{font-size:20px;line-height:1.25;font-weight:700;margin:10px 0 6px}
+.rtext.bad{color:var(--fail)}
 #rend .rtext{margin-bottom:18px}
 #rend.good .rtitle{color:var(--brass)}
 #rend.bad .rtitle{color:var(--fail)}

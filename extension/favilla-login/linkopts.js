@@ -17,5 +17,7 @@
   $('linkforget').addEventListener('click', function(){
     chrome.storage.local.remove('linkKey').then(function(){ say('Done. Your phone will see this browser as a new one. On the phone, forget the old one: Paired browsers.'); });
   });
+  window.FavillaLink.next().then(function(v){ $('linknext').checked = v; });
+  $('linknext').addEventListener('change', function(){ chrome.storage.local.set({ linkNext: $('linknext').checked }); });
   load();
 })();

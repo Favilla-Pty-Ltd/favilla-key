@@ -22,7 +22,7 @@
     'not-vault': 'The KEY is not in VAULT mode. Restart it, choose VAULT, then try again.',
     'error': 'That did not work. Your phone says why.'
   };
-  var tab = null, host = '', op = OP.FILL, run = null;
+  var tab = null, host = '', op = OP.FILL, run = null, next = false, first = false, far = false;   // far: the session is the service worker's (page by page)
 
   function now(){ return Math.floor(Date.now() / 1000); }
   function hostFor(url){   // https only, or this computer itself (test pages)
@@ -57,47 +57,13 @@
     });
   }
 
-  // One relay: subscribed, and subscribed again if the line drops. up() is called at the
-  // relay's EOSE, when it is really listening: these events are not kept by relays, so a
-  // hello sent before that would be lost.
-  function Relay(name, filter, up, got){
-    var ws = null, dead = false, timer = 0, self = { name: name, ready: false };
-    function dial(){
-      if(dead) return;
-      try { ws = new WebSocket('wss://' + name); } catch(e){ return; }
-      ws.onopen = function(){ ws.send(JSON.stringify(['REQ', 'bl', filter])); };
-      ws.onmessage = function(m){
-        var j; try { j = JSON.parse(m.data); } catch(e){ return; }
-        if(!Array.isArray(j)) return;
-        if(j[0] === 'EOSE' && j[1] === 'bl'){ self.ready = true; up(self); }
-        else if(j[0] === 'EVENT' && j[1] === 'bl') got(j[2]);
-        else if(j[0] === 'CLOSED' && j[1] === 'bl') self.ready = false;
-      };
-      ws.onclose = function(){ self.ready = false; if(!dead){ clearTimeout(timer); timer = setTimeout(dial, 1500); } };
-      ws.onerror = function(){};
-    }
-    self.send = function(ev){ if(ws && ws.readyState === 1) ws.send(JSON.stringify(['EVENT', ev])); };
-    self.close = function(){ dead = true; clearTimeout(timer); try { if(ws) ws.close(); } catch(e){} };
-    dial();
-    return self;
-  }
-
   // ---- the page ----
-  // Both run in the extension's own world beside content.js, never in the page's.
-  function pageInfo(){ var c = window.__favillaContent; return c && c.linkInfo ? c.linkInfo() : null; }
-  function pageFill(d){
-    if(location.hostname.replace(/^www\./i, '') !== d.host) return { moved: true };   // the tab went to another site: nothing is filled
-    if(location.protocol !== 'https:' && !/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) return { moved: true };
-    var c = window.__favillaContent; return c && c.linkFill ? c.linkFill(d) : { filled: 0 };
-  }
-  function inPage(func, args){
-    return chrome.scripting.executeScript({ target: { tabId: tab.id }, func: func, args: args || [] }).then(function(r){ return r && r[0] ? r[0].result : null; });
-  }
+  function inPage(func, args){ return L.inPage(tab.id, func, args); }
   // The page script of these very files goes in first, every time: it leaves at once if it is
   // already there, and takes over from an older copy (a tab from before an update, or new files
   // on disk without a reload of the extension: bench, 22 Dec 2026).
   function look(){
-    return chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content.js'] }).then(function(){ return inPage(pageInfo); });
+    return chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content.js'] }).then(function(){ return inPage(L.pageInfo); });
   }
 
   // ---- the screen ----
@@ -111,7 +77,7 @@
   // The username box is for a new login, whose name the KEY cannot know. For a saved one the KEY
   // sends the username itself (owner, 22 Dec 2026). The KEY's camera and the USB buttons use it too.
   function ublock(){ $('ublock').hidden = !(op === OP.NEW || $('keyqr').open || $('phone').classList.contains('second')); }
-  function note(t, bad){ $('pnote').textContent = t || 'Your phone asks the KEY. The password goes straight into this page.'; $('pnote').classList.toggle('bad', !!bad); }
+  function note(t, bad){ $('pnote').textContent = t || (first ? 'One scan, then ENTER on the KEY for each page. New here? Type your email on the page first.' : 'Your phone asks the KEY. The password goes straight into this page.'); $('pnote').classList.toggle('bad', !!bad); }
   function off(t){ $('pgo').disabled = true; $('pops').hidden = true; note(t); }
   function show(part){   // which part of the running session is on screen
     $('home').hidden = part !== 'home'; $('run').hidden = part === 'home';
@@ -146,6 +112,7 @@
     if(user.length > 100 || /[^\x20-\x7E]/.test(user)){ note('That username has characters the KEY cannot keep.', true); return; }
     if(op === OP.NEW && !user){ note('Type the username or email you are signing up with first.', true); $('user').focus(); return; }
     stop();
+    if(next && op === OP.FILL){ startPages(); return; }
     $('rcancel').textContent = 'Cancel'; $('rwhat').textContent = NAME[op]; $('rsite').textContent = host;
     show('rwait');
     var r = run = { over: false, esk: N.generateSecretKey(), relays: [], session: null, op: op, tick: 0, wait: 0, more: 0 };
@@ -159,10 +126,10 @@
         var qr = L.makeQr({ op: r.op, bsk: bsk, esk: r.esk, now: now(), relays: ready().map(function(x){ return x.name; }), name: browserName(), site: host, user: user });
         bsk.fill(0);
         r.session = L.session(r.esk, qr.fields); r.t = qr.fields.t;
-        draw(qr.uri); show('rqr'); r.tick = setInterval(tick, 500); tick();
+        draw(next ? L.camera(qr.uri) : qr.uri); how(); $('rkeep2').hidden = false; show('rqr'); r.tick = setInterval(tick, 500); tick();
       };
       v[1].forEach(function(name){
-        r.relays.push(Relay(name, filter, function(){
+        r.relays.push(L.Relay(name, filter, function(){
           if(r.over || r.session) return;
           if(ready().length === v[1].length) go();
           else if(!r.more) r.more = setTimeout(go, 800);   // a moment for the others, then show it
@@ -186,6 +153,36 @@
     }
   }
 
+  function how(){ $('how1').hidden = next; $('how2').hidden = !next; }
+
+  // ---- page by page (op 4): the session runs in the service worker, this only shows it ----
+  function startPages(){
+    far = true; $('rcancel').textContent = 'Stop'; $('rwhat').textContent = NAME[OP.FILL]; $('rsite').textContent = host; show('rwait');
+    Promise.all([browserKey(), relayList()]).then(function(v){
+      var key = N.bytesToHex(v[0]); v[0].fill(0);
+      return chrome.runtime.sendMessage({ type: 'ls-start', o: { tab: tab.id, host: host, key: key, relays: v[1], name: browserName() } });
+    }).catch(function(){ far = false; end(false, 'That did not work', 'The code could not be made. Try again.', true); });
+  }
+  var drawn = '', left = 0;
+  function pagesState(s){
+    if(!far) return;
+    clearInterval(left);
+    if(!s.on){ far = false; drawn = ''; if(s.last) end(!s.bad, s.bad ? 'Stopped' : 'Done', s.last, s.bad); else show('home'); return; }
+    if(s.tab !== tab.id) return;
+    $('rcancel').textContent = 'Stop'; $('rwhat').textContent = NAME[OP.FILL]; $('rsite').textContent = s.host;
+    if(s.phase === 'wait'){ show('rwait'); return; }
+    if(s.phase === 'qr'){
+      if(drawn !== s.uri){ draw(s.uri); drawn = s.uri; }
+      how(); show('rqr');
+      var t = function(){ var n = s.t + L.QR_TTL - now(); $('rleft').textContent = n > 0 ? 'Runs out in ' + Math.floor(n / 60) + ':' + String(n % 60).padStart(2, '0') : 'Checking for a late scan\u2026'; };
+      t(); left = setInterval(t, 500); return;
+    }
+    $('rnum').textContent = s.code.slice(0, 3) + ' ' + s.code.slice(3); $('rkeep2').hidden = true;
+    $('rphone').textContent = s.msg || 'If they match, follow your phone.'; $('rphone').classList.toggle('bad', s.bad);
+    show('rcode');
+  }
+  chrome.runtime.onMessage.addListener(function(m, from){ if(m && m.type === 'ls-state' && from.id === chrome.runtime.id && !from.tab) pagesState(m.state); });
+
   function act(r, a){
     if(!a) return;
     if(a.show === 'code'){
@@ -199,7 +196,7 @@
       var d = { host: host, op: r.op, user: a.fill.user, password: a.fill.password };
       if(a.fill.current !== undefined) d.current = a.fill.current;
       a.fill = null;
-      inPage(pageFill, [d]).catch(function(){ return { filled: 0 }; }).then(function(res){
+      inPage(L.pageFill, [d]).catch(function(){ return { filled: 0 }; }).then(function(res){
         d.password = d.current = ''; d = null;
         res = res || { filled: 0 };
         var n = res.filled | 0, pw = res.passwords | 0;
@@ -222,7 +219,7 @@
   // ---- start-up ----
   $('pgo').addEventListener('click', start);
   $('ragain').addEventListener('click', start);
-  $('rcancel').addEventListener('click', function(){ stop(); show('home'); });
+  $('rcancel').addEventListener('click', function(){ if(far){ far = false; drawn = ''; clearInterval(left); chrome.runtime.sendMessage({ type: 'ls-stop' }).catch(function(){}); } stop(); show('home'); });
   [OP.NEW, OP.CHANGE, OP.FILL].forEach(function(x){ $('pop' + x).addEventListener('click', function(){ setOp(x); }); });
   $('user').addEventListener('input', function(){ if(!$('pgo').disabled) note(''); });
   $('keyqr').addEventListener('toggle', ublock);
@@ -244,7 +241,7 @@
   var pageUser = '';
   window.__favillaReady = function(){ if(pageUser && !$('user').value) window.__favillaSetUser(pageUser); auto(); };   // popup.js has filled its boxes
   setOp(OP.FILL); $('pgo').disabled = true;
-  chrome.tabs.query({ active: true, currentWindow: true }).then(function(tabs){
+  L.next().then(function(v){ next = v; return chrome.tabs.query({ active: true, currentWindow: true }); }).then(function(tabs){
     tab = tabs && tabs[0]; var h = tab ? hostFor(tab.url || '') : {};
     if(h.plain){ off('This page is not secure (http), so Favilla will not put a password in it.'); return; }
     if(!h.host){ off('Open the site\u2019s sign-in or sign-up page, then click Favilla again.'); return; }
@@ -252,9 +249,14 @@
     if(host.length > 100){ off('This site\u2019s address is too long for the KEY.'); return; }
     return look().then(function(i){
       if(!i){ off('Refresh this page, then click Favilla again.'); return; }
-      if(!i.boxes){ off(i.first ? 'This site asks for your email or username first. Fill it in, press the site\u2019s own button, and click Favilla again when the password box appears.' : 'No password box found on this page. Open the sign-in or sign-up form, then click Favilla again.'); return; }
-      setOp(i.kind); pageUser = i.user || '';
-      $('pgo').disabled = false; looked = true; window.__favillaReady();
+      first = !i.boxes && (!!i.first || !!i.code);
+      if(!i.boxes && !(next && first)){ off(i.first ? 'This site asks for your email or username first. Fill it in, press the site\u2019s own button, and click Favilla again when the password box appears.' : 'No password box found on this page. Open the sign-in or sign-up form, then click Favilla again.'); return; }
+      setOp(i.boxes ? i.kind : OP.FILL); pageUser = i.user || '';
+      $('pgo').disabled = false; if(first) $('pops').hidden = true;
+      return chrome.runtime.sendMessage({ type: 'ls-get' }).catch(function(){ return null; }).then(function(s){
+        if(s && s.on && s.tab === tab.id){ asked = far = true; chrome.storage.session.remove('phoneAsk').catch(function(){}); pagesState(s); }   // a scan is already open for this tab
+        looked = true; window.__favillaReady();
+      });
     });
   }).catch(function(){ off('This page cannot be read, so Favilla cannot fill it.'); });
 })();

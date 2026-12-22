@@ -128,9 +128,13 @@ The QR, the hello, the code, the trust rules and the events are as above. After 
 
 - The KEY needs no change. Asked again for the same site by the same phone within 60 s it shows "Send again?" (one ENTER), and an OTP request within 60 s of a FILL shows that login's code alone (`docs/BLE_PASSKEY_PROTOCOL.md`).
 - One ask at a time, `i` counting up from 1, 8 at most. The phone answers each `i` once and ignores an `i` it has seen or one out of order. A `got` with a field its `w` does not carry is refused by the browser as `error`.
+- The first `ask` usually arrives straight after the hello, while the phone may still be showing its pairing or warning page: the phone holds it until the owner has said yes, and never sends it to the KEY before.
+- The browser gives up on an ask after 150 s and may then send the next one. An `ask` with a higher `i` replaces one still open: the phone drops the older and does not answer it.
 - The site is the QR's for the whole session. The browser asks only while that tab is on that same host, and only for boxes that are on the page.
 - The session ends 5 minutes after the QR was made, at `end`, or when either side goes away.
 - The phone shows what is being asked each time ("the page asks for your username"), that it is waiting for the next page in between, and a Stop button all the time.
+- The extension (0.7.0) runs the session in its service worker, so it lives on when the pop-up closes. It asks by itself once for each kind of page, and again only when the owner presses the Favilla button in the box. It remembers the username between pages, in memory, never the password. The camera form and op 4 are behind one switch in Options, "My phone has the new Favilla app", off until the apps are out.
+- Tests in a real Chromium: `NODE_PATH=$(npm root -g) node extension/tests/pages_test.mjs`.
 - Vectors: `extension/link_pages_vectors.json`, ten steps in order. Tests: `node extension/tests/link_pages_test.mjs`.
 
 ## What the app asks of the KEY

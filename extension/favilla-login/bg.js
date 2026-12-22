@@ -4,7 +4,7 @@
 // (sender.tab.url), never from the page. Nothing here ever holds a password.
 // 0.6.0: the pairing keys in storage are for the extension's own pages, not for the scripts beside a web page.
 try { chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' }).catch(function(){}); } catch(e){}
-importScripts('chan.js', 'dev.js');
+importScripts('chan.js', 'dev.js', 'nostr.js', 'link.js', 'linkio.js', 'linksession.js');
 var F = self.FavillaChan, D = self.FavillaDev;
 
 // 0.5.18 (bench 24 Nov: after the KEY restarted or was replugged, sign-ins did
@@ -47,12 +47,16 @@ chrome.runtime.onInstalled.addListener(function(){
 // pop-up on the phone's QR. It is the toolbar's own pop-up, never a QR drawn in the page: a page
 // could copy that. The pop-up reads the note once, and only for this tab and the next few seconds.
 async function toPhone(tab, why){
+  if(self.FavillaSession.press(tab.id)) return { ok: false, why: 'phone' };   // a scan is open for this tab: ask for this page's boxes
   try {
     await chrome.storage.session.set({ phoneAsk: { tab: tab.id, at: Date.now() } });
     await chrome.action.openPopup({ windowId: tab.windowId });
     return { ok: false, why: 'phone' };
   } catch(e){ chrome.storage.session.remove('phoneAsk').catch(function(){}); return { ok: false, why: why, toolbar: true }; }   // an older Chrome
 }
+
+// a code box: the phone can only fill it with the new app (page by page)
+async function codePhone(tab, pressed, why){ return pressed && (await self.FavillaLink.next()) ? toPhone(tab, why) : { ok: false, why: why }; }
 
 // 11z: the page found the site's one-time code box; the KEY types the code (Enter after it when asked)
 chrome.runtime.onMessage.addListener(function(msg, sender, reply){
@@ -62,8 +66,8 @@ chrome.runtime.onMessage.addListener(function(msg, sender, reply){
   (async function(){
     var st = await settings();
     if(!explicitAsk && (!st.auto || st.noAuto.indexOf(host) >= 0 || !sender.tab.active)) return { ok: false, why: 'off' };
-    var p = await D.getPair(); if(!p) return { ok: false, why: 'unpaired' };
-    var dev = await D.find(); if(!dev) return { ok: false, why: 'nokey' };
+    var p = await D.getPair(); if(!p) return codePhone(sender.tab, explicitAsk, 'unpaired');
+    var dev = await D.find(); if(!dev) return codePhone(sender.tab, explicitAsk, 'nokey');
     var flags = (explicitAsk ? 0 : 1) | (msg.submit ? 2 : 0);
     var r = await D.request(F.C.CODE_TYPE, F.codeBody(host, flags));
     if(r.status === 0 && r.ctr !== undefined) pending[r.ctr] = { tab: sender.tab.id, host: host, auto: !explicitAsk };

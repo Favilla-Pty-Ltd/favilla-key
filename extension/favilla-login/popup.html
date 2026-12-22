@@ -88,7 +88,11 @@
     <div id="rqr" hidden>
       <div class="rqrbox"><canvas id="pqr" width="1" height="1" aria-label="Code for the Favilla app"></canvas></div>
       <div class="rleft" id="rleft"></div>
-      <ol class="how">
+      <ol class="how" id="how2" hidden>
+        <li>Point your phone's <b>camera</b> at this code.</li>
+        <li>Tap the link to open the <b>Favilla</b> app.</li>
+      </ol>
+      <ol class="how" id="how1">
         <li>On your phone: <b>Favilla</b> app, <b>VAULT</b>.</li>
         <li>iPhone: <b>+</b>. Android: <b>Computers</b>.</li>
         <li><b>Sign in on a computer</b>, then scan this code.</li>
@@ -98,7 +102,7 @@
       <div class="rlbl">Your phone must show the same number</div>
       <div class="rnum" id="rnum">000 000</div>
       <p class="rtext" id="rphone"></p>
-      <p class="rkeep">Different number? Press Cancel here and stop on the phone. Keep this window open until the page is filled.</p>
+      <p class="rkeep">Different number? Stop here and on the phone. <span id="rkeep2">Keep this window open until the page is filled.</span></p>
     </div>
     <div id="rend" hidden>
       <div class="rtitle" id="rtitle" role="status"></div>
@@ -113,6 +117,7 @@
   <script src="dev.js"></script>
   <script src="nostr.js"></script>
   <script src="link.js"></script>
+  <script src="linkio.js"></script>
   <script src="popup.js"></script>
   <script src="phone.js"></script>
 </body>
