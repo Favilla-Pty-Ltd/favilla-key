@@ -4,7 +4,7 @@
 // puts the cursor in the username box when the KEY takes the ask, and adds a
 // small Favilla button inside the box for asking by hand. It never reads a
 // password box and never sends the site: the extension takes that from the
-// browser's record of the tab.
+// browser's record of the tab. It writes one only for the phone link (linkFill).
 (function(){
   'use strict';
   if(window.top !== window) return;
@@ -24,7 +24,8 @@
   var mo = null, iv = 0;
   window.__favillaContent = {
     alive: function(){ try { return !!(chrome.runtime && chrome.runtime.id); } catch(e){ return false; } },
-    stop: function(){ try { if(mo) mo.disconnect(); clearInterval(iv); clearTimeout(timer); disarm(); if(btnHost) btnHost.remove(); } catch(e){} }
+    stop: function(){ try { if(mo) mo.disconnect(); clearInterval(iv); clearTimeout(timer); disarm(); if(btnHost) btnHost.remove(); } catch(e){} },
+    linkInfo: function(){ return linkInfo(); }, linkFill: function(d){ return linkFill(d); }   // 0.6.0: the phone link, called by the pop-up only
   };
 
   var retries = {};   // 0.5.5: an automatic ask the KEY could not take yet is tried again, at most 3 times per page
@@ -209,13 +210,48 @@
     }
     if(lead && nextTab(order, lead) !== first) bits |= FORM.SPLIT1;
     if(conf){ bits |= FORM.CONFIRM; if(nextTab(order, first) !== conf) bits |= FORM.SPLIT2; }
-    return { change: change, bits: bits, lead: lead, pw: first };
+    return { change: change, bits: bits, lead: lead, pw: first, conf: conf };
   }
   // the username a change page carries for password managers (often a hidden box)
   function pageUser(){
     var u = document.querySelector('input[autocomplete~="username" i]');
     var v = u && u.value ? u.value.trim() : '';
     return (v.length <= 100 && !/[^\x20-\x7E]/.test(v)) ? v : '';
+  }
+  // 0.6.0 (issue #136): the phone link. The pop-up asks what kind of page this is, and
+  // puts the password the phone sent into it. This is the only place the extension ever
+  // writes a password, and it keeps nothing: d is the pop-up's, used once.
+  function pwBoxes(){ return Array.prototype.filter.call(document.querySelectorAll('input[type="password" i]'), visible); }
+  function linkInfo(){
+    var f = findForm(), n = pwBoxes().length, l = findLogin();
+    return { boxes: n, kind: f ? (f.change ? 2 : 1) : 3, first: !n && !!(l && l.user), user: f && f.change ? pageUser() : '' };
+  }
+  function put(el, v){
+    try { el.focus({ preventScroll: true }); } catch(e){}
+    el.value = v;
+    ['input', 'change'].forEach(function(t){ el.dispatchEvent(new Event(t, { bubbles: true })); });
+    el.dispatchEvent(new FocusEvent('blur')); el.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+    return el.value === v;
+  }
+  function linkFill(d){   // d: { op, user, password, current? }
+    var f = findForm(), l = findLogin(), all = pwBoxes(), user = null, cur = null, to = [];
+    if(d.op === 3){   // a saved login: the current box of a change page, the new boxes of a sign-up page, else the sign-in box
+      if(f && f.change) to = [f.lead]; else if(f) to = [f.pw, f.conf]; else to = [(l && l.pw) || all[0]];
+      if(!(f && f.change)) user = l && l.user;
+    } else {          // a new password: every box that asks for one
+      to = f ? [f.pw, f.conf] : all.filter(function(e){ return !isCurrentPw(e); });
+      if(d.op === 2) cur = f && f.change ? f.lead : null; else user = l && l.user;
+    }
+    to = to.filter(Boolean);
+    var filled = 0, passwords = 0, max = 0;
+    if(user && d.user && user.value !== d.user && put(user, d.user)) filled++;
+    if(cur && d.current && put(cur, d.current)) filled++;
+    to.forEach(function(e){
+      if(e.maxLength > 0 && e.maxLength < d.password.length) max = max ? Math.min(max, e.maxLength) : e.maxLength;
+      if(put(e, d.password)){ filled++; passwords++; }
+    });
+    chip(passwords ? 'Filled' : 'No box to fill');
+    return { filled: filled, passwords: passwords, max: max };
   }
   var newAsked = '';
   function askNew(f){

@@ -1,0 +1,114 @@
+{
+ "note": "Browser link test vectors (docs/BROWSER_LINK.md). Made by extension/tests/link_test.mjs --write. Never change them to fit an app.",
+ "keys": {
+  "browser_sk": "0000000000000000000000000000000000000000000000000000000000000001",
+  "browser_pk": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+  "session_sk": "0000000000000000000000000000000000000000000000000000000000000002",
+  "session_pk": "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+  "phone_sk": "0000000000000000000000000000000000000000000000000000000000000003",
+  "phone_pk": "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9"
+ },
+ "qr": {
+  "uri": "favilla:link?v=1&o=1&b=eb5mfvncu6xVoGKVzocLBwKb_NstzijZWfKBWxb4F5g&e=xgR_lEHtfW0wRUBulcB82Fx3jkuM7zynq6wJuVxwnuU&t=1798000000&r=nos.lol,relay.damus.io&n=Chrome%20on%20Windows&s=eessplatform.eess.gov.au&u=accounts%40example.com&g=vo9BlqEX8t1Z_PcsrG-EcR5KtS2NhPq1TWTC-8jbSHDve8adZ0DRcmKGWtB5H7hNRn_6Z5J3ci9RQAHk2wlZQQ",
+  "now": 1798000000,
+  "fields": {
+   "op": 1,
+   "b": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+   "e": "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+   "t": 1798000000,
+   "relays": [
+    "nos.lol",
+    "relay.damus.io"
+   ],
+   "name": "Chrome on Windows",
+   "site": "eessplatform.eess.gov.au",
+   "user": "accounts@example.com"
+  },
+  "digest": "c316cc57db6d7be4293c2efc1ba31cfd7666b0133dc8679e20b9bc85af1a55a6",
+  "sign_aux": "0000000000000000000000000000000000000000000000000000000000000000"
+ },
+ "qr_refused": [
+  [
+   "expired",
+   "favilla:link?v=1&o=1&b=eb5mfvncu6xVoGKVzocLBwKb_NstzijZWfKBWxb4F5g&e=xgR_lEHtfW0wRUBulcB82Fx3jkuM7zynq6wJuVxwnuU&t=1798000000&r=nos.lol,relay.damus.io&n=Chrome%20on%20Windows&s=eessplatform.eess.gov.au&u=accounts%40example.com&g=vo9BlqEX8t1Z_PcsrG-EcR5KtS2NhPq1TWTC-8jbSHDve8adZ0DRcmKGWtB5H7hNRn_6Z5J3ci9RQAHk2wlZQQ",
+   1798000121
+  ],
+  [
+   "changed site",
+   "favilla:link?v=1&o=1&b=eb5mfvncu6xVoGKVzocLBwKb_NstzijZWfKBWxb4F5g&e=xgR_lEHtfW0wRUBulcB82Fx3jkuM7zynq6wJuVxwnuU&t=1798000000&r=nos.lol,relay.damus.io&n=Chrome%20on%20Windows&s=evil.example&u=accounts%40example.com&g=vo9BlqEX8t1Z_PcsrG-EcR5KtS2NhPq1TWTC-8jbSHDve8adZ0DRcmKGWtB5H7hNRn_6Z5J3ci9RQAHk2wlZQQ",
+   1798000000
+  ],
+  [
+   "changed op",
+   "favilla:link?v=1&o=3&b=eb5mfvncu6xVoGKVzocLBwKb_NstzijZWfKBWxb4F5g&e=xgR_lEHtfW0wRUBulcB82Fx3jkuM7zynq6wJuVxwnuU&t=1798000000&r=nos.lol,relay.damus.io&n=Chrome%20on%20Windows&s=eessplatform.eess.gov.au&u=accounts%40example.com&g=vo9BlqEX8t1Z_PcsrG-EcR5KtS2NhPq1TWTC-8jbSHDve8adZ0DRcmKGWtB5H7hNRn_6Z5J3ci9RQAHk2wlZQQ",
+   1798000000
+  ],
+  [
+   "field twice",
+   "favilla:link?v=1&o=1&b=eb5mfvncu6xVoGKVzocLBwKb_NstzijZWfKBWxb4F5g&e=xgR_lEHtfW0wRUBulcB82Fx3jkuM7zynq6wJuVxwnuU&t=1798000000&r=nos.lol,relay.damus.io&n=Chrome%20on%20Windows&s=eessplatform.eess.gov.au&u=accounts%40example.com&g=vo9BlqEX8t1Z_PcsrG-EcR5KtS2NhPq1TWTC-8jbSHDve8adZ0DRcmKGWtB5H7hNRn_6Z5J3ci9RQAHk2wlZQQ&s=evil.example",
+   1798000000
+  ],
+  [
+   "unknown field",
+   "favilla:link?v=1&o=1&b=eb5mfvncu6xVoGKVzocLBwKb_NstzijZWfKBWxb4F5g&e=xgR_lEHtfW0wRUBulcB82Fx3jkuM7zynq6wJuVxwnuU&t=1798000000&r=nos.lol,relay.damus.io&n=Chrome%20on%20Windows&s=eessplatform.eess.gov.au&u=accounts%40example.com&g=vo9BlqEX8t1Z_PcsrG-EcR5KtS2NhPq1TWTC-8jbSHDve8adZ0DRcmKGWtB5H7hNRn_6Z5J3ci9RQAHk2wlZQQ&x=1",
+   1798000000
+  ]
+ ],
+ "code": "201822",
+ "hello": {
+  "conversation_key": "dd8a0fe7f326cfcdd3c2cdce6da9a142a5655ad68bfa46a3a8aa1ddaa958d2c1",
+  "nonce": "0707070707070707070707070707070707070707070707070707070707070707",
+  "plaintext": "{\"t\":\"hello\",\"v\":1,\"n\":\"iPhone\"}",
+  "content": "AgcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHzM54T7E7aUnRPnYUQM5JlKbujFyn9XJ9GQKJrhs5oWGPBG677FavHzp11rD/gCInjbED0Y65Ahgjj2at2YXoW8Z/",
+  "created_at": 1798000003,
+  "event_id": "88997f8aed1a57337e84b8951f1267fd3fe0af1624fce0df5f7aaaa667de6002",
+  "event": {
+   "kind": 28333,
+   "created_at": 1798000003,
+   "tags": [
+    [
+     "p",
+     "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5"
+    ]
+   ],
+   "content": "AgcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHzM54T7E7aUnRPnYUQM5JlKbujFyn9XJ9GQKJrhs5oWGPBG677FavHzp11rD/gCInjbED0Y65Ahgjj2at2YXoW8Z/",
+   "pubkey": "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9",
+   "id": "88997f8aed1a57337e84b8951f1267fd3fe0af1624fce0df5f7aaaa667de6002",
+   "sig": "9c17eb90ca811fc3acf4ea22c927a914b8ab906950d40aa0783a5aee0f41808d2e6d5c0e6f54ee168f4564ad8c968d149a13ff475dbda281f7ac769e60241792"
+  }
+ },
+ "result": {
+  "plaintext": "{\"t\":\"result\",\"ok\":true,\"p\":\"Corr3ct-Horse!battery\"}",
+  "event": {
+   "kind": 28333,
+   "created_at": 1798000020,
+   "tags": [
+    [
+     "p",
+     "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5"
+    ]
+   ],
+   "content": "AgcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHzNp4T7E7aUnLPmkNQ5hHmvKj3U+xo24qRgzCjlFs7UfCCzprkIyE6lmS8K2oNlJKYx3DyYeCnil5NQn0vyptXzSwknFwnkPQZhimx6D/YCsSLYgCpo1NZsJoyX+xEam7hTc=",
+   "pubkey": "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9",
+   "id": "c6e023a514e534d2df26e54e20ac18684e346d66bf9f0a0982d658d4394d1483",
+   "sig": "982eac2fe188d732b4b980b395420bfac88420b13ad87ca1a3ff290b18e8e44d36d97fdd2003ab492b1f51d70f24775f772ca727d4456ac628c336a7d2129415"
+  }
+ },
+ "done": {
+  "plaintext": "{\"t\":\"done\",\"filled\":2}",
+  "event": {
+   "kind": 28333,
+   "created_at": 1798000021,
+   "tags": [
+    [
+     "p",
+     "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9"
+    ]
+   ],
+   "content": "AlVCf+bzSjiXhndHFQ2isKPhpeKqBapApvNGz4zZKKFqSy2nF3la5+xX+hOBRN2JN6EJvHK8O/vqJ9AS3OhP6O1lVJW9fKkuBxaihETyHzFwx0E0PBEHOQNTBVHg0RNkSdTq",
+   "pubkey": "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+   "id": "25038792fa125b572519652e95d6340a1410603b7dac2ed3d1c3187afce47393",
+   "sig": "a7fb8ce97896e2f140f3222d5321b80ad3354a38eb3b72390d7c779021e43be78e33400edfe50893852e4eea08b2787e21913eb61aa5213b3ab85075fc3eb45f"
+  }
+ }
+}

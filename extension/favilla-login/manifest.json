@@ -2,10 +2,10 @@
   "manifest_version": 3,
   "name": "Favilla KEY Login QR",
   "short_name": "Favilla Login",
-  "version": "0.5.22",
-  "description": "Sign in with your Favilla KEY: it notices login pages, asks the KEY, and types after you press ENTER on it. Passwords never reach the browser.",
+  "version": "0.6.0",
+  "description": "Sign in with your Favilla KEY, plugged in or through your phone. Nothing is filled until you press ENTER on the KEY.",
   "action": {
-    "default_title": "Login QR for this site",
+    "default_title": "Favilla KEY",
     "default_popup": "popup.html",
     "default_icon": {
       "16": "icons/16.png",

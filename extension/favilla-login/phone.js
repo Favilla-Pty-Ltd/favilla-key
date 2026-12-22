@@ -1,0 +1,241 @@
+// phone.js - the pop-up's side of the browser link (firmware issue #136, docs/BROWSER_LINK.md).
+// A computer the KEY is not plugged into: this shows a QR, the Favilla app on the phone scans
+// it and asks the KEY, and the password comes back encrypted over Nostr relays and goes
+// straight into the page's boxes.
+//
+// The password is held only in the call that fills the page. It is never stored, logged or put
+// on the clipboard, and the session's key lives only in this window: closing it ends the session.
+// The bytes are in link.js; this file is the screen, the relays and the page.
+(function(){
+  'use strict';
+  var L = window.FavillaLink, N = window.FavillaNostr;
+  var RELAYS = ['nos.lol', 'relay.damus.io', 'relay.primal.net'];
+  var $ = function(id){ return document.getElementById(id); };
+  var OP = L.OPS;
+  var NAME = {}; NAME[OP.NEW] = 'Make a password'; NAME[OP.CHANGE] = 'Change the password'; NAME[OP.FILL] = 'Sign in';
+  var WHY = {
+    'declined': 'Cancelled on the phone or the KEY. Nothing was filled.',
+    'locked': 'The KEY is locked. Enter the VAULT PIN on it, then try again.',
+    'busy': 'The KEY is busy. Finish what is on its screen, then try again.',
+    'timeout': 'Nobody pressed ENTER on the KEY in time. Try again.',
+    'no-login': 'The KEY has no saved login for this site.',
+    'not-vault': 'The KEY is not in VAULT mode. Restart it, choose VAULT, then try again.',
+    'error': 'That did not work. Your phone says why.'
+  };
+  var tab = null, host = '', op = OP.FILL, run = null;
+
+  function now(){ return Math.floor(Date.now() / 1000); }
+  function hostFor(url){   // https only, or this computer itself (test pages)
+    try { var u = new URL(url); var h = u.hostname.replace(/^www\./i, '');
+      if(u.protocol === 'https:') return { host: h };
+      if(u.protocol === 'http:') return /^(localhost|127\.0\.0\.1)$/.test(h) ? { host: h } : { plain: true };
+    } catch(e){}
+    return {};
+  }
+  function browserName(){
+    var ua = navigator.userAgent, b = /Edg\//.test(ua) ? 'Edge' : /OPR\//.test(ua) ? 'Opera' : /Firefox\//.test(ua) ? 'Firefox' : 'Chrome';
+    try { (navigator.userAgentData.brands || []).forEach(function(x){ if(/Brave/.test(x.brand)) b = 'Brave'; }); } catch(e){}
+    var o = /Windows/.test(ua) ? 'Windows' : /CrOS/.test(ua) ? 'ChromeOS' : /Mac OS X/.test(ua) ? 'Mac' : /Linux/.test(ua) ? 'Linux' : '';
+    return b + (o ? ' on ' + o : '');
+  }
+
+  // ---- this browser's long-term key and the relays ----
+  function browserKey(){
+    var make = function(){
+      return chrome.storage.local.get('linkKey').then(function(v){
+        if(typeof v.linkKey === 'string' && /^[0-9a-f]{64}$/.test(v.linkKey)) return N.hexToBytes(v.linkKey);
+        var k = N.generateSecretKey();
+        return chrome.storage.local.set({ linkKey: N.bytesToHex(k) }).then(function(){ return k; });
+      });
+    };
+    return navigator.locks && navigator.locks.request ? navigator.locks.request('favilla-link-key', make) : make();
+  }
+  function relayList(){
+    return chrome.storage.local.get('linkRelays').then(function(v){
+      var r = Array.isArray(v.linkRelays) ? v.linkRelays.filter(function(x){ return typeof x === 'string' && L.RELAY.test(x); }).slice(0, 4) : [];
+      return r.length ? r : RELAYS;
+    });
+  }
+
+  // One relay: subscribed, and subscribed again if the line drops. up() is called at the
+  // relay's EOSE, when it is really listening: these events are not kept by relays, so a
+  // hello sent before that would be lost.
+  function Relay(name, filter, up, got){
+    var ws = null, dead = false, timer = 0, self = { name: name, ready: false };
+    function dial(){
+      if(dead) return;
+      try { ws = new WebSocket('wss://' + name); } catch(e){ return; }
+      ws.onopen = function(){ ws.send(JSON.stringify(['REQ', 'bl', filter])); };
+      ws.onmessage = function(m){
+        var j; try { j = JSON.parse(m.data); } catch(e){ return; }
+        if(!Array.isArray(j)) return;
+        if(j[0] === 'EOSE' && j[1] === 'bl'){ self.ready = true; up(self); }
+        else if(j[0] === 'EVENT' && j[1] === 'bl') got(j[2]);
+        else if(j[0] === 'CLOSED' && j[1] === 'bl') self.ready = false;
+      };
+      ws.onclose = function(){ self.ready = false; if(!dead){ clearTimeout(timer); timer = setTimeout(dial, 1500); } };
+      ws.onerror = function(){};
+    }
+    self.send = function(ev){ if(ws && ws.readyState === 1) ws.send(JSON.stringify(['EVENT', ev])); };
+    self.close = function(){ dead = true; clearTimeout(timer); try { if(ws) ws.close(); } catch(e){} };
+    dial();
+    return self;
+  }
+
+  // ---- the page ----
+  // Both run in the extension's own world beside content.js, never in the page's.
+  function pageInfo(){ var c = window.__favillaContent; return c && c.linkInfo ? c.linkInfo() : null; }
+  function pageFill(d){
+    if(location.hostname.replace(/^www\./i, '') !== d.host) return { moved: true };   // the tab went to another site: nothing is filled
+    if(location.protocol !== 'https:' && !/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) return { moved: true };
+    var c = window.__favillaContent; return c && c.linkFill ? c.linkFill(d) : { filled: 0 };
+  }
+  function inPage(func, args){
+    return chrome.scripting.executeScript({ target: { tabId: tab.id }, func: func, args: args || [] }).then(function(r){ return r && r[0] ? r[0].result : null; });
+  }
+  function look(){
+    return inPage(pageInfo).then(function(i){
+      if(i) return i;   // else a tab opened before the extension was: give it the page script
+      return chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content.js'] }).then(function(){ return inPage(pageInfo); });
+    });
+  }
+
+  // ---- the screen ----
+  function setOp(o){
+    op = o; $('pgo').textContent = NAME[o];
+    [OP.NEW, OP.CHANGE, OP.FILL].forEach(function(x){ $('pop' + x).hidden = x === o; });
+    $('uneed').textContent = o === OP.NEW ? 'needed' : 'optional';
+    note('');
+  }
+  function note(t, bad){ $('pnote').textContent = t || 'Your phone asks the KEY. The password goes straight into this page.'; $('pnote').classList.toggle('bad', !!bad); }
+  function off(t){ $('pgo').disabled = true; $('pops').hidden = true; note(t); }
+  function show(part){   // which part of the running session is on screen
+    $('home').hidden = part !== 'home'; $('run').hidden = part === 'home';
+    ['rwait', 'rqr', 'rcode', 'rend'].forEach(function(x){ $(x).hidden = x !== part; });
+    if(part !== 'home') window.scrollTo(0, 0);
+  }
+  function end(good, title, text, again){
+    $('rend').className = good ? 'good' : 'bad';
+    $('rtitle').textContent = title; $('rtext').textContent = text;
+    $('ragain').hidden = !again; show('rend');
+    $('rcancel').textContent = 'Back';
+  }
+  function draw(text){
+    var qr = window.qrcode(0, 'L'); qr.addData(text, 'Byte'); qr.make();
+    var cv = $('pqr'), n = qr.getModuleCount(), q = 4, all = n + 2 * q, css = Math.max(2, Math.floor(292 / all)), px = css * 2;
+    cv.width = cv.height = all * px; cv.style.width = cv.style.height = all * css + 'px';
+    var c = cv.getContext('2d'); c.fillStyle = '#fff'; c.fillRect(0, 0, cv.width, cv.height); c.fillStyle = '#000';
+    for(var r = 0; r < n; r++) for(var k = 0; k < n; k++) if(qr.isDark(r, k)) c.fillRect((k + q) * px, (r + q) * px, px, px);
+  }
+
+  function stop(){
+    if(!run) return;
+    var r = run; run = null; r.over = true;
+    clearInterval(r.tick); clearTimeout(r.wait); clearTimeout(r.more);
+    r.relays.forEach(function(x){ x.close(); });
+    r.esk.fill(0);
+    var cv = $('pqr'); cv.width = cv.height = 1;
+  }
+
+  function start(){
+    var user = $('user').value.trim();
+    if(user.length > 100 || /[^\x20-\x7E]/.test(user)){ note('That username has characters the KEY cannot keep.', true); return; }
+    if(op === OP.NEW && !user){ note('Type the username or email you are signing up with first.', true); $('user').focus(); return; }
+    stop();
+    $('rcancel').textContent = 'Cancel'; $('rwhat').textContent = NAME[op]; $('rsite').textContent = host;
+    show('rwait');
+    var r = run = { over: false, esk: N.generateSecretKey(), relays: [], session: null, op: op, tick: 0, wait: 0, more: 0 };
+    Promise.all([browserKey(), relayList()]).then(function(v){
+      if(r.over) return;
+      var bsk = v[0], filter = { kinds: [L.KIND], '#p': [N.getPublicKey(r.esk)], since: now() - 60 };
+      var ready = function(){ return r.relays.filter(function(x){ return x.ready; }); };
+      var go = function(){
+        if(r.over || r.session) return;
+        clearTimeout(r.wait);
+        var qr = L.makeQr({ op: r.op, bsk: bsk, esk: r.esk, now: now(), relays: ready().map(function(x){ return x.name; }), name: browserName(), site: host, user: user });
+        bsk.fill(0);
+        r.session = L.session(r.esk, qr.fields); r.t = qr.fields.t;
+        draw(qr.uri); show('rqr'); r.tick = setInterval(tick, 500); tick();
+      };
+      v[1].forEach(function(name){
+        r.relays.push(Relay(name, filter, function(){
+          if(r.over || r.session) return;
+          if(ready().length === v[1].length) go();
+          else if(!r.more) r.more = setTimeout(go, 800);   // a moment for the others, then show it
+        }, function(ev){ if(!r.over && r.session) act(r, r.session.feed(ev, now())); }));
+      });
+      r.wait = setTimeout(function(){
+        if(r.over || r.session) return;
+        stop(); end(false, 'No connection', 'None of the relays that carry the answer could be reached. Check this computer\u2019s internet, or change the relays in Options.', true);
+      }, 10000);
+    }).catch(function(){ if(!r.over){ stop(); end(false, 'That did not work', 'The code could not be made. Try again.', true); } });
+
+    function tick(){
+      if(r.over) return;
+      var t = now();
+      if(r.session.expired(t)){ stop(); end(false, 'Time ran out', r.session.phone() ? 'No answer came back. Look at your phone: if the KEY saved a password, use Sign in here to fill it.' : 'Nobody scanned the code in time.', true); return; }
+      if(r.session.phone()) return;
+      var left = r.t + L.QR_TTL - t;
+      if(left > 0) $('rleft').textContent = 'Keep this window open. Runs out in ' + Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0');
+      else if(left > -10) $('rleft').textContent = 'Checking for a late scan\u2026';   // scanned in the last second: its hello may still be on the way
+      else { stop(); end(false, 'The code ran out', 'A code works once, for 2 minutes. Make a new one and scan it.', true); }
+    }
+  }
+
+  function act(r, a){
+    if(!a) return;
+    if(a.show === 'code'){
+      $('rnum').textContent = a.code.slice(0, 3) + ' ' + a.code.slice(3);
+      $('rphone').textContent = r.op === OP.CHANGE ? 'If they match, follow your phone. The KEY asks twice: press ENTER to send the current password, then hold ENTER to save the new one.'
+        : r.op === OP.NEW ? 'If they match, follow your phone, then hold ENTER on the KEY to save it.' : 'If they match, follow your phone, then press ENTER on the KEY.';
+      show('rcode'); return;
+    }
+    if(a.failed){ stop(); end(false, 'Not filled', WHY[a.failed] || WHY.error, true); return; }
+    if(a.fill){
+      var d = { host: host, op: r.op, user: a.fill.user, password: a.fill.password };
+      if(a.fill.current !== undefined) d.current = a.fill.current;
+      a.fill = null;
+      inPage(pageFill, [d]).catch(function(){ return { filled: 0 }; }).then(function(res){
+        d.password = d.current = ''; d = null;
+        res = res || { filled: 0 };
+        var n = res.filled | 0, pw = res.passwords | 0;
+        if(!r.over){
+          var ev = r.session.done(n, now());
+          if(ev) r.relays.forEach(function(x){ x.send(ev); });
+        }
+        clearInterval(r.tick);
+        setTimeout(function(){ if(run === r) stop(); }, 3000);   // let the phone's "Filled" go out
+        var saved = r.op === OP.FILL ? 'The login was not filled. ' : 'The KEY saved the new password, but it was not filled. ';
+        if(res.moved) end(false, 'The page changed', saved + 'This tab is now on another site. Go back to ' + host + ' and use Sign in here.', false);
+        else if(!pw) end(false, 'No box to fill', saved + 'Open the page\u2019s password box, then use Sign in here.', false);
+        else if(res.max) end(false, 'Too long for this site', 'This site\u2019s box takes ' + res.max + ' characters, and the password is longer. Do not send the form yet: change the password to a shorter one first.', false);
+        else end(true, 'Filled', r.op === OP.NEW ? 'The password is in the page and saved on your KEY. Finish signing up on the page.'
+          : r.op === OP.CHANGE ? 'The new password is in the page and saved on your KEY. Press the page\u2019s own button to change it.' : 'Press the page\u2019s own sign-in button.', false);
+      });
+    }
+  }
+
+  // ---- start-up ----
+  $('pgo').addEventListener('click', start);
+  $('ragain').addEventListener('click', start);
+  $('rcancel').addEventListener('click', function(){ stop(); show('home'); });
+  [OP.NEW, OP.CHANGE, OP.FILL].forEach(function(x){ $('pop' + x).addEventListener('click', function(){ setOp(x); }); });
+  $('user').addEventListener('input', function(){ if(!$('pgo').disabled) note(''); });
+  window.addEventListener('pagehide', stop);
+
+  var pageUser = '';
+  window.__favillaReady = function(){ if(pageUser && !$('user').value) window.__favillaSetUser(pageUser); };   // popup.js has filled its boxes
+  setOp(OP.FILL); $('pgo').disabled = true;
+  chrome.tabs.query({ active: true, currentWindow: true }).then(function(tabs){
+    tab = tabs && tabs[0]; var h = tab ? hostFor(tab.url || '') : {};
+    if(h.plain){ off('This page is not secure (http), so Favilla will not put a password in it.'); return; }
+    if(!h.host){ off('Open the site\u2019s sign-in or sign-up page, then click Favilla again.'); return; }
+    host = h.host; $('phost').textContent = host;
+    if(host.length > 100){ off('This site\u2019s address is too long for the KEY.'); return; }
+    return look().then(function(i){
+      if(!i || !i.boxes){ off(i && i.first ? 'This page asks for the username first. Go on to the password page, then click Favilla again.' : 'No password box found on this page. Open the sign-in or sign-up form, then click Favilla again.'); return; }
+      setOp(i.kind); pageUser = i.user || ''; window.__favillaReady();
+      $('pgo').disabled = false;
+    });
+  }).catch(function(){ off('This page cannot be read, so Favilla cannot fill it.'); });
+})();

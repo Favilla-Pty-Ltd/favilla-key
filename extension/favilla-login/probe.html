@@ -20,7 +20,7 @@
   </header>
 
   <h1>Pair this browser</h1>
-  <p class="lede">Once paired, the extension notices login pages and asks your KEY, and the popup can ask it to sign in or save a new login, with no QR. The KEY still shows every request and types only after you press ENTER on it. Passwords never come back to this browser.</p>
+  <p class="lede">Once paired, the extension notices login pages and asks your KEY, and the popup can ask it to sign in or save a new login, with no QR. The KEY still shows every request and types only after you press ENTER on it. Over USB, passwords never come back to this browser.</p>
 
   <div class="card">
     <div class="state" id="state">Checking&hellip;</div>
@@ -50,6 +50,15 @@
     <li>Check the 6 digits match on both screens, then press ENTER on the KEY.</li>
   </ol>
 
+  <div class="card" id="linkcard">
+    <div class="state"><b>Phone link</b></div>
+    <p class="ltext">For a computer the KEY is not plugged into. The Favilla button shows a code, the Favilla app scans it and asks your KEY, and the password comes back here encrypted and goes straight into the page. This browser keeps no password.</p>
+    <label for="relays">Relays that carry the answer, one per line, 4 at most</label>
+    <textarea id="relays" rows="4" spellcheck="false" autocomplete="off"></textarea>
+    <div class="hint" id="relayhint">A relay sees two one-time keys and the time, never the site, the username or the password.</div>
+    <div class="row"><button id="relaysave">Save relays</button><button id="relayreset" class="ghost">Use the defaults</button><button id="linkforget" class="ghost">Reset phone pairing</button></div>
+  </div>
+
   <details class="bench">
     <summary>Bench: USB ping, the KEY's log, console, Flash mode</summary>
     <div class="row"><button id="ping10" class="ghost" disabled>Ping x10</button> <button id="flash" class="ghost" disabled>Flash mode</button> <button id="klogCopy" class="ghost">Copy log</button> <button id="klogClear" class="ghost" disabled>Clear log</button></div>
@@ -60,6 +69,9 @@
   <pre id="log" aria-live="polite"></pre>
   <script src="chan.js"></script>
   <script src="dev.js"></script>
+  <script src="nostr.js"></script>
+  <script src="link.js"></script>
+  <script src="linkopts.js"></script>
   <script src="probe.js"></script>
 </body>
 </html>

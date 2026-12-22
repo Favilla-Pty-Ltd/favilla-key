@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>Favilla KEY Login QR</title>
+<title>Favilla KEY</title>
 <link rel="stylesheet" href="popup.css">
 </head>
 <body>
@@ -15,19 +15,11 @@
       <path d="M43 43h14v14H43z" fill="#F4F2EE"/>
     </svg>
     <span class="wordmark"><b>FAVILLA</b><span>KEY</span></span>
-    <span class="tag">Login QR</span>
   </header>
 
-  <div class="qr" id="qrbox">
-    <canvas id="qr" width="232" height="232" aria-label="Login QR code" hidden></canvas>
-    <div id="empty" class="empty">Type a site to make the code</div>
-  </div>
-
-  <label for="site">Site or app <span class="count" id="sc"></span></label>
-  <input type="text" id="site" maxlength="100" spellcheck="false" autocomplete="off">
-  <div class="hint" id="sh"></div>
-
-  <label for="user">Username <em>optional</em> <span class="count" id="uc"></span></label>
+  <div id="home">
+  <div class="phost">For <b id="phost">this page</b></div>
+  <label for="user">Username <em id="uneed">optional</em> <span class="count" id="uc"></span></label>
   <input type="text" id="user" maxlength="100" spellcheck="false" autocomplete="off">
   <div class="hint" id="uh"></div>
 
@@ -38,6 +30,27 @@
     <label class="siteauto"><input type="checkbox" id="siteauto"> Ask the KEY automatically on this site</label>
     <button id="showqr" class="link">Use a QR instead</button>
   </div>
+
+  <!-- 0.6.0 (issue #136): the phone link, for a computer the KEY is not plugged into -->
+  <div class="phone" id="phone">
+    <div class="pother">KEY not plugged in here?</div>
+    <button id="pgo">Sign in</button>
+    <div class="hint" id="pnote"></div>
+    <div class="pops" id="pops"><span>Or:</span><button id="pop1">Make a password</button><button id="pop2">Change the password</button><button id="pop3">Sign in</button></div>
+  </div>
+
+  <details class="keyqr" id="keyqr">
+  <summary>No phone? Use the KEY's camera</summary>
+  <div class="qr" id="qrbox">
+    <canvas id="qr" width="232" height="232" aria-label="Login QR code" hidden></canvas>
+    <div id="empty" class="empty">Type a site to make the code</div>
+  </div>
+
+  <label for="site">Site or app <span class="count" id="sc"></span></label>
+  <input type="text" id="site" maxlength="100" spellcheck="false" autocomplete="off">
+  <div class="hint" id="sh"></div>
+
+
 
   <!-- 11x (11 Nov 2026): a site that shows the two-step setup key as letters instead
        of a QR. Typed here, the QR above becomes the otpauth code the KEY scans
@@ -64,10 +77,41 @@
     <li>Click the username box on this page and press <b>ENTER</b> on the KEY.</li>
   </ol>
   <p class="foot" id="foot">No password in the QR. Nothing leaves this computer. <a href="#" id="pairlink">Pair your KEY</a> for one-press sign-in.</p>
+  </details>
+  </div>
+
+  <div id="run" hidden>
+    <div class="rhead"><b id="rwhat"></b><span id="rsite"></span></div>
+    <div id="rwait" class="rwait">Getting the code ready&hellip;</div>
+    <div id="rqr" hidden>
+      <div class="rqrbox"><canvas id="pqr" width="1" height="1" aria-label="Code for the Favilla app"></canvas></div>
+      <div class="rleft" id="rleft"></div>
+      <ol class="how">
+        <li>On your phone: <b>Favilla</b> app, <b>VAULT</b>.</li>
+        <li>iPhone: <b>+</b>. Android: <b>Computers</b>.</li>
+        <li><b>Sign in on a computer</b>, then scan this code.</li>
+      </ol>
+    </div>
+    <div id="rcode" hidden>
+      <div class="rlbl">Your phone must show the same number</div>
+      <div class="rnum" id="rnum">000 000</div>
+      <p class="rtext" id="rphone"></p>
+      <p class="rkeep">Different number? Press Cancel here and stop on the phone. Keep this window open until the page is filled.</p>
+    </div>
+    <div id="rend" hidden>
+      <div class="rtitle" id="rtitle" role="status"></div>
+      <p class="rtext" id="rtext"></p>
+      <button id="ragain" class="pill">Try again</button>
+    </div>
+    <button id="rcancel" class="pill ghost">Cancel</button>
+  </div>
 
   <script src="qrcode.js"></script>
   <script src="chan.js"></script>
   <script src="dev.js"></script>
+  <script src="nostr.js"></script>
+  <script src="link.js"></script>
   <script src="popup.js"></script>
+  <script src="phone.js"></script>
 </body>
 </html>

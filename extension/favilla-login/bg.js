@@ -2,6 +2,8 @@
 // Holds the WebHID link to the paired KEY for the in-page button and the
 // automatic ask. The site always comes from the browser's record of the tab
 // (sender.tab.url), never from the page. Nothing here ever holds a password.
+// 0.6.0: the pairing keys in storage are for the extension's own pages, not for the scripts beside a web page.
+try { chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' }).catch(function(){}); } catch(e){}
 importScripts('chan.js', 'dev.js');
 var F = self.FavillaChan, D = self.FavillaDev;
 

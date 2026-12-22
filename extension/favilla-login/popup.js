@@ -10,7 +10,7 @@
   var site = document.getElementById('site'), user = document.getElementById('user');
   var cv = document.getElementById('qr'), empty = document.getElementById('empty');
   var BAD = /[^\x20-\x7E]/;
-  var SITE_OK = 'The name the KEY saves it under.', USER_OK = 'Read from this page. Change it if it is wrong.', USER_NONE = 'None found on this page. Type it, or leave it empty.';
+  var SITE_OK = 'The name the KEY saves it under.', USER_OK = 'Read from this page. Change it if it is wrong.', USER_NONE = 'None found on this page.';
   var userHintOk = USER_NONE;
 
   // Runs inside the page (injected on click). Returns the first username or
@@ -134,6 +134,7 @@
     document.getElementById('qrbox').hidden = on;
     document.getElementById('how').hidden = on;
     document.getElementById('foot').hidden = on;
+    document.getElementById('phone').classList.toggle('second', on);   // the KEY is on this computer: the phone is the other way
   }
   function stat(t, cls){ kstat.textContent = t; kstat.className = 'kstat' + (cls ? ' ' + cls : ''); }
   function ask(cmd){
@@ -151,7 +152,7 @@
   D.onEvent(function(m){ D.openEvent(m).then(function(ev){ if(ev) stat(DONE[ev.status] || ('Done (' + ev.status + ').'), ev.status === 1 || ev.status === 13 ? 'good' : ''); }); });
   document.getElementById('kin').addEventListener('click', function(){ ask(Fc.C.SIGN_IN); });
   document.getElementById('knew').addEventListener('click', function(){ ask(Fc.C.NEW_LOGIN); });
-  document.getElementById('showqr').addEventListener('click', function(){ keyMode(false); });
+  document.getElementById('showqr').addEventListener('click', function(){ keyMode(false); document.getElementById('keyqr').open = true; });
   // per-site automatic asks (Options has the global switch and the list)
   var siteBox = document.getElementById('siteauto');
   function syncSite(){
@@ -187,6 +188,7 @@
     D.getPair().then(function(p){ if(!p) return; return D.find().then(function(d){ if(d){ keyMode(true); stat('Paired. The KEY must be in VAULT mode with its PIN entered.'); syncSite(); lastAsk(); } }); }).catch(function(){});
   }
 
+  window.__favillaSetUser = function(u){ user.value = u.slice(0, 100); userHintOk = USER_OK; update(); };
   api.tabs.query({ active: true, currentWindow: true }).then(function(tabs){
     var tab = tabs && tabs[0]; var h = tab ? hostFor(tab.url || '') : '';
     if(!h){ document.getElementById('sh').textContent = 'Open the site’s sign-up page, then click again.'; window.__favillaFill('', ''); return; }
@@ -195,6 +197,6 @@
       userHintOk = u ? USER_OK : USER_NONE;
       window.__favillaFill(h, u);
     }, function(){ userHintOk = 'This page cannot be read. Type the username.'; window.__favillaFill(h, ''); });
-  }).catch(function(){ window.__favillaFill('', ''); });
+  }).catch(function(){ window.__favillaFill('', ''); }).then(function(){ if(window.__favillaReady) window.__favillaReady(); });
   update();
 })();

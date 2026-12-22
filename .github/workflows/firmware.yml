@@ -261,6 +261,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - name: Browser link vectors
+        run: node extension/tests/link_test.mjs
       - name: Version
         id: v
         run: |
