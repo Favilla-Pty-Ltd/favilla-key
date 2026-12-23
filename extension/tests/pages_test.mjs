@@ -19,6 +19,8 @@ const pages = {
   '/newpass': P('Create your account', '<form action="/in"><input id="pw" type="password" name="password" autocomplete="new-password" style="width:300px;height:40px"><button>Create account</button></form>'),
   '/spa': P('Sign in', '<form onsubmit="return false"><input id="email" type="email" autocomplete="username" style="width:300px;height:40px"><button onclick="setTimeout(()=>{document.querySelector(\'form\').innerHTML=\'<input id=pw type=password style=width:300px;height:40px>\'},50)">Next</button></form>'),
   '/two': P('Sign in', '<form action="/shop"><input id="email" type="email" autocomplete="username" style="width:300px;height:40px"><input id="pw" type="password" autocomplete="current-password" style="width:300px;height:40px"><button>Sign in</button></form>'),
+  // every step in one page, the others hidden (as mail.favillakey.io): hidden words about a second step are not a second step
+  '/one': P('Demo', '<section id="s1"><h2>Sign in</h2><input id="email" type="email" autocomplete="username" style="width:300px;height:40px"><input id="pw" type="password" autocomplete="current-password" style="width:300px;height:40px"><button onclick="s1.style.display=\'none\';s3.style.display=\'block\'">Sign in</button></section><section id="s2" style="display:none"><h2>Two-step sign-in</h2><input autocomplete="one-time-code" maxlength="6"></section><section id="s4" style="display:none"><h2>Turn on 2FA codes</h2></section><section id="s3" style="display:none"><h2>Welcome</h2><h2>Inbox</h2></section>'),
   '/shop': P('My account', '<form action="/in"><label>Get our news<br><input id="news" type="email" name="email" placeholder="Email" style="width:300px;height:40px"></label><button>Subscribe</button></form>'),
   '/choose': P('Verify it is you', '<a href="/code">Text me</a>'),
   '/in': P('You are in', '')
@@ -93,6 +95,8 @@ const PW = 'Vk7#mTq2-xLw9!pRz4', ME = 'me@example.com';
     const t = Date.now(); if (dest === '/shop') await o.tab.click('button'); else await o.tab.goto(at(dest)); ok(await ph.next('end', 9000), `signed in (${dest}): the phone is told after ${((Date.now() - t) / 1000).toFixed(1)} s`);
     ok(await ph.next('ask', 300) === null, 'and a newsletter box is not asked for'); await finish(o);
   }
+  { const o = await begin(at('/one')); await o.pop.click('#pgo'); const ph = await scan(o.pop); await ph.next('ask'); await o.pop.close(); await ph.say({ t: 'got', i: 1, ok: true, u: ME, p: PW }); await ph.next('done');
+    await o.tab.click('button'); ok(await ph.next('end', 9000), 'one page with a hidden two-step section: the phone is told'); await finish(o); }
   const o = await begin(at('/two')); await o.pop.click('#pgo'); const ph = await scan(o.pop); await ph.next('ask'); await o.pop.close(); await ph.say({ t: 'got', i: 1, ok: true, u: ME, p: PW }); await ph.next('done');
   await o.tab.goto(at('/choose')); ok(await ph.next('end', 7000) === null, 'a page that asks how to verify keeps it open'); await o.tab.click('a'); const a = await ph.next('ask'); ok(a && a.w === 'code', 'and the code page then asks'); await finish(o);
 }

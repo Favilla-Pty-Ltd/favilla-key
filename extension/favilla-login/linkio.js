@@ -30,10 +30,11 @@
   L.pageInfo = function(){ var c = window.__favillaContent; return c && c.linkInfo ? c.linkInfo() : null; };
   // 0.7.1: is a sign-in still going on in front of the owner? A password box, a code box, or a page
   // that talks of a second step (choose SMS or app: it has no box yet). A loading page counts as yes.
+  // 0.7.3: only headings on show count; a one-page site keeps its other steps in the page, hidden (mail.favillakey.io).
   L.pageBusy = function(){
     var c = window.__favillaContent; if(!c || !c.linkInfo || document.readyState === 'loading') return true;
     var i = c.linkInfo(); if(i.boxes || i.code) return true;
-    var t = location.pathname + ' ' + document.title + ' ' + Array.prototype.slice.call(document.querySelectorAll('h1,h2'), 0, 6).map(function(h){ return h.textContent.slice(0, 120); }).join(' ');
+    var t = location.pathname + ' ' + document.title + ' ' + Array.prototype.filter.call(document.querySelectorAll('h1,h2'), function(h){ return h.getClientRects().length && getComputedStyle(h).visibility !== 'hidden'; }).slice(0, 6).map(function(h){ return h.textContent.slice(0, 120); }).join(' ');
     return /verif|two.?(step|factor)|2.?step|\b2fa\b|\bmfa\b|\botp\b|passcode|authenticator|security code|one.?time|challenge/i.test(t);
   };
   L.pageFill = function(d){
