@@ -4651,7 +4651,7 @@ static void passkeyLifeRun(){
             else if(pn > 1 && btn3.isPressed()){ g_pickSel = (g_pickSel + pn - 1) % pn; fidoDrawPicker(); } }
         }
         if(st == 3){ /* refused above */ }
-        else if(btn2.isPressedFresh(shownAt)) { if(fido::g_up.kind == 3) fido::g_pick.sel = (uint8_t)g_pickSel; fido::g_up.state = 2; st = 2; }
+        else if(btn2.isPressedFreshSilent(shownAt)) { fidoApprove(shownAt); st = 2; }   // 11iq
         else if(btn4.isPressedFresh(shownAt)) { fido::g_up.state = 3; st = 3; }
       }
       if(st != 1){

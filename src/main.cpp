@@ -107,7 +107,7 @@ static void runPasskeysNostr();  // 2 Nov 2026 (2b): the same entry in the NOSTR
 #include "icon_data.h"
 #include "esp_app_desc.h"
 #ifndef FAVILLA_BENCH_DROP
-#define FAVILLA_BENCH_DROP "11ip"   // the bench drop name, printed at boot ([BUILD] line)
+#define FAVILLA_BENCH_DROP "11iq"   // the bench drop name, printed at boot ([BUILD] line)
 const char g_fwDrop[] = FAVILLA_BENCH_DROP;   // 8y: for ble_kbd.h (included earlier)
 #endif
 #include "vchan_hid.h"   // 4 Nov 2026 (Vault phase 5 stage 2 PROBE): the Favilla channel for the extension (WebHID); envs favilla_key_fido_vchan and favilla_key_fido_pmv
@@ -2995,6 +2995,13 @@ struct Button {
   bool isPressedFresh(unsigned long since){
     if(gated()) return false;
     if(pending && pressStart>=since){ pending=false; inputDelivered(pressEdge); buzzerClick(); return true; }
+    return false;
+  }
+  // 11iq: isPressedFresh without its click: the caller acts on the press first
+  // and clicks after, so a busy I2C bus can never sit between ENTER and its effect.
+  bool isPressedFreshSilent(unsigned long since){
+    if(gated()) return false;
+    if(pending && pressStart>=since){ pending=false; inputDelivered(pressEdge); return true; }
     return false;
   }
   // Same as isPressed but skips the auto-click haptic. Use for high-stakes
@@ -28517,6 +28524,30 @@ static int uiSitePlate(const char* dom, int y, int maxH, bool draw = true){
   return h;
 }
 
+// 11iq (23 Dec 2026, bench: "I press ENTER, nothing happens, I press again and it
+// works"): a computer or phone that asks twice for one sign-in got the same
+// screen twice, which looks exactly like a press that was not taken. The
+// second ask for a site within 15 s of an approved one now says so on the
+// screen. Each ask still needs its own press.
+static char g_fidoOkRp[sizeof(fido::g_up.rp)] = ""; static char g_fidoOkWhat[sizeof(fido::g_up.what)] = "";
+static uint32_t g_fidoOkAt = 0;
+static bool fidoAskedAgain(){
+  if(strncmp((const char*)fido::g_up.what, "Sign in", 7)) return false;   // sign-ins only
+  return g_fidoOkAt && millis() - g_fidoOkAt < 15000UL && !strcmp(g_fidoOkRp, (const char*)fido::g_up.rp) && !strcmp(g_fidoOkWhat, (const char*)fido::g_up.what);
+}
+// The owner's ENTER on a prompt, in both lives: the answer first, the click after.
+static void fidoApprove(unsigned long shownAt){
+  const uint32_t t0 = millis();
+  const bool again = fidoAskedAgain();
+  snprintf(g_fidoOkRp, sizeof g_fidoOkRp, "%s", (const char*)fido::g_up.rp); snprintf(g_fidoOkWhat, sizeof g_fidoOkWhat, "%s", (const char*)fido::g_up.what);
+  g_fidoOkAt = t0 ? t0 : 1;
+  if(fido::g_up.kind == 3) fido::g_pick.sel = (uint8_t)g_pickSel;
+  const uint32_t seq = fido::g_up.seq;
+  fido::g_up.state = 2;
+  buzzerClick();
+  LOG_BOOT("[FIDO] ENTER taken: request %lu%s, down %lu ms after the screen, read %lu ms later, click %lu ms\n", (unsigned long)seq, again ? " (same site asked again)" : "",
+           (unsigned long)(btn2.pressEdge - shownAt), (unsigned long)(t0 - btn2.pressEdge), (unsigned long)(millis() - t0));
+}
 static void fidoDrawPicker(){
   // 19 Dec 2026: the site on its plate first, the accounts under it. One
   // account (the usual case) is shown large and centred; several are rows.
@@ -28524,7 +28555,7 @@ static void fidoDrawPicker(){
   if(g_pickSel >= n) g_pickSel = n - 1;
   if(g_pickSel < 0) g_pickSel = 0;
   fEnd(); spr.fillSprite(C_BG);
-  uiTrackLabel("SIGN IN TO", 120, 14, C_EB_BRASS);
+  uiTrackLabel(fidoAskedAgain() ? "SIGN IN TO, AGAIN" : "SIGN IN TO", 120, 14, C_EB_BRASS);   // 11iq
   const int PY = 30;
   const int ph = uiSitePlate(fido::g_up.rp, PY, n > 1 ? 112 - PY : 132 - PY);   // room kept for two rows, or for the one account
   const int Y0 = PY + ph + 8;
@@ -29037,6 +29068,7 @@ static void fidoDrawPrompt(){
   // corners. The label and the plate are centred as one block between the top
   // edge and the corner answers. No other text.
   { char up[28]; uiUpper(fido::g_up.what, up, sizeof up);
+    if(fidoAskedAgain() && strlen(up) + 7 < sizeof up) strcat(up, ", AGAIN");   // 11iq
     const int ph = uiSitePlate(fido::g_up.rp, 0, 150, false);
     const int blockH = 12 + 12 + ph;                 // the label's caps, a gap, the plate
     const int top = 8 + (204 - 8 - blockH) / 2;
@@ -29303,7 +29335,7 @@ static void fidoUiTick(){
         if(pn > 1 && btn3.isPressed()){ g_pickSel = (g_pickSel + pn - 1) % pn; fidoDrawPicker(); return; } }
     }
     if(st == 3){ /* refused above */ }
-    else if(btn2.isPressedFresh(g_fidoShownAt))      { if(fido::g_up.kind == 3) fido::g_pick.sel = (uint8_t)g_pickSel; fido::g_up.state = 2; st = 2; }
+    else if(btn2.isPressedFreshSilent(g_fidoShownAt)) { fidoApprove(g_fidoShownAt); st = 2; }   // 11iq
     else if(btn4.isPressedFresh(g_fidoShownAt)) { fido::g_up.state = 3; st = 3; }
     else return;
   }
