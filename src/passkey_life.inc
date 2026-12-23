@@ -788,7 +788,7 @@ static void pwRecovery(int i, const favilla::RkLabel& L, uint32_t& lp){
 static const char PW_OLD_TAG[] = " (old)";
 static bool pwIsOld(const char* site){ size_t n = strlen(site), t = sizeof PW_OLD_TAG - 1; return n > t && !strcmp(site + n - t, PW_OLD_TAG); }
 static void pwOldBase(const char* site, char* out, size_t cap){ size_t n = strlen(site); if(pwIsOld(site)) n -= sizeof PW_OLD_TAG - 1; snprintf(out, cap, "%.*s", (int)n, site); }
-static void totpShow(const favilla::RkTotp& t, uint32_t& lp);   // below (the CODES page)
+static void totpShow(const favilla::RkTotp& t, uint32_t& lp, bool fresh = false);   // below (the CODES page)
 static void totpAdd(uint32_t& lp, const favilla::RkLabel* forL);   // below (ADD A CODE)
 static bool pwChange(int i, const favilla::RkLabel& L, uint32_t& lp);   // below (after the generator)
 static bool pwPickUser(char* user, size_t cap, uint32_t& lp);           // below
@@ -2808,8 +2808,11 @@ static int totpPickAccount(const char* issuer, const char* acct, int* pwSlot, ch
 // countdown ends the next code is fetched by itself, up to TOTP_AUTO times in a row
 // (each code is one of the sitting's record opens), then ENTER again.
 static constexpr int TOTP_AUTO = 3;
-static void totpShow(const favilla::RkTotp& t, uint32_t& lp){
-  if(!totpTimeKnown()){ pkPageMsg("CODES", "The KEY does not know the time.", "Open the Favilla app on your paired iPhone: the KEY takes the time when it connects."); pwWaitBack(lp); return; }
+// 11ip (23 Dec 2026, the owner: "once it completes it doesnt even show the code"):
+// fresh = the code was saved a moment ago (totpAdd). The site is waiting for it, so
+// the page says so, and UP and DOWN (link, delete) do nothing here.
+static void totpShow(const favilla::RkTotp& t, uint32_t& lp, bool fresh){
+  if(!totpTimeKnown()){ if(fresh) pkPageMsg("ADD A CODE", "Saved.", "Not shown yet: open the Favilla app on your iPhone so the KEY gets the time."); else pkPageMsg("CODES", "The KEY does not know the time.", "Open the Favilla app on your paired iPhone: the KEY takes the time when it connects."); pwWaitBack(lp); return; }
   int autoLeft = TOTP_AUTO;
   for(;;){
     pkPage("CODES", "Working", "Computing the code", "in the signer chip.", nullptr);
@@ -2817,7 +2820,7 @@ static void totpShow(const favilla::RkTotp& t, uint32_t& lp){
     uint32_t code = 0; uint8_t dg = 0, per = 30;
     const int r = rkWithPin([&]()->int{ return favilla::rk_totp_code(t.slot, now, &code, &dg, &per); }, nullptr);   // 25 Nov 2026: the PIN if the limit stopped it
     LOG_BOOT("[OTP] code on the KEY for slot %d: %s | record opens left this sitting: %d\n", t.slot, r == 0 ? "ok" : favilla::rk_err_name(r), favilla::rk_open_left());
-    if(r){ pkPageMsg("CODES", "No code.", otpErr(r)); pwWaitBack(lp); return; }
+    if(r){ pkPageMsg(fresh ? "ADD A CODE" : "CODES", fresh ? "Saved, not shown." : "No code.", otpErr(r)); pwWaitBack(lp); return; }
     char c[16]; totpFormat(code, dg, c, sizeof c); code = 0;
     const uint32_t period = per ? per : 30;   // the record's own period, from the G0
     int shown = -1; bool again = false, del = false, link = false;
@@ -2827,16 +2830,16 @@ static void totpShow(const favilla::RkTotp& t, uint32_t& lp){
     for(;;){
       pumpInputs(); btn3.poll(); btn4.poll(); pkSerialTick(); pkTripwire();
       if(tickSleepGesture() || pkMenuLeave(lp) || btn4.isPressed()){ mbedtls_platform_zeroize(c, sizeof c); return; }
-      if(btn2.isPressed()){ again = true; autoLeft = TOTP_AUTO; break; }
-      if(btn1.isPressed()){ del = true; break; }
-      if(btn3.isPressed()){ link = true; break; }
+      if(btn2.isPressed() && !(fresh && autoLeft > 0)){ again = true; autoLeft = TOTP_AUTO; break; }   // fresh: a stray ENTER does not spend a record open
+      if(btn1.isPressed() && !fresh){ del = true; break; }
+      if(btn3.isPressed() && !fresh){ link = true; break; }
       // 11y: the period ended: the next code by itself, while the automatic refreshes last
       if(autoLeft > 0 && (uint64_t)time(nullptr) / period != slot0 && favilla::rk_open_left() != 0 && favilla::rk_open_left() != 1){ autoLeft--; again = true; lp = millis(); break; }
       const int left = (int)(period - ((uint64_t)time(nullptr) % period));
       if(left != shown){
         shown = left; lastActivity = millis();
         fEnd(); spr.fillSprite(C_BG);
-        uiTrackLabel("CODE", 120, 14, C_EB_BRASS);
+        uiTrackLabel(fresh ? "SAVED" : "CODE", 120, 14, C_EB_BRASS);
         fEndHard(); spr.loadFont(FONT_Archivo_Regular_13); spr.setTextColor(C_EB_GREY);
         { char l[96]; snprintf(l, sizeof l, "%s", t.site); pkFitText(l, sizeof l, 216, false); spr.drawString(l, 120 - spr.textWidth(l) / 2, 40); }
         if(t.acct[0]){ char l[96]; snprintf(l, sizeof l, "%s", t.acct); pkFitText(l, sizeof l, 216, false); spr.drawString(l, 120 - spr.textWidth(l) / 2, 58); }
@@ -2849,7 +2852,7 @@ static void totpShow(const favilla::RkTotp& t, uint32_t& lp){
           if(ol >= 0 && ol <= 3) snprintf(l, sizeof l, "%d S LEFT, %d OPENS LEFT", left, ol); else snprintf(l, sizeof l, "%d S LEFT", left);
           uiTrackLabel(l, 120, 140, C_EB_GREY); }
         fEndHard(); spr.loadFont(FONT_Archivo_Regular_13); spr.setTextColor(C_EB_GREY);
-        { const char* l = linkedPw >= 0 ? "UP to unlink, DOWN to delete" : "UP to link an account, DOWN to delete"; spr.drawString(l, 120 - spr.textWidth(l) / 2, 162); }
+        { const char* l = fresh ? "Type this on the site to finish" : linkedPw >= 0 ? "UP to unlink, DOWN to delete" : "UP to link an account, DOWN to delete"; spr.drawString(l, 120 - spr.textWidth(l) / 2, 162); }
         fEndHard();
         if(autoLeft <= 0) uiTrackLabel("ENTER FOR A NEW CODE", 120, 196, C_EB_BRASS);
         uiTrackLabel("BACK TO LEAVE", 120, 216, C_EB_GREY);
@@ -2951,8 +2954,14 @@ static void totpAdd(uint32_t& lp, const favilla::RkLabel* forL){
         const int r = favilla::rk_totp_save(site, acct, e->secret, e->secretN, e->digits, e->period, &ts);
         LOG_BOOT("[OTP] code saved: %s (%d digits, %d s)\n", r == 0 ? "ok" : favilla::rk_err_name(r), (int)e->digits, (int)e->period);
         if(r == 0 && pr == 1 && ts >= 0){ const int lr = favilla::rk_totp_link(ts, pw); LOG_BOOT("[OTP] linked to the account: %s\n", lr == 0 ? "ok" : favilla::rk_err_name(lr)); }
-        pkPageMsg("ADD A CODE", r == 0 ? "Saved." : "Not saved.", r == 0 ? "Enter a code from it on the site to finish turning two-step on." : favilla::rk_err_name(r));
-        pwWaitBack(lp);
+        if(r == 0 && ts >= 0){   // 11ip: straight to the code, which the site is asking for
+          favilla::RkTotp t; memset(&t, 0, sizeof t);
+          t.slot = ts; t.known = true; snprintf(t.site, sizeof t.site, "%s", site); snprintf(t.acct, sizeof t.acct, "%s", acct);
+          lp = millis(); totpShow(t, lp, true); mbedtls_platform_zeroize(&t, sizeof t);
+        } else {
+          pkPageMsg("ADD A CODE", r == 0 ? "Saved." : "Not saved.", r == 0 ? "Open it from CODES and type it on the site to finish." : favilla::rk_err_name(r));
+          pwWaitBack(lp);
+        }
       }
     }
     mbedtls_platform_zeroize(st, sizeof st); mbedtls_platform_zeroize(us, sizeof us);
