@@ -237,12 +237,16 @@ bool msImportConfig(const char* text, size_t len) {
 }
 
 // Called from main.cpp ST_AIRGAP_SIGN when the scanned UR is "bytes".
+#ifdef FAVILLA_QVAULT
 static char pqvCodeOf(const uint8_t* msg, size_t n);
 static bool pqvCanRun();
 static void btcVaultTake(char code, const uint8_t* msg, size_t m);
+#endif
 bool msImportFromUrBytes(const uint8_t* msg, size_t msg_len) {
+#ifdef FAVILLA_QVAULT
   // 11 Dec 2026: a vault's code scanned from the door's SIGN card goes to its own page (approve, or sign the spend).
   if (const char code = pqvCodeOf(msg, msg_len)) { if (pqvCanRun()) btcVaultTake(code, msg, msg_len); return true; }
+#endif
   if (!g_ms_scratch) { dispError("No memory"); errorPause(); return false; }
   int n = ur_extract_bytes(msg, msg_len, g_ms_scratch, UR_MAX_MESSAGE - 1);
   if (n <= 0) { dispError("Not a wallet file"); errorPause(); return false; }
@@ -748,6 +752,7 @@ static void btcSendAddresses() {
 // Two locks (8 Dec 2026, firmware issue #121): PQSB's lock with tags over groups, which a new vault gets
 // (113 commitments, 8 positions, about 20 times fewer tries; the level byte has 0x80 set), and the first
 // lock, with pins (79 commitments, 9 positions), kept so that a vault made before can still be shown and spent.
+#ifdef FAVILLA_QVAULT   // 11io: parked for the first release (g0_signer.h)
 static bool pqvLevelOk(uint8_t level) { const uint8_t b = level & 0x7F; return b == 80 || b == 88; }
 static const char* pqvLockName(uint8_t level) { return (level & 0x80) ? "V2" : "V1"; }
 
@@ -1159,22 +1164,33 @@ static void btcVaultMenu() {
     if (pick == 0) btcVaultShow(); else if (pick == 1) btcVaultScan(); else btcVaultRoom();
   }
 }
+#endif  // FAVILLA_QVAULT
 
 // ── WALLETS (door card 3) ──────────────────────────────────────────────────
 // Single-sig (info / address book / export), each multisig wallet (cosigners /
 // delete), Import multisig, Export cosigner key.
-static const char* btcSingleSigItems[] = { "Wallet info", "Address book", "Send addresses", "Export watch-only", "Quantum vault" };
-static const char* btcSingleSigDescs[] = { "Account key and path", "Saved destinations", "Address-only wallet", "Full key: Sparrow, sees all", "Test: needs the vault G0" };   // 5 Dec 2026: + Send addresses; 6 Dec: + Quantum vault (test)
+static const char* btcSingleSigItems[] = { "Wallet info", "Address book", "Send addresses", "Export watch-only"
+#ifdef FAVILLA_QVAULT
+  , "Quantum vault"
+#endif
+};
+static const char* btcSingleSigDescs[] = { "Account key and path", "Saved destinations", "Address-only wallet", "Full key: Sparrow, sees all"
+#ifdef FAVILLA_QVAULT
+  , "Test: needs the vault G0"
+#endif
+};   // 5 Dec 2026: + Send addresses; 6 Dec: + Quantum vault (test)
 static void btcSingleSigMenu() {
   while (true) {
-    int pick = msPickFrom("Single-sig", btcSingleSigItems, 5, btcSingleSigDescs);
+    int pick = msPickFrom("Single-sig", btcSingleSigItems, (int)(sizeof btcSingleSigItems / sizeof *btcSingleSigItems), btcSingleSigDescs);
     if (pick < 0) return;
     switch (pick) {
       case 0: btc_show_wallet_info(); break;
       case 1: btc_show_addrbook(); break;
       case 2: btcSendAddresses(); break;
       case 3: btcExportSingleSig(); break;
+#ifdef FAVILLA_QVAULT
       case 4: btcVaultMenu(); break;
+#endif
     }
   }
 }

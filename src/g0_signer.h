@@ -75,6 +75,17 @@
 // 11cd (20 Nov 2026, issue #40 C11): Emberwill ships in v1 as BETA. Its code
 // was fenced by FAVILLA_BENCH_PROBES, which a release build refuses; it now has
 // its own switch, on in release builds and in every bench build.
+//
+// PARKED FEATURES (11io, 23 Dec 2026, the owner; docs/PARKED_FEATURES.md, issue #149).
+// Emberwill and the quantum vault are out of the first release. Their code stays
+// in the tree and is built or left out by these two switches:
+//   -DFAVILLA_NO_EMBERWILL   no Emberwill (door card, Settings, footer, plan loop)
+//   -DFAVILLA_NO_QVAULT      no quantum vault (its menu, and its codes at SIGN)
+// Both are set in platformio.ini, [common] parked_features. To bring one back,
+// delete its flag there. Nothing else has to change on the ESP32.
+#if !defined(FAVILLA_NO_QVAULT) && !defined(FAVILLA_QVAULT)
+#define FAVILLA_QVAULT 1
+#endif
 #if (defined(FAVILLA_RELEASE) || defined(FAVILLA_BENCH_PROBES)) && !defined(FAVILLA_EMBERWILL) && !defined(FAVILLA_NO_EMBERWILL)
 #define FAVILLA_EMBERWILL 1
 #endif
@@ -684,6 +695,8 @@ bool g0_em_ceremony(const uint8_t set430[430], const uint8_t seedpkt[G0_SEED_IN_
                     const EmCerHooks* hooks);                      // 11cd: required; a G0 older than v20 is refused
 bool g0_em_pulse(char* json_out, size_t cap, uint8_t id_out[32] = nullptr, uint8_t sig_out[64] = nullptr);   // serialized array out; id/sig for the full event (MVP, 28 Oct 2026)
 
+#endif  // FAVILLA_EMBERWILL (11io: closed here; it used to run to the end of the file and took the calls below with it)
+
 // Restorable passkeys (30 Oct 2026). g0_pk_sign: true = the G0 ran it and out
 // holds the "PKSG" diagnostic (out[5] = 0 ok, else the G0's PK_E_* code).
 // g0_pk_scrub: true = ran; *res 0 ok, *sw the SE's answer to the junk write.
@@ -737,5 +750,3 @@ int  g0_pinkey(uint8_t door, const char* pin, uint8_t s[8], uint8_t* tries);
 void g0_pin_forget();
 int  g0_pincheck(uint8_t door, bool forUpdate = false);   // 0 the G0's check passed (the count is clear), else its rc, -1 no answer.
                                                          // forUpdate (U375, 14 Dec 2026): a right check arms one signer update for 60 s
-
-#endif

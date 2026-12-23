@@ -3014,8 +3014,13 @@ static void btcDoorDraw(int sel) {
   else                snprintf(dRecv, sizeof dRecv, "Single-sig or multisig");
   if (ms == 0)        snprintf(dWal, sizeof dWal, "Single-sig only");
   else                snprintf(dWal, sizeof dWal, "1 single-sig, %d multisig", ms);
+#ifdef FAVILLA_EMBERWILL
   const char* title[4] = { "SIGN", "RECEIVE", "WALLETS", "EMBERWILL" };
   const char* desc[4]  = { "Transaction or message", dRecv, dWal, "Inheritance plan, BETA" };
+#else
+  const char* title[3] = { "SIGN", "RECEIVE", "WALLETS" };
+  const char* desc[3]  = { "Transaction or message", dRecv, dWal };
+#endif
   // 28 Oct 2026 (bench): a fourth card, EMBERWILL. Three cards fill the panel,
   // so the list scrolls: the window of three slides once the selection is
   // below it.
@@ -3490,8 +3495,11 @@ static bool emberBenchDoorPoll() {
     char c = (char)CON_READ();
     if (c == '\n' || c == '\r') {
       buf.trim();
+#ifdef FAVILLA_EMBERWILL
       if (buf == "em" || buf.startsWith("em ")) { emberBenchSerial(buf); ran = true; }
-      else if (buf.startsWith("cm ")) { cmBenchSerial(buf); ran = true; }   // 23 Nov 2026 (#57): coin memory proof
+      else
+#endif
+      if (buf.startsWith("cm ")) { cmBenchSerial(buf); ran = true; }   // 23 Nov 2026 (#57): coin memory proof
       else if (buf.startsWith("fresh")) { freshBenchSerial(buf); ran = true; }   // 17 Dec 2026 (#87): latest-copy table
       buf = "";
     } else if (buf.length() < 512) buf += c;

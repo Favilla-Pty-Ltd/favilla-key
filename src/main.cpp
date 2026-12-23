@@ -107,7 +107,7 @@ static void runPasskeysNostr();  // 2 Nov 2026 (2b): the same entry in the NOSTR
 #include "icon_data.h"
 #include "esp_app_desc.h"
 #ifndef FAVILLA_BENCH_DROP
-#define FAVILLA_BENCH_DROP "11in"   // the bench drop name, printed at boot ([BUILD] line)
+#define FAVILLA_BENCH_DROP "11io"   // the bench drop name, printed at boot ([BUILD] line)
 const char g_fwDrop[] = FAVILLA_BENCH_DROP;   // 8y: for ble_kbd.h (included earlier)
 #endif
 #include "vchan_hid.h"   // 4 Nov 2026 (Vault phase 5 stage 2 PROBE): the Favilla channel for the extension (WebHID); envs favilla_key_fido_vchan and favilla_key_fido_pmv
@@ -29860,7 +29860,9 @@ void handleSerialInput(){
         abort();
       }
       // ── Emberwill bench (28 Oct 2026): `em help` - see ember_bench.inc ──
+#ifdef FAVILLA_EMBERWILL
       if(serialBuf == "em" || serialBuf.startsWith("em ")){ emberBenchSerial(serialBuf); serialBuf=""; continue; }
+#endif
       if(serialBuf.startsWith("rce run")){ rceRunChain_serial(); serialBuf=""; continue; }
       if(serialBuf.startsWith("rce dec")){
         String a = serialBuf.substring(7); a.trim();
