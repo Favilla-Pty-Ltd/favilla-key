@@ -385,6 +385,22 @@ static bool pkWinOpenHook(){
   return ok;
 }
 static void pkWinCloseHook(){ g0_pkm_clear(); I2C_LOCK(); favilla::se_pk_window_close(g_pkPinHeld ? g_pkPin : nullptr); I2C_UNLOCK(); }   // review (H1): no PIN, no SE attempt: wedge instead
+// 11it (24 Dec 2026, #155): a windowed op answered 0xE3, the master not usable. The
+// usual reason is the signer having reset without losing power: it kept the door and
+// lost the PIN's half. Give it this life's PIN again and let it check it. A check that
+// fails counts a try on the signer's flash, so after one failure this life asks no more.
+static uint32_t g_pinAgainN = 0;
+static bool pkPinAgain(){
+  static bool in = false, bad = false;
+  if(in || bad || !g_pkPinHeld || !g0_doorpin_present()) return false;
+  in = true;
+  uint8_t s[8]; const int c = g0_pinkey(3, g_pkPin, s, nullptr); mbedtls_platform_zeroize(s, sizeof s);
+  const int k = c == 0 ? g0_pincheck(3) : -1;
+  if(k != 0) bad = true; else g_pinAgainN++;
+  LOG_BOOT("[PASSKEY] the signer could not use the master: PIN given again, %s (%lu this life)\n", k == 0 ? "right" : c ? "refused" : "still not usable", (unsigned long)g_pinAgainN);
+  in = false;
+  return k == 0;
+}
 // PIN mods (13 Dec 2026, #128): at the PASSKEY door, once the SE has taken the PIN,
 // open one window, hand the master's copy to the G0 and let it check the PIN
 // against the inner layer (PINCHECK). Its try count then clears at the door,
@@ -4615,7 +4631,7 @@ static void passkeyLifeRun(){
       pkPage("VAULT", "Set up again", "The signer was updated.", "Restore from your words.", "HOLD BOTH LEFT TO SLEEP", C_RED);
       pkHoldForever();
     } }
-  if(g0_pk2b_present()){ g0_set_window_hooks(pkWinOpenHook, pkWinCloseHook); pk2bFirstLogin(); vpubEnsure(); pkIdxUnlock(); }
+  if(g0_pk2b_present()){ g0_set_window_hooks(pkWinOpenHook, pkWinCloseHook); g0_set_pin_again_hook(pkPinAgain); pk2bFirstLogin(); vpubEnsure(); pkIdxUnlock(); }
   { bool p; I2C_LOCK(); p = favilla::se_pkr_ready_passkey(); I2C_UNLOCK();
     LOG_BOOT("[PK2B] passkey life: PASSKEY copy %s, record store %s, G0 2b %s\n", p ? "present" : "ABSENT", favilla::rk_ready() ? "ready" : "OFF", g0_pk2b_present() ? "present" : "absent"); }
 #endif

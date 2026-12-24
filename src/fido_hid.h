@@ -627,7 +627,9 @@ static void doAssertDiscoverable(uint32_t cid, const uint8_t* cdh, const uint8_t
   WinBatch wb;   // a silent check: find and sign in one window (ended before the picker otherwise)
   int n = g_be.rkFind((const char*)rpId, rpIdN, acc, PICK_MAX);
   if (n == favilla::RK_E_BUDGET) { sendStatus(cid, ST_OPERATION_DENIED); Serial.println("[FIDO] no-username sign-in: this sitting's record opens are used - lock and unlock the KEY (or power cycle once the 4 refills are used)"); return; }
-  if (n <= 0) { sendStatus(cid, ST_NO_CREDENTIALS); Serial.printf("[FIDO] no-username sign-in: no record for %.*s (%s)\n", (int)rpIdN, (const char*)rpId, n < 0 ? favilla::rk_err_name(n) : "none"); return; }
+  // 11it (#155): a search that failed is not "no passkey here": the platform said so to the owner, who had one.
+  if (n < 0) { sendStatus(cid, ST_OTHER); Serial.printf("[FIDO] no-username sign-in: the records could not be read: %s\n", favilla::rk_err_name(n)); return; }
+  if (n == 0) { sendStatus(cid, ST_NO_CREDENTIALS); Serial.printf("[FIDO] no-username sign-in: no record for %.*s\n", (int)rpIdN, (const char*)rpId); return; }
   uint32_t findMs = millis() - t0;
   if (optUp) wb.end();
   if (!optUp) {

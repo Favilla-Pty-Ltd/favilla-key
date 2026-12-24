@@ -107,7 +107,7 @@ static void runPasskeysNostr();  // 2 Nov 2026 (2b): the same entry in the NOSTR
 #include "icon_data.h"
 #include "esp_app_desc.h"
 #ifndef FAVILLA_BENCH_DROP
-#define FAVILLA_BENCH_DROP "11is"   // the bench drop name, printed at boot ([BUILD] line)
+#define FAVILLA_BENCH_DROP "11it"   // the bench drop name, printed at boot ([BUILD] line)
 const char g_fwDrop[] = FAVILLA_BENCH_DROP;   // 8y: for ble_kbd.h (included earlier)
 #endif
 #include "usb_cable.h"   // 11is (issue #154)

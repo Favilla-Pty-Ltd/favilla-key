@@ -308,7 +308,7 @@ bool rk_save_room(int saves, int opens) {
 int rk_label_left() { return s_labelLeft; }
 const char* rk_hint() {
   switch (s_lastRes) {
-    case 0xE3: return "the passkey master is not readable here: log in once in VAULT mode, or allow the NOSTR gate there";
+    case 0xE3: return "The KEY could not open the vault. Turn it off and on, then try again.";
     case 0xEB: return "this power-on life's labels are used (800 from G0 v23): power cycle";
     case 0xEA: return "the import window was refused: it needs the PIN on the KEY just before, the NOSTR life, and one window per power-on";
     case 0xE6: return "the record did not pass the G0's check (not sealed by this vault, or altered)";

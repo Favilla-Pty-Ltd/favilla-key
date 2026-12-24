@@ -286,6 +286,7 @@ bool g0_bus_ack();   // 23 Nov 2026 (#60): raw ACK probe at the G0 address (call
 void g0_set_bus_lock(void (*lock_fn)(), void (*unlock_fn)());
 // 2 Nov 2026 (Vault phase 2b): set in a PASSKEY life; every PKSIGN and VAULT then runs in a passkey window.
 void g0_set_window_hooks(bool (*openFn)(), void (*closeFn)());
+void g0_set_pin_again_hook(bool (*fn)());   // 11it (#155): asked when a windowed op answers 0xE3; true = the PIN was given again, run the op once more
 // One window for several G0 ops (one FIDO request). No-ops outside the PASSKEY
 // life. Holds the bus lock from begin to end: no user waits in between.
 void g0_window_batch_begin();

@@ -1134,6 +1134,13 @@ void g0_set_window_hooks(bool (*openFn)(), void (*closeFn)()) { s_winOpen = open
 // The window opens lazily at the first op inside the batch and closes when the
 // outermost batch ends. The bus lock is held for the whole batch, as H1 asks
 // for a single window. Callers keep batches free of user waits.
+// 11it (24 Dec 2026, #155): the signer holds the VAULT PIN's half of the inner layer
+// in RAM only. If that chip resets without losing power it resumes the life (door
+// and one-shots kept) but not that half, and every VAULT op and passkey answers
+// 0xE3 until the KEY is restarted. The hook gives it the PIN again, once per op,
+// inside the window that is already open. The PIN is the one this life was opened with.
+static bool (*s_pinAgain)() = nullptr;
+void g0_set_pin_again_hook(bool (*fn)()) { s_pinAgain = fn; }
 static int  s_batch = 0;            // nesting depth (only counted when hooks are set)
 static bool s_batchOpen = false;    // the window is open now
 static bool s_batchFail = false;    // it failed to open in this batch: do not retry
@@ -1167,7 +1174,11 @@ static bool g0_pk_run(uint8_t cmd, const uint8_t* in97, uint8_t reg, uint8_t* ou
   // lock (PIN wiped) or another window cannot land between them.
   bus_lock();
   bool ok = false;
-  if (win_enter()) { ok = g0_pk_run_inner(cmd, in97, reg, out, outLen); win_leave(); }
+  if (win_enter()) {
+    ok = g0_pk_run_inner(cmd, in97, reg, out, outLen);
+    if (ok && outLen > 5 && out[5] == 0xE3 && s_pinAgain && s_pinAgain()) ok = g0_pk_run_inner(cmd, in97, reg, out, outLen);   // 11it
+    win_leave();
+  }
   else Serial.println("[G0] pk: passkey window did not open");
   bus_unlock();
   return ok;
@@ -1902,7 +1913,13 @@ bool g0_vault(uint8_t op, const uint8_t* data, size_t n, uint8_t* out, size_t* o
     if (outN) *outN = 0;
     bus_lock();   // review (H1): ARM, op and burn as one locked section
     bool r = false;
-    if (win_enter()) { r = g0_vault_inner(op, data, n, out, outN, res, left); win_leave(); }
+    uint8_t rs = 0xFF;   // 11it: the result is needed here whether or not the caller wants it
+    if (win_enter()) {
+      r = g0_vault_inner(op, data, n, out, outN, &rs, left);
+      if (r && rs == 0xE3 && s_pinAgain && s_pinAgain()) { if (outN) *outN = 0; r = g0_vault_inner(op, data, n, out, outN, &rs, left); }
+      if (res) *res = rs;
+      win_leave();
+    }
     else Serial.println("[G0] vault: passkey window did not open");
     bus_unlock();
     return r;
