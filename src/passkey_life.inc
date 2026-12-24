@@ -1929,10 +1929,10 @@ static bool pwFillOptions(int i, const favilla::RkLabel& L, uint32_t& lp){
 #endif  // FAVILLA_BLE_KBD
 // A browser asked from a change-password page: the saved login for that site
 // (and username, when the page showed one). 1 typed, 2 not, 3 none saved.
-static int pwChangeFor(const char* site, const char* user, uint32_t& lp, bool quietNone = false){   // quietNone (11eq): no page when none, the caller makes a new one
+static int pwChangeFor(const char* site, const char* user, uint32_t& lp, bool quietNone = false){   // quietNone (11eq): the page may be a reset or a sign-up: 3 with no page = the caller makes a new one
   const int n = favilla::rk_pw_count();
   int* hit = (int*)heap_caps_calloc(n > 0 ? n : 1, sizeof(int), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-  const char** names = (const char**)heap_caps_calloc(n > 0 ? n : 1, sizeof(char*), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  const char** names = (const char**)heap_caps_calloc((n > 0 ? n : 1) + 1, sizeof(char*), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);   // + 1: NEW ACCOUNT (11ir)
   char (*users)[48] = (char (*)[48])heap_caps_calloc(n > 0 ? n : 1, 48, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   struct F3 { void* a; void* b; void* c; size_t cn; ~F3(){ free(a); free(b); if(c){ mbedtls_platform_zeroize(c, cn); free(c); } } } f3{hit, names, users, (size_t)(n > 0 ? n : 1) * 48};
   if(!hit || !names || !users){ pkPageMsg("CHANGE PASSWORD", "Out of memory.", nullptr); pwWaitBack(lp); return 2; }
@@ -1956,7 +1956,18 @@ static int pwChangeFor(const char* site, const char* user, uint32_t& lp, bool qu
   if(nh == 0 && quietNone) return 3;
   if(nh == 0){ pkPageMsg("CHANGE PASSWORD", "No saved login to change.", "This KEY has no login for this site. Save one with NEW ACCOUNT."); pwWaitBack(lp); return 3; }
   int pick = 0;
-  if(nh > 1){ pick = pwRowsPick("WHICH LOGIN", names, nh, -1, 0, lp); if(pick < 0) return 2; }
+  if(quietNone){
+    // 11ir (24 Dec 2026, the owner, signing up for a second Google account): boxes for a
+    // new password and no username are a reset page or the last page of a sign-up, and
+    // nothing on the page says which. 11eq took it for a reset and offered to change the
+    // one saved login: one hold of ENTER from losing the wrong password. So the KEY asks.
+    for(int k = nh; k > 0; k--) names[k] = names[k - 1];
+    names[0] = "NEW ACCOUNT";
+    pick = pwRowsPick("PASSWORD FOR", names, nh + 1, -1, 0, lp);
+    if(pick < 0) return 2;
+    if(pick == 0) return 3;   // the caller makes a new one
+    pick--;
+  } else if(nh > 1){ pick = pwRowsPick("WHICH LOGIN", names, nh, -1, 0, lp); if(pick < 0) return 2; }
   favilla::RkLabel L; int r; { g0_window_batch_begin(); r = favilla::rk_pw_label(hit[pick], &L); g0_window_batch_end(); }
   if(r){ pkPageMsg("CHANGE PASSWORD", "This entry cannot be read.", pwOpenErr(r)); pwWaitBack(lp); return 2; }
   const uint32_t t0 = g_pwTypedCount;
@@ -3824,6 +3835,7 @@ static bool chanUiRun(uint32_t& lp){
       // 11eq (25 Nov 2026): a reset page (new and confirm boxes, no username, no
       // current password) on a site the KEY has a login for: change that login.
       // It types only the new one. No saved login: a new one, as before.
+      // 11ir: it can be a sign-up too, so pwChangeFor asks: NEW ACCOUNT, or which login.
       st = rr == 1 ? chan::S_TYPED : chan::S_CANCELLED;
     } else {
       pwNew(lp, site, user[0] ? user : nullptr);

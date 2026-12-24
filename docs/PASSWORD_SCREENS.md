@@ -155,6 +155,11 @@ list on the KEY.
   name like current, old, existing) and a new one; three password boxes count
   as current, new, confirm.
 - A page with one plain password box is still a sign-in page.
+- **New-password boxes with no username and no current password** can be a reset
+  page or the last page of a sign-up (Google asks for the address first). From
+  11ir, when the KEY has a login for the site, it asks first: PASSWORD FOR, then
+  NEW ACCOUNT or one of the saved logins. With no saved login it goes straight
+  to NEW ACCOUNT, where USERNAME has to be picked.
 - On those pages there is no automatic sign-in ask. The Favilla button in the
   box sends NEW_LOGIN with a form byte, and puts the cursor in the first box.
 - The form byte rides at the end of the NEW_LOGIN body
