@@ -968,10 +968,12 @@ static void onPacket(const uint8_t* p) {
 // comes back on its normal flashing port (the COM number the bench build uses).
 // Arduino's own OTG reboot is switched off (enableReboot(false)); esptool's
 // reset pattern is caught here instead and routed the same way.
+extern "C" bool tud_connect(void);   // TinyUSB (usbd.c)
 static volatile bool g_toLoader = false;
 static void restartToUsjLoader() {
   Serial.println("[FIDO] rebooting into the ROM loader on the USB-Serial/JTAG port - flash from the Forge on the KEY's normal flashing port");
   Serial.flush(); delay(150);
+  tud_connect(); delay(5);                       // 11is: if the data line was off (nothing plugged in), its pull-downs come off the pins the loader is about to use
 #ifdef FIDO_HAVE_PERSIST_CLEAR
   chip_usb_set_persist_flags(0);                 // no OTG persistence: the ROM must not pick OTG
 #endif

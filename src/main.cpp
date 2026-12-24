@@ -107,9 +107,10 @@ static void runPasskeysNostr();  // 2 Nov 2026 (2b): the same entry in the NOSTR
 #include "icon_data.h"
 #include "esp_app_desc.h"
 #ifndef FAVILLA_BENCH_DROP
-#define FAVILLA_BENCH_DROP "11ir"   // the bench drop name, printed at boot ([BUILD] line)
+#define FAVILLA_BENCH_DROP "11is"   // the bench drop name, printed at boot ([BUILD] line)
 const char g_fwDrop[] = FAVILLA_BENCH_DROP;   // 8y: for ble_kbd.h (included earlier)
 #endif
+#include "usb_cable.h"   // 11is (issue #154)
 #include "vchan_hid.h"   // 4 Nov 2026 (Vault phase 5 stage 2 PROBE): the Favilla channel for the extension (WebHID); envs favilla_key_fido_vchan and favilla_key_fido_pmv
 // 11u (11 Nov 2026): where the console's typed lines come from. On a channel
 // build (no USB serial port) the bench console arrives over the channel
@@ -167,6 +168,7 @@ void pwrWifiSave(); // enable WiFi modem sleep (~60mA saving when idle)
 void pmInit();         // configure automatic light sleep (Stage 2)
 void pmBacklightTick(); // PM build: no light sleep while the backlight is on
 void pmUsbSerialTick();
+void usbCableTick();   // 11is: the USB pull-up follows the cable (usb_cable.h)
 void pmCensusPrint();   // 9w: the power census report
 extern volatile bool g_wakeRepaint;   // 11cf: a dark-to-lit wake asks for one footer repaint
 // 11j (9 Nov 2026 bench): twice today the main I2C bus died with everything on
@@ -8787,6 +8789,7 @@ void dispPairAddHome(bool paired){
 inline void pumpInputs(){
   btn1.poll(); btn2.poll();
   esp_task_wdt_reset();
+  usbCableTick();   // 11is: screens that never return to loop()
   if(wsStarted){ webSocket.loop(); webSocket2.loop(); nip46ReplyPump(); }
 }
 
@@ -30445,6 +30448,39 @@ static bool usbHostAttached(){
   // "host gone" for one pass and let a nap drop the USB console.
   return (millis() - lastChangeMs) < 300;
 }
+// 11is (24 Dec 2026, issue #154): the USB pull-up is on only when a cable is there
+// (usb_cable.h says why and how it is judged). Called wherever the KEY polls:
+// the light-sleep tick (which also keeps the gauge read) and pumpInputs().
+static bool g_usbPullUp = true;            // what the USB controller was last told
+static volatile bool g_usbOwnerOff = false;   // BITCOIN > USB data Off: stays off whatever is plugged in
+void usbCableTick(){
+#if defined(FAVILLA_FIDO_PROBE) && defined(FAVILLA_BOARD_V4)
+  static portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED; static bool busy = false;
+  static usbcable::Cable c; static uint32_t lastTick = 0, lastFn = 0xFFFFFFFF;
+  const uint32_t now = millis();
+  if(now - lastTick < 20) return;
+  portENTER_CRITICAL(&mux); const bool mine = !busy; busy = true; portEXIT_CRITICAL(&mux);
+  if(!mine) return;
+  lastTick = now;
+  if(!g_usbOwnerOff){
+    usbcable::In in;
+    in.now = now;
+    const uint32_t fn = (REG_READ(0x60080808) >> 8) & 0x3FFF;   // USB_DWC dsts_reg.soffn, as in usbHostAttached
+    in.frames = lastFn != 0xFFFFFFFF && fn != lastFn; lastFn = fn;
+    in.gauge = ina.ok; in.amps = battAmps; in.lit = !dimActive;
+    in.ampsAge = lastBattRead ? now - lastBattRead : 0xFFFFFFFF;
+    const usbcable::Out o = c.step(in);
+    if(o.readNow) lastBattRead = 0;   // the next battRead() reads at once
+    if(o.pullUp != g_usbPullUp){
+      g_usbPullUp = o.pullUp;
+      if(o.pullUp) tud_connect(); else tud_disconnect();
+      lastFn = 0xFFFFFFFF;
+      static uint32_t said = 0; if(now - said > 60000UL || !said){ said = now; LOG_BOOT("[USB] data line %s (%.0f mA from the battery)\n", o.pullUp ? "on" : "off, nothing plugged in", battAmps * 1000.0f); }
+    }
+  }
+  busy = false;
+#endif
+}
 static void pmCensusStart(); static void pmCensusEnd(); static void pmCensusTick(bool usbHost); void pmCensusPrint();   // 9w (below)
 bool g_usbHold = false;   // 11cj: the USB / boot-grace light-sleep hold is up
 char g_usbHoldWhy[4] = "";   // 11cl: h = a host on the bus, p = charge current, b = first 60 s
@@ -30471,6 +30507,12 @@ void pmUsbSerialTick(){
   static bool& held = g_usbHold;   // 11cj: shown as "u" on the Battery page's Sleep row
   bool attached = usbHostAttached();
   bool usbPower = batteryCharging();
+  usbCableTick();   // 11is
+#if defined(FAVILLA_FIDO_PROBE) && defined(FAVILLA_BOARD_V4)
+  // 11is: while the KEY shows itself on USB it must be awake to answer (USB loses
+  // its clock in light sleep); on battery in the dark the data line is off.
+  if(g_usbPullUp && !g_usbOwnerOff && ina.ok) usbPower = true;
+#endif
   bool bootGrace = millis() < 60000UL;
   bool want = attached || usbPower || bootGrace;
   { int k = 0; if(attached) g_usbHoldWhy[k++] = 'h'; if(usbPower) g_usbHoldWhy[k++] = 'p'; if(bootGrace) g_usbHoldWhy[k++] = 'b'; g_usbHoldWhy[k] = 0; }
@@ -31209,6 +31251,7 @@ static bool btcUsbSwitchable(){
 }
 static void btcUsbApply(bool on){
 #ifdef FAVILLA_FIDO_PROBE
+  g_usbOwnerOff = !on; g_usbPullUp = on;   // 11is: usbCableTick keeps its hands off while the owner has it off
   const bool ok = on ? tud_connect() : tud_disconnect();
   LOG_BOOT("[BTC] USB data %s in the BITCOIN door (%s)\n", on ? "on" : "off: charging only", ok ? "done" : "NOT SUPPORTED");
 #else
