@@ -1,8 +1,8 @@
 """The strong option end to end (docs/PQSB_SPLIT.md 13): a vault the KEY opens only for a payment it approved first.
 
 Everything on the KEY's side is the firmware's own code on the host: the ESP32's check of the payment
-(src/pqv_req.h, through req_v2), the G0's command layer with its record page (g0/src/pqv_glue.inc ops 3, 4, 5,
-through host_pqv_glue) and the lock (g0/src/pqv.c). The phone's side is phone.py. Bitcoin Core's consensus library
+(src/pqv_req.h, through req_v2), the G0's command layer with its record page (g0/parked/pqv_glue.inc ops 3, 4, 5,
+through host_pqv_glue) and the lock (g0/parked/pqv.c). The phone's side is phone.py. Bitcoin Core's consensus library
 accepts the spend.
 
   python3 keyfirst_test.py HOST_PQV VERIFIER GLUE REQ_V2

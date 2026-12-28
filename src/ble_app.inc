@@ -1331,6 +1331,7 @@ static bool fillTx(uint8_t status, const char* user, const char* pass){
   return ok;
 }
 static int count(){ return g_count; }
+static int known(){ lock(); hooks(); load(); unlock(); return g_count; }   // 27 Dec 2026: also right in a life where Bluetooth is off (init never ran)
 
 // ---- item 4: LIST (issue #3) --------------------------------------------------------
 // Answer R_LIST 0xB6 (encrypted): [0x00][total hi][total lo][count] entries [more],

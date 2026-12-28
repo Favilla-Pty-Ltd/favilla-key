@@ -1,7 +1,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // entropy_overlay.h — the XOR overlay seed ceremony  (Favilla KEY)
 //
-// Settings > Device > Overlay seed.
+// Settings > Device > Advanced > Overlay seed.
 //
 // Two live 16x16 grids. The user watches the SE051 and freezes it; watches the
 // camera (covering the lens to prove it is really being read) and freezes it;

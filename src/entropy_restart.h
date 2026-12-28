@@ -1,7 +1,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // entropy_restart.h — camera datasets for NIST SP 800-90B   (Favilla KEY)  [TEST ONLY]
 //
-// Settings > Device > Restart cap.  Streams over USB serial for the laptop.
+// Settings > Device > Advanced > Restart cap.  Streams over USB serial for the laptop.
 //
 // Three datasets, in the order they should be run:
 //

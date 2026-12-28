@@ -18,10 +18,10 @@
 #include <esp_task_wdt.h>   // 24 Sep 2026: WIPEALL + gated WIPEKEYS back to back exceed the 5 s loopTask watchdog
 #include <esp_random.h>
 #include <esp_heap_caps.h>   // 28 Oct 2026: Emberwill bench buffers in PSRAM     // 27 Oct 2026: esp_fill_random, XOR'd with the SE051 TRNG for the anti-exfil t
-#include "secp256k1.h"      // 27 Oct 2026: field / point primitives for the host-side anti-exfil check
-#include "antiexfil_host.h" // 27 Oct 2026: ae_host_commit / ae_host_check / schnorr_verify / ecdsa_verify_rs
+#include "nip_crypto.h"      // tagged_hash, and the ECDH hook
+#include "antiexfil_host.h" // 27 Oct 2026: ae_host_commit / ae_host_check
 
-// Definition of the hook declared in secp256k1.h. Installed by g0_init() so
+// Definition of the hook declared in nip_crypto.h. Installed by g0_init() so
 // every NIP-04/44 ECDH routes to the isolated signer. Left null until then,
 // which makes those paths fail closed rather than silently using RAM ECDH.
 bool (*g_nostr_ecdh_hook)(const uint8_t peer_xonly32[32], uint8_t shared[32]) = nullptr;
@@ -722,7 +722,7 @@ bool g0_schnorr_sign(const uint8_t msg32[32], uint8_t sig_out[G0_SIG_LEN]) {
     return false;
   }
   tChk = millis() - t0; t0 = millis();
-  if (!schnorr_verify(s_pubkey, msg32, out)) {
+  if (!curve_schnorr_verify(s_pubkey, msg32, out)) {
     ae_fault("Nostr: BIP-340 verify failed against the identity pubkey");
     mbedtls_platform_zeroize(out, 64); mbedtls_platform_zeroize(t, 32);
     return false;
@@ -741,17 +741,8 @@ bool g0_schnorr_sign(const uint8_t msg32[32], uint8_t sig_out[G0_SIG_LEN]) {
 }
 
 // Phase 3 curve helpers for vault_backup.cpp (see vault_backup.h).
-bool vbh_xonly_pub(const uint8_t k[32], uint8_t x32[32]) {
-  uint8_t a = 0; for (int i = 0; i < 32; i++) a |= k[i];
-  if (!a || !sc_b32_lt_n(k)) return false;
-  sc s; sc_from_b32(&s, k);
-  JPt Pj; pt_mul_base(&Pj, &s);
-  Pt P; jpt_to_affine(&P, &Pj); fe_norm(&P.x);
-  fe_to_b32(x32, &P.x);
-  mbedtls_platform_zeroize(&s, sizeof s);
-  return true;
-}
-bool vbh_schnorr_verify(const uint8_t pub32[32], const uint8_t msg32[32], const uint8_t sig64[64]) { return schnorr_verify(pub32, msg32, sig64); }
+bool vbh_xonly_pub(const uint8_t k[32], uint8_t x32[32]) { return curve_xonly_pub(k, x32); }
+bool vbh_schnorr_verify(const uint8_t pub32[32], const uint8_t msg32[32], const uint8_t sig64[64]) { return curve_schnorr_verify(pub32, msg32, sig64); }
 
 bool g0_session_test() {
   if (!s_present) { Serial.println("[G0] session test: signer not present"); return false; }
@@ -1518,7 +1509,7 @@ bool g0_btc_sign(const uint8_t blob[G0_SEED_IN_LEN], const uint8_t req[G0_BTC_RE
     ae_fault("Bitcoin: x(R0 + H(R0||t)G) != r");
     mbedtls_platform_zeroize(d, sizeof(d)); mbedtls_platform_zeroize(t, 32); return false;
   }
-  if (!ecdsa_verify_rs(pub33, sighash, r, sgn)) {
+  if (!curve_ecdsa_verify(pub33, sighash, r, sgn)) {
     ae_fault("Bitcoin: ECDSA verify failed against the leaf pubkey");
     mbedtls_platform_zeroize(d, sizeof(d)); mbedtls_platform_zeroize(t, 32); return false;
   }
@@ -1652,7 +1643,7 @@ bool g0_msg_sign(const uint8_t blob[G0_SEED_IN_LEN], uint8_t kind,
     ae_fault("Message: x(R0 + H(R0||t)G) != r");
     mbedtls_platform_zeroize(d, sizeof(d)); mbedtls_platform_zeroize(t, 32); return false;
   }
-  if (!ecdsa_verify_rs(pub33, digest, d + 42, d + 74)) {
+  if (!curve_ecdsa_verify(pub33, digest, d + 42, d + 74)) {
     ae_fault("Message: ECDSA verify failed against the leaf pubkey");
     mbedtls_platform_zeroize(d, sizeof(d)); mbedtls_platform_zeroize(t, 32); return false;
   }
@@ -2016,7 +2007,7 @@ bool g0_vault_sign(const uint8_t msg32[32], const uint8_t pub32[32], uint8_t sig
     return false;
   }
   // A wrong stored public key is not a G0 fault (no latch): refuse and say so.
-  if (!schnorr_verify(pub32, msg32, out)) {
+  if (!curve_schnorr_verify(pub32, msg32, out)) {
     Serial.println("[G0] vault sign: the signature does not verify against the stored publishing key - not published");
     mbedtls_platform_zeroize(out, 64); mbedtls_platform_zeroize(t, 32);
     return false;
@@ -2490,7 +2481,7 @@ bool g0_em_pulse(char* json_out, size_t cap, uint8_t id_out[32], uint8_t sig_out
   mbedtls_sha256(ser, sl, id, 0);
 #ifndef FAVILLA_BENCH_ANTIEXFIL_SKIP
   if (!ae_host_check(AE_KIND_SCHNORR, r0, t, sig)) { mbedtls_platform_zeroize(t, 32); ae_fault("Pulse: x(R0 + H(R0||t)G) != R"); return false; }
-  if (!schnorr_verify(s_pubkey, id, sig)) { mbedtls_platform_zeroize(t, 32); ae_fault("Pulse: BIP-340 verify failed"); return false; }
+  if (!curve_schnorr_verify(s_pubkey, id, sig)) { mbedtls_platform_zeroize(t, 32); ae_fault("Pulse: BIP-340 verify failed"); return false; }
 #endif
   mbedtls_platform_zeroize(t, 32);
   Serial.printf("[EMB] pulse built + signed in %lu ms, relation + BIP-340 ok\n", (unsigned long)(millis() - t0));

@@ -4,7 +4,7 @@
 //
 // Takes a parsed PSBT (psbt.h), verifies each input that claims to be
 // ours, computes the BIP-143 sighash (bip143.h), signs with ECDSA
-// (secp256k1_ecdsa.h), and emits a compact array of partial signatures
+// (on the signer), and emits a compact array of partial signatures
 // for the PWA to combine with the original PSBT.
 //
 // Verification before signing — this is the entire reason a hardware
@@ -29,7 +29,7 @@
 #include "psbt.h"
 #include "fav_wipe.h"
 #include "bip143.h"
-#include "secp256k1_ecdsa.h"
+#include "curve.h"
 #include "bip84.h"
 #include "hash160.h"
 
@@ -348,16 +348,10 @@ static bool psbt_verify_input_ownership(const psbt_input_t *in,
                                      change, index, priv)) {
     return false;
   }
-  // Compressed pubkey from priv. We don't have a "pub from priv" helper
-  // in secp256k1.h directly, but pt_mul_base does k*G — same operation.
-  sc d;  sc_from_b32(&d, priv);  sc_reduce_once(&d);
-  fav_wipe(priv, 32);
-  JPt P_j;  pt_mul_base(&P_j, &d);
-  Pt P;     jpt_to_affine(&P, &P_j);
-  fe_norm(&P.x);  fe_norm(&P.y);
   uint8_t derived_pubkey[33];
-  derived_pubkey[0] = fe_is_odd(&P.y) ? 0x03 : 0x02;
-  fe_to_b32(derived_pubkey + 1, &P.x);
+  const bool pubOk = curve_pub33(priv, derived_pubkey);
+  fav_wipe(priv, 32);
+  if (!pubOk) return false;
 
   if (memcmp(derived_pubkey, in->bip32.pubkey, 33) != 0) return false;
 

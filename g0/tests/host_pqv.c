@@ -1,4 +1,4 @@
-/* host_pqv.c: src/pqv.c on the host. Run from g0/ through tests/run_pqv.sh.
+/* host_pqv.c: parked/pqv.c on the host. Run from g0/ through tests/run_pqv.sh.
  *
  *   host_pqv selftest
  *   host_pqv export SEEDHEX INDEX LEVEL OUT              the public lock (FVPL)

@@ -116,7 +116,7 @@ int main(void) {
     /* door_permits table */
     struct { uint8_t c; int want[4]; const char *n; } T[] = {
         { G0_CMD_SIGN_INIT,   {1,1,0,0}, "SIGN_INIT"   }, { G0_CMD_ECDH,        {1,1,0,0}, "ECDH" },
-        { G0_CMD_PUBKEY,      {1,1,0,0}, "PUBKEY"      }, { G0_CMD_CACHEKEY,    {1,1,0,0}, "CACHEKEY" },
+        { G0_CMD_PUBKEY,      {1,1,0,0}, "PUBKEY"      },
         { G0_CMD_PROVISION,   {1,1,0,0}, "PROVISION"   }, { G0_CMD_SESSIONTEST, {1,1,0,0}, "SESSIONTEST" },
         { G0_CMD_MODEBTC,     {0,0,1,0}, "MODEBTC"     }, { G0_CMD_DOORKEYS,    {0,0,1,0}, "DOORKEYS" },
         { G0_CMD_BTCSIGN_INIT,{0,0,1,0}, "BTCSIGN_INIT"}, { G0_CMD_MSGSIGN_INIT,{0,0,1,0}, "MSGSIGN_INIT" },

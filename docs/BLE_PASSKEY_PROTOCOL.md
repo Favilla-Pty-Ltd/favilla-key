@@ -127,7 +127,14 @@ could send a FILL or CTAP request and read the answer.
 `8F1A0003` and `8F1A0010` (and the `0xFFFD` control point) fail with ATT error
 `0x8F` ("an app is paired, use the app channel"). Until an app is paired the raw
 paths work as before, so app 1.2.0 keeps working until the owner pairs.
-**Settings > Bluetooth > Forget phones** forgets the paired apps as well.
+**Settings > Phones > Forget phones** forgets the paired apps as well.
+
+Where the owner finds it (11iu, 27 Dec 2026), the same path in VAULT and in NOSTR over Bluetooth:
+**Settings > Phones > Pair a phone**. From 11iv (29 Dec 2026) the NOSTR page opens the same page from its first row, Phone. While no app is paired it is also the first row of the VAULT
+menu, and in NOSTR over Bluetooth the KEY asks "Pair now?" after the PIN until an app is paired or
+the owner says Not now (NVS `sys/pairno`, cleared with the wallet). If Bluetooth is off, the VAULT
+row offers to turn it on and restarts; pairing opens by itself after the PIN (`sys/pairnext` 2).
+None of this changes the bytes. Before 11iu: Settings > Bluetooth in VAULT, Settings > Network in NOSTR.
 
 ### Bytes on the air
 
@@ -392,7 +399,7 @@ on the app channel. Relays, media, NIP-05 and zaps use the phone's internet.
 ### The life
 
 - One NOSTR door (9p, 8 Nov 2026; until 9o Select Mode had a separate
-  NOSTR BT door). **Settings > Network > Change mode** offers **Bluetooth**
+  NOSTR BT door). **Settings > Network > Change mode** (Settings > Phones > Change mode while in Bluetooth) offers **Bluetooth**
   after Auto, Network, Hotspot and Offline, when the KEY's Bluetooth setting
   is not Off. Choosing it restarts the KEY into the NOSTR Bluetooth life; any
   Wi-Fi mode chosen there restarts it back. The choice lasts (NVS `sys/nbt`)
@@ -404,8 +411,7 @@ on the app channel. Relays, media, NIP-05 and zaps use the phone's internet.
 - Bluetooth: the Favilla service `8F1A0001` is advertised for the whole life,
   with no keyboard service. The same bond and the same app pairing (NVS
   `vapp`) as the PASSKEY life: a phone and app paired once work in both.
-  Pair from **Settings > Network > Pair a phone** in this life, or from
-  PAIR A PHONE in the PASSKEY life.
+  Pair from **Settings > Phones > Pair a phone** in either life.
 - HELLO `0x30` answers life `0x03` (`L_NOSTR`), before and after the PIN.
 - In this life only pairing, HELLO, TIME, API, NIP46, NIP46_POLL,
   BUNKER_INFO, NUDGE_SET, the vault requests and CIPHER_DAY (11bt) are served. FILL, CTAP,

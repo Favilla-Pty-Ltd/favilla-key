@@ -27,7 +27,11 @@
 #  endif
 #else
 /* Group size 4 or 5 appears optimal. */
-#  define ECMULT_CONST_GROUP_SIZE 5
+/* FAVILLA (25 Dec 2026): may be set from outside. The main chip uses 3, for its small task stacks;
+ * the signer keeps 5. The library has the constants for both. */
+#  ifndef ECMULT_CONST_GROUP_SIZE
+#    define ECMULT_CONST_GROUP_SIZE 5
+#  endif
 #endif
 
 #define ECMULT_CONST_TABLE_SIZE (1L << (ECMULT_CONST_GROUP_SIZE - 1))

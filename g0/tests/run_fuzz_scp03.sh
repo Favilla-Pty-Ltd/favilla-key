@@ -1,6 +1,7 @@
 #!/bin/bash
 # libFuzzer + ASan + UBSan over lib/scp03 response handling and the MODE_PCR TLV walk.
 #   ./run_fuzz_scp03.sh [seconds]   (default 120)
+set -o pipefail
 cd "$(dirname "$0")"
 SECS=${1:-120}
 mkdir -p /tmp/fz_scp03 corpus_scp03

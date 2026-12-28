@@ -1,4 +1,4 @@
-/* sim.c: the KEY's vault code (g0/src/pqv.c) built for a browser, for the KEY simulator page
+/* sim.c: the KEY's vault code (g0/parked/pqv.c) built for a browser, for the KEY simulator page
  * (harness/pqsb_split/web). A TEST for throwaway amounts: a browser is not a signer. No libc: the few
  * functions the code needs are below. Build: sim/build.sh. */
 #include <stdint.h>
@@ -65,7 +65,7 @@ int EXPORT(sim_spend)(uint32_t index, uint32_t level, uint32_t n, uint32_t revea
     return (int)(p - io);
 }
 
-/* APPROVE, as the G0's op 3 (g0/src/pqv_glue.inc do_pqv_approve) without the record, which the caller keeps:
+/* APPROVE, as the G0's op 3 (g0/parked/pqv_glue.inc do_pqv_approve) without the record, which the caller keeps:
  * io[0..n) = program 32 | prev txid 32 | vout u32 | amount u64 | value u64 | spk_len | spk | change | [amount u64 [| spk_len | spk]].
  * io gets: approval hash 32 | nonce 32 | [the next strong vault's FVPL]; its length, or a negative pqv code. */
 int EXPORT(sim_approve)(uint32_t index, uint32_t level, uint32_t n) {

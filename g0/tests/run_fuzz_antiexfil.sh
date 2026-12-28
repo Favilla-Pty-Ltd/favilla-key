@@ -1,11 +1,11 @@
 #!/bin/bash
 # libFuzzer + ASan + UBSan over the anti-exfil INIT/FINISH state machine (real handlers).
 #   bash tests/run_fuzz_antiexfil.sh [seconds]   (default 120). Run from the project root.
-set -e
+set -eo pipefail
 SECS=${1:-120}
 python3 - <<'PY'
 import re
-src=open("src/main.c").read()
+import sys; sys.path.insert(0,"tests"); from signer_src import read; src=read()
 def span(a,b): i=src.index(a); j=src.index(b,i); return src[i:j]
 defs="\n".join(l for l in src.splitlines() if re.match(r'#define (G0_CMD_|G0_REG_|AE_IN_LEN|AE_TIMEOUT_MS|BTCSIGN_VER|MSGSIGN_VER_AE|BTC_OUT_LEN|KG0_LEN)', l))
 open("/tmp/extracted_ae_defs.inc","w").write(defs+"\n")

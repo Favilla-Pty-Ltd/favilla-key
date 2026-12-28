@@ -2,7 +2,7 @@
 # 19 Oct 2026 (review C2): secp256k1 context blinding must not change any
 # signature. Re-randomizes the context before every BIP-340 vector and checks
 # the exact expected bytes. Run from the project root.
-set -e
+set -eo pipefail
 gcc -O1 -Ilib/secp256k1/include -Ilib/secp256k1/src -Ilib/secp256k1 -Iinclude \
   -DECMULT_WINDOW_SIZE=2 -DCOMB_BLOCKS=2 -DCOMB_TEETH=5 \
   -DENABLE_MODULE_EXTRAKEYS=1 -DENABLE_MODULE_SCHNORRSIG=1 -DENABLE_MODULE_ECDH=1 -DENABLE_MODULE_RECOVERY=1 \

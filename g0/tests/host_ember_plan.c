@@ -1,4 +1,4 @@
-/* host_ember_plan.c — the plan chain (src/ember_plan.c) against an independent
+/* host_ember_plan.c — the plan chain (parked/ember_plan.c) against an independent
  * Python/embit model of r7 + the 28 Oct decisions. 28 Oct 2026.
  * Each plan is parsed from its EMBER_SET wire bytes, validated, and every
  * transaction is built, compared byte for byte (no-witness) and by txid,

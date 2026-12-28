@@ -34,7 +34,6 @@
 #include "psbt_sign.h"        // psbt_summary_t, psbt_partial_sig_t, PSBT_CHANGE_GAP_LIMIT
 #include "bip32.h"
 #include "bip143.h"
-#include "secp256k1_ecdsa.h"
 #include "bech32.h"
 #include "base58.h"
 
@@ -158,8 +157,7 @@ static bool ms_xpub_from_string(const char *s, size_t slen, bip32_xpub *out) {
   memcpy(out->pubkey, ser + 45, 33);
   if (out->pubkey[0] != 0x02 && out->pubkey[0] != 0x03) return false;
   // Must be a real curve point — a garbage x would poison every derivation.
-  Pt p; if (!bip32_pub_decompress(out->pubkey, &p)) return false;
-  return true;
+  return curve_pub33_ok(out->pubkey);
 }
 
 static bool ms_xpub_to_string(const bip32_xpub *x, const uint8_t version[4],

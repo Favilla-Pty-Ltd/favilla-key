@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""make_anchor.py — build include/ember_anchor.h, the header-clock checkpoint
+"""make_anchor.py — build parked/ember_anchor.h, the header-clock checkpoint
 compiled into a G0 image. 28 Oct 2026.
 
 The anchor is the G0's root of trust for time: nothing before it is ever
@@ -10,7 +10,7 @@ one for every G0 image, from your own node:
   2. Let S = A - (A % 2016), the first block of A's difficulty period.
   3. Dump every header from S to A, one raw hex header per line:
        for h in range(S, A+1): bitcoin-cli getblockheader $(bitcoin-cli getblockhash h) false
-  4. python tools/make_anchor.py --start S headers.txt > include/ember_anchor.h
+  4. python tools/make_anchor.py --start S headers.txt > parked/ember_anchor.h
 
 The tool re-checks the whole range itself (links, PoW, constant nBits inside
 the period, median-time-past) so a bad dump cannot become an anchor.

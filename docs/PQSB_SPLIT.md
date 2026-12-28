@@ -127,7 +127,7 @@ scalars, list secrets and co-signature key are derived from the seed and a lock
 number (HMAC-SHA512 with a fixed label, mapped into the cells), so every lock comes
 back from the recovery words.
 
-Exactly (`pqv_derive`, `draw` in `g0/src/pqv.c`): seed = the BIP-39 seed (PBKDF2-HMAC-SHA512
+Exactly (`pqv_derive`, `draw` in `g0/parked/pqv.c`): seed = the BIP-39 seed (PBKDF2-HMAC-SHA512
 of the words and the passphrase, 64 bytes); root = HMAC-SHA512(key "Favilla PQSB lock v1",
 seed); each value = the first 32 bytes of HMAC-SHA512(root, tag 4 | lock number u32 BE | level |
 item u32 BE | counter u32 BE). The lock number and level are in every input, so each vault (and
@@ -482,7 +482,7 @@ a screen or the app; no coins.
 
 | Part | Where |
 |---|---|
-| The KEY's side: secrets from the seed, the script, the public lock, the coarse test, the spend checks, the openings | `g0/src/pqv.c`, `pqv.h` (plain C, the G0's own hashes and libsecp256k1; 6.8 KB on the Cortex-M0+, not linked yet) |
+| The KEY's side: secrets from the seed, the script, the public lock, the coarse test, the spend checks, the openings | `g0/parked/pqv.c`, `pqv.h` (plain C, the G0's own hashes and libsecp256k1; 6.8 KB on the Cortex-M0+, not linked yet) |
 | The KEY's side on a host | `g0/tests/host_pqv.c`, `g0/tests/run_pqv.sh` |
 | The phone's side (reference for the apps) | `harness/pqsb_split/phone.py` |
 | Bitcoin Core's consensus library (26.0) | `harness/pqsb_split/verify/` |
@@ -529,7 +529,7 @@ firmware repository: commit d75d8a0.
 
 | Part | Where |
 |---|---|
-| G0 command 0x2B PQV (PROBE, EXPORT, OPEN), registers 0x26 PQV_IN and 0x27 PQV_OUT (read in pages through its offset), BTC door only, seed through `get_seed()` (spend PIN, latch checked and burned) | `g0/src/pqv_glue.inc` |
+| G0 command 0x2B PQV (PROBE, EXPORT, OPEN), registers 0x26 PQV_IN and 0x27 PQV_OUT (read in pages through its offset), BTC door only, seed through `get_seed()` (spend PIN, latch checked and burned) | `g0/parked/pqv_glue.inc` |
 | Never-twice records: one 2 KB page at 0x0801D000, written before the openings leave, each the SHA-256 of the opened request and the start of its lock's program (`PQR2`); the image is capped below it (118,784 bytes; it builds at about 107.7 KB) | `pqv_glue.inc`, `key_store.c` (`ks_pqv_*`) |
 | ESP32: the deposit check (FVPS v2 to v1) | `src/pqv_req.h` |
 | The command layer on a host, with the page as NOR flash: probe, export, open, the same transaction again, another transaction refused, seed refused, a page with leftovers formatted once, a torn record, a full page refused before the seed, a failed record write | `g0/tests/host_pqv_glue.c`, run by `harness/pqsb_split/run.sh` |
@@ -607,7 +607,7 @@ only on which numbered entries were picked. So:
 - the phone, or a searching computer, runs both exactly on each hit and drops a hit that fails
   (about a third pass: their "part kept", 32.7%, already counted in the tries above);
 - the request names the three tags' entries after the positions: FVPS gains 3 bytes;
-- **the KEY repeats both** (`tag_run`, `tag_arrangements` in `g0/src/pqv.c`): the tags named must
+- **the KEY repeats both** (`tag_run`, `tag_arrangements` in `g0/parked/pqv.c`): the tags named must
   be the ones the joined numbers point at, none may be an opened entry, and the spend must leave
   exactly one arrangement. A hacked phone cannot have a weaker spend opened. Refused with
   `PQV_E_PINS`;
@@ -882,8 +882,8 @@ One recipient, one change, one nonce: the request for that is 231 of the 248 byt
 (Section 14 has what the PQSB repository itself said when it was last read.)
 
 
-- **The G0** (`g0/src/pqv.c`: `pqv_derive_kind`, `pqv_appr_hash`, `pqv_nonce`, `pqv_strong_hash`,
-  `pqv_strong_check`, `pqv_room`, `pqv_coarse_zero`; `g0/src/pqv_glue.inc`: ops 3, 4, 5 and the `PQA2`
+- **The G0** (`g0/parked/pqv.c`: `pqv_derive_kind`, `pqv_appr_hash`, `pqv_nonce`, `pqv_strong_hash`,
+  `pqv_strong_check`, `pqv_room`, `pqv_coarse_zero`; `g0/parked/pqv_glue.inc`: ops 3, 4, 5 and the `PQA2`
   records). Vault test image only (`g0_pqv`).
 - **The ESP32** (`src/multisig_ui.inc`): Quantum vault > Show a vault > lock "Strong vault (V2)";
   Quantum vault > Scan a vault code, or the door's SIGN card (11 Dec 2026: one scan, the KEY reads which code it is): FVPN opens Approve a payment and shows FVNR; FVPS version 3 opens the strong vault's spend.

@@ -1,9 +1,9 @@
 #!/bin/bash
 # 19 Oct 2026: verify-before-release + fresh aux in the G0 Nostr signer.
 # Extracts the REAL do_sign() from src/main.c. Run from the project root.
-set -e
+set -eo pipefail
 python3 - <<'PY'
-src=open("src/main.c").read()
+import sys; sys.path.insert(0,"tests"); from signer_src import read; src=read()
 i=src.index("/* 19 Oct 2026: the identity's x-only pubkey"); j=src.index("static int do_ecdh(void) {", i)
 open("/tmp/extracted_sign.inc","w").write(src[i:j])
 a=src.index("/* \u2500\u2500 anti-exfil state (27 Oct 2026)"); b=src.index("\n\n", a)

@@ -8,6 +8,7 @@ secure element.
 - `src/`: the ESP32-S3 firmware and the KEY's web page (`pwa.html`)
 - `g0/`: the isolated signer (STM32G0)
 - `extension/`: the browser extension for signing in with the KEY
+- `docs/AUDIT_GUIDE.md`: start here to review the code
 - `docs/`: protocols, including `BLE_PASSKEY_PROTOCOL.md`
 - `tools/verify_release.py`: check a signed release against your own build
 

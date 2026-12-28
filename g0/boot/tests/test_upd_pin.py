@@ -8,7 +8,7 @@ here = os.path.dirname(__file__)
 upd = open(os.path.join(here, '..', '..', 'u3', 'u3_update.inc')).read()
 i = upd.index('static int upd_pin_take('); j = upd.index('\n}\n', i) + 3
 take = upd[i:j]
-main = open(os.path.join(here, '..', '..', 'src', 'main.c')).read()
+sys.path.insert(0, os.path.join(here, '..', '..', 'tests')); from signer_src import read; main = read()
 ms = re.search(r'#define UPD_PIN_MS [^\n]*', main).group(0)
 pk = open(os.path.join(here, '..', '..', 'src', 'pk_glue.inc')).read()
 arm = re.search(r"    if \(g_sig_out\[5\] == 0 && g_hash_in\[1\] == 'U'\)[^\n]*", pk).group(0)

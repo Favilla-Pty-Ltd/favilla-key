@@ -1,0 +1,1 @@
+tiny-AES-c, https://github.com/kokke/tiny-AES-c commit 23856752fbd139da0b8ca6e471a13d5bcc99a08d. aes.c unmodified. aes.h: CBC only, 256-bit key. lib/aes128 compiles the same aes.c with a 128-bit key.

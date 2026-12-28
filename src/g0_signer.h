@@ -724,7 +724,7 @@ bool g0_uv_present();
 bool g0_vault_present();
 bool g0_vault(uint8_t op, const uint8_t* data, size_t n, uint8_t* out, size_t* outN, uint8_t* res, uint8_t* left);
 
-// ── Quantum-safe vault, TEST (6 Dec 2026, g0/src/pqv_glue.inc, docs/PQSB_SPLIT.md) ──────────
+// ── Quantum-safe vault, TEST (6 Dec 2026, g0/parked/pqv_glue.inc, docs/PQSB_SPLIT.md) ──────────
 // Only the vault TEST G0 image (env g0_pqv: the vault in, Emberwill out) answers; any other G0
 // leaves the command unaccepted and this returns false with *rc = 0xFE. op 0 PROBE (no seed,
 // payload "PQV1"), 1 EXPORT (payload = the public lock FVPL), 2 OPEN (req = the phone's FVPS,

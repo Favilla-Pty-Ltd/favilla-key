@@ -1,6 +1,6 @@
 #!/bin/bash
 # 28 Oct 2026: looped libsecp256k1 SHA-256 compression == upstream unrolled one. Run from the project root.
-set -e
+set -eo pipefail
 python3 - <<'PY'
 s=open("lib/secp256k1/src/hash_impl.h").read()
 i=s.index("#else\n/** Perform one SHA-256 transformation"); j=s.index("#endif /* FAVILLA_UNROLLED_SHA256 */")

@@ -189,11 +189,11 @@ static bool ikDeriveSk(const uint8_t qPhoneStatic[32], const uint8_t qPhoneEph[3
   if (!deviceIdentityInit()) return false;
   uint8_t ee[32], se[32], es[32];
   // ee = ECDH(dev_eph, phone_eph)
-  if (!ecdh_raw(dDevEph, qPhoneEph, ee)) return false;
+  if (!curve_ecdh_x(dDevEph, qPhoneEph, ee)) return false;
   // se = ECDH(dev_eph, phone_static)   ← authenticates the phone
-  if (!ecdh_raw(dDevEph, qPhoneStatic, se)) return false;
+  if (!curve_ecdh_x(dDevEph, qPhoneStatic, se)) return false;
   // es = ECDH(dev_static, phone_eph)   ← authenticates this device
-  if (!ecdh_ct(g_dDevice, qPhoneEph, es)) return false;   // 23 Nov 2026 (#61): long-term key, constant-time scalar multiply
+  if (!curve_ecdh_x(g_dDevice, qPhoneEph, es)) return false;
   bool ok = deriveSk(ee, se, es, pairId, sk_out);
   memset(ee,0,32); memset(se,0,32); memset(es,0,32);
   return ok;
@@ -278,7 +278,7 @@ void handleApiSession() {
     mbedtls_platform_zeroize(devEphPriv, 32);
     httpIo.send(503,"application/json","{\"error\":\"entropy_unavailable\"}"); return;
   }
-  if (!bip340_make_key(devEphPriv, devEphPub)) {
+  if (!curve_xonly_key(devEphPriv, devEphPub)) {
     httpIo.send(500,"application/json","{\"error\":\"keygen\"}"); return;
   }
   char pairId[17]; randHex(pairId, 8);

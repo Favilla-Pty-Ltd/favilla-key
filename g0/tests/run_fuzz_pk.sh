@@ -1,7 +1,7 @@
 #!/bin/bash
 # libFuzzer + ASan + UBSan over the real PKSIGN handler (G0 v16 signer, v18 hedged).
 #   MBT=<mbedtls src> bash tests/run_fuzz_pk.sh [seconds]   (default 120). Run from g0/.
-set -e
+set -eo pipefail
 SECS=${1:-120}
 MBT=${MBT:-../mbt/src}
 bash tests/run_pk_test.sh > /dev/null   # the extraction the harness includes, and the suite itself

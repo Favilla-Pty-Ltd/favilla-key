@@ -33,6 +33,13 @@ UTF-16 surrogate. No client is known to produce any of these.
   finish, about 550 ms each) plus the host's check and verify. libsecp256k1 is
   pinned at ECMULT_WINDOW_SIZE 2, COMB_BLOCKS 2, COMB_TEETH 5 to fit the 120 KB
   image (118 KB used). Faster tables are parked until after the audit.
+- Passkey signatures (P-256) are weaker in two ways than Nostr and Bitcoin ones. The
+  main chip adds nothing to the nonce, so it could not notice a signer that leaked the key
+  through its signatures. And the signer does not check the signature against the public key
+  before it leaves, so a fault during signing could release a bad one. The nonce mixes the key,
+  the message and fresh randomness, so two signatures never share one. Found again while writing
+  `AUDIT_GUIDE.md` on 25 Dec 2026. Would close them: a check before release (one P-256 verify),
+  and the two-step commands for passkeys.
 - Conversation keys (ECDH) are cached per session (11al, up to 16 peers plus
   the bunker allow list) and cleared on PIN forget, sleep, wipe and bunker
   stop. The first message to a peer still pays the signer round trip.
@@ -57,7 +64,7 @@ UTF-16 surrogate. No client is known to produce any of these.
   more room. Watch `[ALLOC] FAILED` in the log.
 
 ## Secure element
-### A KEY can be set up 63 times
+### A KEY can be set up at most 63 times
 Every new wallet, made or restored from words, goes into a fresh set of
 secure element objects (an object generation, 1 to 63, `SE_GEN_MAX` in
 `src/se_signer.h`). The old set is never deleted: from v5.1 only a PIN may
@@ -73,6 +80,14 @@ of the old set; its empty objects stay and guard nothing.
   needs a full secure element reset (DeleteAll), which also deletes the
   KEY's device identity (the attestation key and the pairing wrap key), so it
   is a factory job.
+- Room in the chip can run out first. Found on the bench, 25 Dec 2026: a KEY
+  refused its 34th setup (`6A84`, not enough memory). Wipes had left two objects
+  behind each time, the DM key and the latest-copy table (about 2 KB together).
+  They are now deleted at the wipe and before the next setup
+  (`src/se_space.inc`), and a setup that would not fit is refused before
+  anything is written ("The secure chip is full"). How many setups really fit
+  after the fix has not been measured; the log prints the free space before and
+  after each setup (`[SPACE]`).
 - Bounded by: 63 is well past normal use; a bench unit that is wiped and set
   up often is the one that can reach it.
 

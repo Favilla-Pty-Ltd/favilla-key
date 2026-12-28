@@ -64,7 +64,9 @@ static void mpu_init(void) {
     u3_mpu_region(4, 0x40000000u, 0x5FFFFFFFu, U3_MPU_ATTR_DEV,  MPU_REGION_PRIV_RW, MPU_INSTRUCTION_ACCESS_DISABLE);
     HAL_MPU_Enable(MPU_PRIVILEGED_DEFAULT);
 }
-/* The layout the regions above rest on, checked at compile time. */
+/* The layout the regions above rest on, checked at compile time. The Emberwill pages stay
+ * reserved in an image without Emberwill, so it can come back in an update (src/flash_map.h). */
+#include "flash_map.h"
 typedef char u3_layout_order[(U3_IMAGE_BASE + U3_IMAGE_CAP <= ES_STATE_B_ADDR && ES_STATE_B_ADDR < ES_STATE_A_ADDR &&
                               ES_STATE_A_ADDR < ES_PLAN_ADDR && ES_PLAN_ADDR < SS_PAGE_ADDR && SS_PAGE_ADDR < KS_PAGE_ADDR &&
                               KS_PAGE_ADDR + KS_PAGE_SIZE == 0x08100000u && KS_PAGE_SIZE == FLASH_PAGE_SIZE) ? 1 : -1];

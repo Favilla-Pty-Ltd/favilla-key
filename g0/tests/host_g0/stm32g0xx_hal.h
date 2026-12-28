@@ -188,7 +188,7 @@ static inline HAL_StatusTypeDef HAL_I2CEx_ConfigAnalogFilter(I2C_HandleTypeDef *
 static inline HAL_StatusTypeDef HAL_I2CEx_ConfigDigitalFilter(I2C_HandleTypeDef *h, uint32_t f) { (void)h; (void)f; return HAL_OK; }
 static inline HAL_StatusTypeDef HAL_I2C_EnableListen_IT(I2C_HandleTypeDef *h) { (void)h; return HAL_OK; }
 static inline HAL_StatusTypeDef HAL_I2C_Slave_Seq_Receive_IT(I2C_HandleTypeDef *h, uint8_t *p, uint16_t n, uint32_t f) { (void)h; (void)p; (void)n; (void)f; return HAL_OK; }
-static inline HAL_StatusTypeDef HAL_I2C_Slave_Seq_Transmit_IT(I2C_HandleTypeDef *h, uint8_t *p, uint16_t n, uint32_t f) { (void)h; (void)p; (void)n; (void)f; return HAL_OK; }
+static inline HAL_StatusTypeDef HAL_I2C_Slave_Seq_Transmit_IT(I2C_HandleTypeDef *h, uint8_t *p, uint16_t n, uint32_t f) { (void)h; (void)n; (void)f; extern uint8_t h_tx_byte; h_tx_byte = *p; return HAL_OK; }   /* the byte the ESP32 would read */
 static inline void HAL_I2C_EV_IRQHandler(I2C_HandleTypeDef *h) { (void)h; }
 static inline void HAL_I2C_ER_IRQHandler(I2C_HandleTypeDef *h) { (void)h; }
 #define __HAL_RCC_GPIOA_CLK_ENABLE() do {} while (0)

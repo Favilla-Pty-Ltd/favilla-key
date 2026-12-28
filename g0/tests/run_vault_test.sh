@@ -1,10 +1,10 @@
 #!/bin/bash
 # 2 Nov 2026 host test for vault records (VAULT, vault_glue.inc). Run from the project root.
-set -e
+set -eo pipefail
 MBT=${MBT:-../mbt/src}; [ -d "$MBT/include" ] || MBT=${MBT%/src}
 python3 - <<'PY'
 import re
-src=open("src/main.c").read()
+import sys; sys.path.insert(0,"tests"); from signer_src import read; src=read()
 def grab(a, b):
     i=src.index(a); return src[i:src.index(b, i)]
 cw=grab("static void commit_write(size_t n) {", "case G0_REG_HASH_IN:")
@@ -26,7 +26,7 @@ ac=grab("static void door_autocommit(uint8_t cmd) {", "\n}\n")
 assert "G0_CMD_VAULT" not in ac, "v19: VAULT never commits the NOSTR door"
 disp=grab("        switch (cmd) {\n        case G0_CMD_SIGN_INIT:", "default:               rc = -1;")
 assert "rc = do_vault();" in disp
-allsrc=src+open("src/ember_glue.inc").read()+open("src/pk_glue.inc").read()+open("src/vault_glue.inc").read()
+allsrc=src+open("parked/ember_glue.inc").read()+open("src/pk_glue.inc").read()+open("src/vault_glue.inc").read()
 for kind in ("REG","CMD"):
     ids={}
     for n,v in re.findall(r"#define (G0_%s_\w+)\s+(0x[0-9A-Fa-f]+)" % kind, allsrc): ids.setdefault(int(v,16),set()).add(n)
@@ -45,10 +45,10 @@ ml=src[src.index("door_autocommit(cmd);   /* 19 Oct")-200:src.index("door_autoco
 assert "if (cmd != G0_CMD_VAULT) secure_wipe(g_vlt_out" in ml, "VAULT_OUT wiped before any other command"
 print("PASS  wiring: commit_write (exact 514), VAULT_OUT only in SIG_READY, single-use input, wipe on RESET, NOSTR-only door + autocommit, dispatch, no id clash, RX_MAX fits")
 PY
-gcc -O1 -Wall -Wno-unused-function -Iinclude -Ilib/g0crypto -Ilib/scp03 -Ilib/tinyaes -Isrc -Itests -I/tmp -I$MBT/include \
+gcc -O1 -Wall -Wno-unused-function -Iinclude -Ilib/g0crypto -Ilib/scp03 -Ilib/tinyaes -Isrc -Iparked -Itests -I/tmp -I$MBT/include \
   tests/host_vault.c src/totp.c lib/g0crypto/sha256.c lib/tinyaes/aes.c $MBT/library/libmbedcrypto.a -o /tmp/g0_vault
 # v14: the same suite with the real vpub_glue.inc (libsecp256k1 + antiexfil.c): PUBSEAL and VSIGN_INIT
-gcc -O1 -Wall -Wno-unused-function -Wno-unused-parameter -DHOST_VPUB -Iinclude -Ilib/g0crypto -Ilib/scp03 -Ilib/tinyaes -Isrc -Itests -I/tmp -I$MBT/include \
+gcc -O1 -Wall -Wno-unused-function -Wno-unused-parameter -DHOST_VPUB -Iinclude -Ilib/g0crypto -Ilib/scp03 -Ilib/tinyaes -Isrc -Iparked -Itests -I/tmp -I$MBT/include \
   -Ilib/secp256k1/include -Ilib/secp256k1/src -Ilib/secp256k1 \
   -DECMULT_WINDOW_SIZE=2 -DCOMB_BLOCKS=2 -DCOMB_TEETH=5 -DENABLE_MODULE_EXTRAKEYS=1 -DENABLE_MODULE_SCHNORRSIG=1 -DENABLE_MODULE_ECDH=1 -DENABLE_MODULE_RECOVERY=1 -DUSE_EXTERNAL_DEFAULT_CALLBACKS=1 \
   tests/host_vault.c src/totp.c src/antiexfil.c lib/g0crypto/sha256.c lib/tinyaes/aes.c \
@@ -57,7 +57,7 @@ gcc -O1 -Wall -Wno-unused-function -Wno-unused-parameter -DHOST_VPUB -Iinclude -
 /tmp/g0_vault_vpub
 /tmp/g0_vault
 # v14: the same suite with the real vpub_glue.inc (libsecp256k1 + antiexfil.c): PUBSEAL and VSIGN_INIT
-gcc -O1 -Wall -Wno-unused-function -Wno-unused-parameter -DHOST_VPUB -Iinclude -Ilib/g0crypto -Ilib/scp03 -Ilib/tinyaes -Isrc -Itests -I/tmp -I$MBT/include \
+gcc -O1 -Wall -Wno-unused-function -Wno-unused-parameter -DHOST_VPUB -Iinclude -Ilib/g0crypto -Ilib/scp03 -Ilib/tinyaes -Isrc -Iparked -Itests -I/tmp -I$MBT/include \
   -Ilib/secp256k1/include -Ilib/secp256k1/src -Ilib/secp256k1 \
   -DECMULT_WINDOW_SIZE=2 -DCOMB_BLOCKS=2 -DCOMB_TEETH=5 -DENABLE_MODULE_EXTRAKEYS=1 -DENABLE_MODULE_SCHNORRSIG=1 -DENABLE_MODULE_ECDH=1 -DENABLE_MODULE_RECOVERY=1 -DUSE_EXTERNAL_DEFAULT_CALLBACKS=1 \
   tests/host_vault.c src/totp.c src/antiexfil.c lib/g0crypto/sha256.c lib/tinyaes/aes.c \

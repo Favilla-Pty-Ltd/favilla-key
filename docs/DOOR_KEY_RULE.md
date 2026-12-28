@@ -161,7 +161,7 @@ power-on loaded; a level written now takes hold at the next power-on.
   v19 shows "Set up again" in red.
 - **ESP32, `main.cpp`:** onboarding keeps 64 bytes and makes K_PK only, with a
   v19 G0; the NOSTR life writes VPUB from "vseal" once per unlock (or on the
-  first backup); NOSTR Settings > Device > Passkeys offers the backup and says
+  first backup); NOSTR Settings > Device > Advanced > Passkeys offers the backup and says
   where the passkeys are; the rollback guard (status 19); the readout lock in
   the boot log, "DEV UNIT: G0 UNLOCKED" in red on the boot screen and as the
   header of Settings > Device.

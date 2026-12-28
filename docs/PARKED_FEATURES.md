@@ -15,6 +15,7 @@ here is deleted: the code stays in the tree behind a switch. Parked on 23 Dec
 |---|---|---|
 | KEY, ESP32 | `platformio.ini`, `[common] parked_features`: `-DFAVILLA_NO_EMBERWILL` and `-DFAVILLA_NO_QVAULT` | both set, in every build, bench and release |
 | KEY, signer (G0) | which image is flashed: `g0` has Emberwill, `g0_pqv` has the quantum vault. No image has both | unchanged by 11io |
+| KEY, signer (U375, next board) | `g0/u3/Makefile`: `EMBER=1` puts Emberwill in; the quantum vault is not ported | neither is in the image (issue #160) |
 | iPhone app | one switch, `Parked.quantumVault` (issue #149) | asked for, see the issue |
 | Android app | nothing to switch, it never had either | |
 
@@ -22,7 +23,7 @@ here is deleted: the code stays in the tree behind a switch. Parked on 23 Dec
 
 **Emberwill** (`FAVILLA_EMBERWILL` in `src/g0_signer.h`)
 - BITCOIN door: the fourth card, EMBERWILL
-- Settings > Device > Emberwill
+- Settings > Device > Advanced > Emberwill
 - the status line at the bottom of the screen, and the loop that follows a plan
 - code: `src/ember_mvp.inc`, `src/ember_bench.inc`, the last part of `src/g0_signer.cpp`
 
@@ -48,7 +49,7 @@ here is deleted: the code stays in the tree behind a switch. Parked on 23 Dec
    EMBERWILL or Quantum vault should be in `firmware.elf` again.
 4. iPhone app, quantum vault only: turn its switch on.
 5. Test on a KEY:
-   - Emberwill: the card opens, Settings > Device shows the status, a plan made
+   - Emberwill: the card opens, Settings > Device > Advanced shows the status, a plan made
      with `g0_fuse` (the short bench timings) runs to its end.
    - Quantum vault: show a vault, compare the address with the app, deposit a
      small amount, spend it, and see a second spend refused.

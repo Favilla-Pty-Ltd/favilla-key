@@ -1,6 +1,6 @@
 /* host_ember_e2e.c — Emberwill end to end on the host. 28 Oct 2026.
  *
- * The real command core (src/ember.c over every ember module, btc.c,
+ * The real command core (parked/ember.c over every ember module, btc.c,
  * antiexfil.c and libsecp256k1) driven by a stand-in ESP32 on a simulated
  * chain (easy test target, no retarget; the mainnet rules are proven in
  * host_ember_hdr):

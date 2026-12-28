@@ -1,7 +1,7 @@
 #!/bin/bash
 # libFuzzer + ASan + UBSan over the real VAULT handler, TOTP (v17) included.
 #   MBT=<mbedtls src> bash tests/run_fuzz_vault.sh [seconds]   (default 120). Run from g0/.
-set -e
+set -eo pipefail
 SECS=${1:-120}
 MBT=${MBT:-../mbt/src}
 bash tests/run_vault_test.sh > /dev/null   # the extraction the harness includes (/tmp/extracted_pk.inc), and the suite itself

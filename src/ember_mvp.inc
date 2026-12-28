@@ -457,7 +457,7 @@ static void emwTick() {
 
 // =============================================================================
 // Screens (28 Oct 2026, from the Emberwill mockup canvas)
-//   emwStatusScreen  Settings > Device > Emberwill in the Nostr life, and the
+//   emwStatusScreen  Settings > Device > Advanced > Emberwill in the Nostr life, and the
 //                    EMBERWILL door card in the Bitcoin life once a plan exists:
 //                    the word, blocks to the deadline, blocks to release, life
 //   emwDoorScreen    the EMBERWILL door card with no plan: "scan the plan"

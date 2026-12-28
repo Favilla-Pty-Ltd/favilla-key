@@ -1,6 +1,7 @@
 #!/bin/bash
 # Host test: lib/scp03 (G0 side) against se_sim.py (independent SCP03 card side).
 cd "$(dirname "$0")"
+python3 -c "import Crypto" 2>/dev/null || { echo "needs the Python pycryptodome package"; exit 1; }   # without it the card side cannot run
 gcc -Wall -Wextra -I../lib/scp03 -I../lib/aes128 host_scp03.c ../lib/scp03/scp03.c ../lib/aes128/aes128.c -o /tmp/host_scp03 || exit 1
 KSE=000102030405060708090a0b0c0d0e0f
 KDAILY=1111111111111111111111111111111111111111111111111111111111111111
@@ -23,7 +24,11 @@ run() {
 fail=0
 echo "== normal";                 run        || fail=1
 echo "== wrong K_SE";             run badkey || fail=1
-echo "== PCR locked (read must be refused 6986)"; PCR=0 run; echo "rc=$? (non-zero expected)"
-echo "== tampered response (R-MAC must fail, rc -5)"; TAMPER=1 run; echo "rc=$? (non-zero expected)"
+refused() {   # $1 = what the G0 must report. Refused means: the run fails, for this reason, with no match
+  local o rc; o=$(run); rc=$?; echo "$o"
+  [ $rc -ne 0 ] && echo "$o" | grep -q "$1" && ! echo "$o" | grep -q "match yes"
+}
+echo "== PCR locked: the read must be refused";    PCR=0 refused "read: rc -2 " || { echo "NOT REFUSED"; fail=1; }
+echo "== tampered response: R-MAC must fail, -5";  TAMPER=1 refused "read: rc -5 " || { echo "NOT REFUSED"; fail=1; }
 [ $fail = 0 ] && echo "ALL PASS" || echo "FAILURES"
 exit $fail

@@ -49,8 +49,10 @@ static void s8_raw(void) {
     if (getenv("SEED")) { rs ^= strtoull(getenv("SEED"), NULL, 10) * 0x9E3779B97F4A7C15ull; if (!rs) rs = 1; }
     printf("S8 raw attacker: every command byte, every register (NOSTR life)\n");
     int f = s8_search(iters, 60, 0);
+    if (f) fails++;
     printf("  search: %s after up to %d iterations\n", f ? "VIOLATION found" : "no violation", iters);
     printf("S8 raw attacker: every command byte, every register (VAULT life)\n");
     f = s8_search(iters, 60, 1);
+    if (f) fails++;
     printf("  search: %s after up to %d iterations\n", f ? "VIOLATION found" : "no violation", iters);
 }

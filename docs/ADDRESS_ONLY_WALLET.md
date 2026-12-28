@@ -4,14 +4,15 @@
 the account xpub. A batch gives away only its own addresses: nobody can work out
 the next address or any pubkey from it. A pubkey first appears when its coin is
 spent, and then it is on-chain anyway. The xpub export stays, for Sparrow and
-other wallets ("Export watch-only").
+other wallets ("Watch-only key").
 
 Single-sig only: BIP-84 P2WPKH, account m/84'/0'/0', mainnet. Multisig keeps
 its cosigner keys (a multisig wallet needs every cosigner's pubkeys).
 
 ## 1. The batch, KEY to phone
 
-On the KEY: BITCOIN > Wallets > Single-sig > Send addresses, then a batch.
+On the KEY: BITCOIN > Wallets > Connect the app > Addresses only, then a batch
+(until 11iu, 27 Dec 2026: Wallets > Single-sig > Send addresses).
 Batch k holds receive addresses 100k to 100k+99 and change addresses 20k to
 20k+19. It is one animated QR, UR type `bytes` (the payload is a CBOR byte
 string), about 48 frames at 300 ms, fountain-coded like the PSBT QRs.

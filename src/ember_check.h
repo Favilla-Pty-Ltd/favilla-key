@@ -9,7 +9,7 @@
 // and, on a transaction's first input, the UNSIGNED transaction.
 //
 // This file checks those against the plan, written from the plan's rules
-// (g0/src/ember_plan.h), not from the G0's builder:
+// (g0/parked/ember_plan.h), not from the G0's builder:
 //   - canonical order: C0v0 C0v1 C0v2 | R1 C1v0 C1v1 C1v2 | R2 ...
 //   - version 2, every nSequence 0xFFFFFFFD, empty scriptSigs, no witness
 //   - inputs: C0 and R1 spend exactly the plan's coins, in order; Ri+1 and
@@ -85,7 +85,7 @@ inline uint8_t spkLen(const uint8_t s[34]){
   return len;
 }
 
-// The 430-byte EMBER_SET wire (layout in g0/src/ember_plan.c).
+// The 430-byte EMBER_SET wire (layout in g0/parked/ember_plan.c).
 inline bool parsePlan(const uint8_t b[430], Plan& p){
   memset(&p, 0, sizeof p);
   p.ncoins = b[0]; p.nheirs = b[1]; p.nlinks = b[2];

@@ -78,6 +78,11 @@ uint8_t se_generation();
 bool    se_begin_new_generation();
 // 11fz: true after se_begin_new_generation failed because all SE_GEN_MAX are used.
 bool    se_generations_full();
+// 25 Dec 2026 (se_space.inc): room in the SE051 for objects.
+constexpr int SE_SPACE_FOR_SETUP = 4096;   // a setup is refused below this; what one really uses is in the log, "[SPACE]"
+int     se_space_free();                    // bytes free (32767 = that or more), -1 = no answer
+void    se_space_reclaim(uint8_t gen, uint8_t last);   // delete what a wiped wallet left behind; gen 0 = generations 1..last
+bool    se_space_full();                    // se_begin_new_generation failed because the SE has no room
 #ifdef FAVILLA_BENCH_PROBES
 bool    se_bench_anon_delete(uint32_t id);   // v5.1 bench probe, bench env only
 // RCE sim probes (19 Oct 2026, bench env only): see se_signer.cpp / rce_sim.h
@@ -367,7 +372,7 @@ void mode_pcr_pingate_probe();
 // SE-stored Nostr scalar at SE_OBJ_NOSTR_SCALAR. Internally:
 //   1. ReadObject(SE_OBJ_NOSTR_SCALAR) → wrapped blob
 //   2. CipherOneShot(decrypt, blob) → scalar in RAM
-//   3. schnorr_sign(scalar, msg32, sig_out)  [secp256k1.h, in RAM]
+//   3. sign with the scalar in RAM            [gone: the signer does it]
 //   4. mbedtls_platform_zeroize(scalar)
 //
 // Returns true on success. Caller does not need to zero sig_out;
@@ -403,7 +408,7 @@ bool se_schnorr_sign(const uint8_t msg32[32], uint8_t sig_out[SCHNORR_SIG_LEN]);
 // inner key K_G0 exists only inside the STM32G0 behind RDP-2. There is no path
 // that returns the plaintext scalar to this processor. Use:
 //   signing        -> se_schnorr_sign()  (G0 SIGN)
-//   NIP-04/44 DMs  -> nostr_ecdh()       (G0 ECDH, via the hook in secp256k1.h)
+//   NIP-04/44 DMs  -> nostr_ecdh()       (G0 ECDH, via the hook in nip_crypto.h)
 //   public key     -> g0_get_pubkey()
 //   PWA cache key  -> g0_get_cache_key() (HKDF, one-way)
 // Retained only so a forgotten caller fails closed rather than silently using

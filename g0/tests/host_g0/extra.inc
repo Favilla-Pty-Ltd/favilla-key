@@ -105,11 +105,14 @@ static void extra_scenarios(void) {
     int iters = getenv("ITERS") ? atoi(getenv("ITERS")) : 300;
     if (getenv("SEED")) { rs ^= strtoull(getenv("SEED"), NULL, 10) * 0x9E3779B97F4A7C15ull; if (!rs) rs = 1; }
     int f = search(iters, 40, 0, 1);
+    if (f) fails++;   /* until 25 Dec 2026 a violation was printed and the run still passed */
     printf("  search: %s after up to %d iterations\n", f ? "VIOLATION found" : "no violation", iters);
     printf("S4 same, and the attacker also holds the inner packet from an earlier BTC life\n");
     f = search(iters, 40, 1, 1);
+    if (f) fails++;   /* until 25 Dec 2026 a violation was printed and the run still passed */
     printf("  search: %s after up to %d iterations\n", f ? "VIOLATION found" : "no violation", iters);
     printf("S7 random attacker in a VAULT (Bluetooth) life (passkey PIN known)\n");
     f = search_x(iters, 40, 0, 1, 1);
+    if (f) fails++;   /* until 25 Dec 2026 a violation was printed and the run still passed */
     printf("  search: %s after up to %d iterations\n", f ? "VIOLATION found" : "no violation", iters);
 }

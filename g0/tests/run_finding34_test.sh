@@ -2,9 +2,9 @@
 # 19 Oct 2026 host test for review findings 3 (MODE_PCR delete/recreate) and
 # 4 (door fails open). Extracts the REAL source from src/main.c. Run from the
 # project root.
-set -e
+set -eo pipefail
 python3 - <<'PY'
-src=open("src/main.c").read()
+import sys; sys.path.insert(0,"tests"); from signer_src import read; src=read()
 def grab(a, b):
     i=src.index(a); return src[i:src.index(b, i)]
 # MODEDEL must not be accepted as a command any more

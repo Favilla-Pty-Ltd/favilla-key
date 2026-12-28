@@ -31,9 +31,10 @@
 #include "mbedtls/platform_util.h"
 #include "mbedtls/sha256.h"
 #include "mbedtls/md.h"   // 11fu: HMAC for the DM key
-#include "secp256k1.h"   // schnorr_sign (retained for other callers; NOT used for Nostr)
+#include "nip_crypto.h"
 #include "g0_signer.h"   // isolated Nostr signer — see se_schnorr_sign / se_provision_nostr_scalar
 #include "fresh_table.h"   // 17 Dec 2026 (#87): the latest-copy table's layout (fresh_se.inc)
+bool favillaRandom(uint8_t* out, size_t n);   // main.cpp (11as): SE051 TRNG and ESP32 RNG hashed together, fails closed
 void dispAntiExfilFaultForever();   // main.cpp, 27 Oct 2026: SIGNER FAULT screen on an anti-exfil mismatch
 
 namespace favilla {
@@ -656,8 +657,8 @@ bool aesOneShotAnon(uint8_t p2,
 }
 
 // ── Fresh IV generation ──────────────────────────────────────
-// Uses esp_random() which is hardware-RNG backed on ESP32-S3.
-// 16 bytes filled from four 32-bit pulls.
+// From this chip's own generator: an IV is stored in the open beside what it
+// starts, it only has to differ each time. Never a key (#169).
 void freshIV(uint8_t iv[16]) {
   for (int i = 0; i < 16; i += 4) {
     uint32_t r = esp_random();
@@ -1245,10 +1246,11 @@ bool se_bench_anon_delete(uint32_t id) {
 }
 #endif
 
-static bool g_genFull = false;
+static bool g_genFull = false, g_spaceFull = false;
 bool se_generations_full() { return g_genFull; }
+bool se_space_full() { return g_spaceFull; }
 bool se_begin_new_generation() {
-  g_genFull = false;
+  g_genFull = g_spaceFull = false;
   if (!g_ready) return false;
   // Only on a G0 that answers "no keys". A silent or pre-v5.1 G0 (0xFE), or
   // one that holds a wallet, must never let an onboarding burn a generation.
@@ -1257,8 +1259,10 @@ bool se_begin_new_generation() {
     Serial.printf("[SE051] new generation refused: the G0 reports %s\n", gg == 0xFE ? "nothing (absent / pre-v5.1)" : "a live wallet");
     return false;
   }
-  static const uint32_t bases[] = { 0x20000020u, 0x20000022u, 0x20000002u, 0x20000030u, 0x20000035u,
-                                    0x20000031u, 0x20000036u, 0x20000003u, 0x70000003u, 0x70000005u,
+  // 25 Dec 2026: the daily PIN first. It is never deleted, so one question settles a used
+  // generation (it took nine: 8 s of waiting on a KEY with 33 behind it).
+  static const uint32_t bases[] = { 0x70000003u, 0x20000020u, 0x20000022u, 0x20000002u, 0x20000030u, 0x20000035u,
+                                    0x20000031u, 0x20000036u, 0x20000003u, 0x70000005u,
                                     0x20000033u, 0x70000007u, 0x2000003Eu, 0x2000003Fu };   // 30 Oct 2026: + the passkey PIN; 11fu: + the DM key; 17 Dec 2026 (#87): + the latest-copy table (planted there = generation skipped)
   // A pre-v5.1 seed blob in NVS belongs to no wallet from here on: drop it now,
   // not only after the next successful seed_store.
@@ -1266,7 +1270,16 @@ bool se_begin_new_generation() {
   for (uint8_t g = 1; g <= SE_GEN_MAX; g++) {
     bool used = false;
     for (uint32_t b : bases) if (se_object_exists(genId(b, g))) { used = true; break; }
-    if (!used) { se_set_generation(g); Serial.printf("[SE051] onboarding on fresh object generation %u\n", (unsigned)g); return true; }
+    if (!used) {
+      // 25 Dec 2026: clear what older wipes left behind, then be sure this setup fits
+      // BEFORE anything is written (it used to die half way, on 6A84).
+      if (g > 1) se_space_reclaim(0, (uint8_t)(g - 1));
+      const int room = se_space_free();
+      Serial.printf("[SPACE] %d bytes free before setup (it asks for %d)\n", room, SE_SPACE_FOR_SETUP);
+      if (room >= 0 && room < SE_SPACE_FOR_SETUP) { g_spaceFull = true; return false; }
+      se_set_generation(g); Serial.printf("[SE051] onboarding on fresh object generation %u\n", (unsigned)g); return true;
+    }
+    esp_task_wdt_reset();
   }
   Serial.printf("[SE051] no free object generation left: all %u setups on this SE are used\n", (unsigned)SE_GEN_MAX);
   g_genFull = true;
@@ -1964,6 +1977,7 @@ bool se_pin_destroy(const char *current_pin) {
     Serial.printf("[SE051] se_pin_destroy: partial wipe (pin=%d scalar=%d seed_wrap=%d daily_wrap=%d spend_pin=%d pair_wrap=%d)\n",
                   pin_gone, scalar_gone, wrap_gone, wrapdaily_gone, spendpin_gone, pairwrap_gone);
   }
+  if (scalar_gone && wrap_gone && g_gen != SE_GEN_NONE) se_space_reclaim(g_gen, g_gen);   // 25 Dec 2026: the two objects no wipe removed (se_space.inc)
   // v5.1: true once the secrets are gone. The PIN object stays: the SE would
   // still verify the old PIN against it, but no secret of any live wallet
   // names it, and this firmware never uses that generation again.
@@ -2299,15 +2313,14 @@ bool se_provision_wrap_key_core(uint32_t keyObjId, uint32_t bindObjId,
     return false;
   }
 
-  // Generate the AES-256 key host-side using ESP32 hardware RNG, then write
-  // it via WriteSymmKey. The key never leaves the SE again.
+  // The AES-256 key is made here and written with WriteSymmKey; it never leaves the SE again. #169 (29 Dec 2026):
+  // from favillaRandom, the SE051's generator and this chip's hashed together. Setup runs with the radios off, when
+  // this chip's own generator is not one to count on alone (seed_entropy.h). No randomness, no key: setup stops.
   uint8_t key[32];
-  for (int i = 0; i < 32; i += 4) {
-    uint32_t r = esp_random();
-    key[i+0] = (r      ) & 0xFF;
-    key[i+1] = (r >>  8) & 0xFF;
-    key[i+2] = (r >> 16) & 0xFF;
-    key[i+3] = (r >> 24) & 0xFF;
+  if (!::favillaRandom(key, 32)) {
+    Serial.println("[SE051] se_provision_wrap_key: no randomness from the SE - no key made");
+    mbedtls_platform_zeroize(key, 32);
+    return false;
   }
 
   // Delete any prior key at this slot first (idempotent re-provisioning).
@@ -2467,6 +2480,7 @@ bool se_provision_wrap_key_core(uint32_t keyObjId, uint32_t bindObjId,
   int n = sendAPDU(apdu, apduLen, resp, sizeof(resp));
 
   mbedtls_platform_zeroize(key, 32);
+  mbedtls_platform_zeroize(payload, sizeof(payload)); mbedtls_platform_zeroize(apdu, sizeof(apdu));   // #169: the key was in both
 
   if (!checkSW(resp, n, "WriteSymmKey(PIN-bound)")) return false;
   Serial.printf("[SE051] AES wrap key 0x%08X provisioned (ENC/DEC bound to 0x%08X%s)\n",
@@ -2544,13 +2558,11 @@ bool se_provision_pair_wrap_key() {
     return false;
   }
 
-  uint8_t key[32];
-  for (int i = 0; i < 32; i += 4) {
-    uint32_t r = esp_random();
-    key[i+0] = (r      ) & 0xFF;
-    key[i+1] = (r >>  8) & 0xFF;
-    key[i+2] = (r >> 16) & 0xFF;
-    key[i+3] = (r >> 24) & 0xFF;
+  uint8_t key[32];   // #169: as the wrap keys above
+  if (!::favillaRandom(key, 32)) {
+    Serial.println("[SE051] se_provision_pair_wrap_key: no randomness from the SE - no key made");
+    mbedtls_platform_zeroize(key, 32);
+    return false;
   }
 
   // Idempotent: delete any prior pair-wrap key first. The self WRITE|DELETE
@@ -2583,6 +2595,7 @@ bool se_provision_pair_wrap_key() {
   int n = sendAPDU(apdu, apduLen, resp, sizeof(resp));
 
   mbedtls_platform_zeroize(key, 32);
+  mbedtls_platform_zeroize(payload, sizeof(payload)); mbedtls_platform_zeroize(apdu, sizeof(apdu));   // #169: the key was in both
 
   if (!checkSW(resp, n, "WriteSymmKey(no-auth pair)")) return false;
   Serial.println("[SE051] Pair wrap key provisioned (no-auth, cold-capable)");
@@ -2930,6 +2943,7 @@ bool se_provision_nostr_scalar(const uint8_t scalar[32]) {
   // RAM keys). So prove the whole SE fetch path here. Remove with the flag once
   // step 5 moves the keys into flash.
   if (ok && g0_present()) {
+    Serial.printf("[SPACE] %d bytes free after setup\n", se_space_free());
     Serial.println("[SE051] onboarding complete - running G0 session self-test");
     g0_session_test();
   }
@@ -2980,7 +2994,7 @@ bool se_first_boot_setup() {
 // Reads the wrapped scalar at SE_OBJ_NOSTR_SCALAR and AES-unwraps to RAM.
 // Replaces getUnmaskedKey (ATECC) for the ECDH paths. The scalar must be
 // zeroed by the caller immediately after use — typically within tens of
-// milliseconds of the ecdh_raw call that consumes it.
+// milliseconds of the ECDH call that consumes it.
 //
 // Why this exists separately from se_schnorr_sign: the architecture
 // (security architecture §8.3) keeps ECDH in software RAM for V1, which
@@ -3003,7 +3017,7 @@ bool se_get_nostr_scalar(uint8_t out[32]) {
   // result instead of the key:
   //
   //     signing        -> se_schnorr_sign()  -> G0 SIGN
-  //     NIP-04/44 DMs  -> nostr_ecdh()       -> G0 ECDH   (hook in secp256k1.h)
+  //     NIP-04/44 DMs  -> nostr_ecdh()       -> G0 ECDH   (hook in nip_crypto.h)
   //     public key     -> g0_get_pubkey()    -> G0 PUBKEY
   //     PWA cache key  -> g0_get_cache_key() -> G0 CACHEKEY  (HKDF, one-way)
   //
@@ -3083,7 +3097,7 @@ bool se_schnorr_sign(const uint8_t msg32[32], uint8_t sig_out[SCHNORR_SIG_LEN]) 
 bool se_ecdh(const uint8_t /*peer_pubkey33*/[33],
              uint8_t /*shared_x_out*/[ECDH_SHARED_LEN]) {
   // Identity-key ECDH now runs on the isolated signer (G0 ECDH) via the
-  // nostr_ecdh() hook in secp256k1.h, installed by g0_init(). This 33-byte
+  // nostr_ecdh() hook in nip_crypto.h, installed by g0_init(). This 33-byte
   // compressed-pubkey entry point was never implemented and has no callers;
   // it stays as a fail-closed stub so the API surface is stable.
   Serial.println("[SE051] se_ecdh: unused - identity ECDH is routed to the G0 via nostr_ecdh()");
@@ -3105,6 +3119,9 @@ bool se_ecdh(const uint8_t /*peer_pubkey33*/[33],
 // Latest-copy table (17 Dec 2026, #87): its SE object. Needs the mode latch
 // values above.
 #include "fresh_se.inc"
+
+// Room in the SE (25 Dec 2026): free memory, and the clean-up behind wiped wallets.
+#include "se_space.inc"
 
 // Passkey door bench check 1 (29 Oct 2026): EC-key PCR gate probe. Compiles
 // to nothing unless FAVILLA_BENCH_PROBES is defined (bench env only).

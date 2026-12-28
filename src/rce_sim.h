@@ -1,7 +1,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // rce_sim.h — RCE SIM: play a compromised ESP32 in a live Nostr life  [BENCH]
 //
-// Settings > Device > RCE sim   (bench env only: pio run -e favilla_key_bench)
+// Settings > Device > Advanced > RCE sim   (bench env only: pio run -e favilla_key_bench)
 // Serial:  rce run             same steps, console only
 //          rce dec <spendpin>  the last step: spend-PIN DEC of the seed key
 //

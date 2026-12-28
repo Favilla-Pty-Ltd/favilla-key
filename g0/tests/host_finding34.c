@@ -14,7 +14,7 @@
 #define G0_CMD_PROVISION 0x03
 #define G0_CMD_ECDH 0x04
 #define G0_CMD_PUBKEY 0x05
-#define G0_CMD_CACHEKEY 0x06
+
 #define G0_CMD_SESSIONTEST 0x09
 #define G0_CMD_MODEBTC 0x0B
 #define G0_CMD_DOORKEYS 0x0E
@@ -112,10 +112,10 @@ int main(void) {
     CHECK(g_door == DOOR_NOSTR && g_sig_out[5] == 0xEE, "DOORBTC after that is refused (first-wins)");
     CHECK(!door_permits(G0_CMD_BTCSIGN_INIT) && !door_permits(G0_CMD_DOORKEYS) && !door_permits(G0_CMD_MODEBTC) && !door_permits(G0_CMD_MSGSIGN_INIT),
           "BTC commands refused in that life");
-    int cmds[] = { G0_CMD_SIGN_INIT, G0_CMD_ECDH, G0_CMD_PUBKEY, G0_CMD_CACHEKEY, G0_CMD_SESSIONTEST };
+    int cmds[] = { G0_CMD_SIGN_INIT, G0_CMD_ECDH, G0_CMD_PUBKEY, G0_CMD_SESSIONTEST };
     int all = 1;
-    for (unsigned k = 0; k < 5; k++) { g_door = DOOR_UNSET; door_autocommit(cmds[k]); if (g_door != DOOR_NOSTR) all = 0; }
-    CHECK(all, "every Nostr key command (SIGN/ECDH/PUBKEY/CACHEKEY/SESSIONTEST) auto-commits");
+    for (unsigned k = 0; k < sizeof cmds / sizeof cmds[0]; k++) { g_door = DOOR_UNSET; door_autocommit(cmds[k]); if (g_door != DOOR_NOSTR) all = 0; }
+    CHECK(all, "every Nostr key command (SIGN/ECDH/PUBKEY/SESSIONTEST) auto-commits");
     g_door = DOOR_BTC; door_autocommit(G0_CMD_SIGN_INIT);
     CHECK(g_door == DOOR_BTC && !door_permits(G0_CMD_SIGN_INIT), "a BTC life is never flipped by a Nostr command; SIGN still refused");
 

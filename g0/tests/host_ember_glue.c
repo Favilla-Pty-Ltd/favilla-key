@@ -1,4 +1,4 @@
-/* host_ember_glue.c — src/ember_glue.inc (the Emberwill register file and
+/* host_ember_glue.c — parked/ember_glue.inc (the Emberwill register file and
  * command glue) together with the anti-exfil handlers EXTRACTED VERBATIM from
  * src/main.c, driven the way the ESP32 will drive them. 28 Oct 2026.
  *

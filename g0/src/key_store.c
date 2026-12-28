@@ -92,7 +92,7 @@ static int ks_erase_locked(void) { return page_erase_locked(KS_PAGE_ADDR); }
 #define KS_EM_LAST  0x080FD000u
 #define KS_EM_END   0x080FE000u
 #endif
-/* Emberwill pages (28 Oct 2026, src/ember_store.h): 0x0801D800..0x0801EFFF,
+/* Emberwill pages (28 Oct 2026, parked/ember_store.h): 0x0801D800..0x0801EFFF,
  * bank 2. Same unlock / bank arithmetic as the key and seed pages. 0 ok. */
 int ks_flash_erase_page(uint32_t addr) {
     if (addr < KS_EM_FIRST || addr > KS_EM_LAST || (addr & (KS_PAGE_SIZE - 1u))) return -1;
@@ -118,7 +118,7 @@ int ks_flash_program(uint32_t addr, const uint8_t *d, size_t n) {
 #error "the vault record page is placed for the G0 image only"
 #endif
 #define KS_PQV_PAGE 0x0801D000u   /* below Emberwill state B; the g0_pqv image is capped below it */
-#define KS_PQV_PAGES 3u   /* 13 Dec 2026: 0x0801D000, D800, E000 (src/pqv_glue.inc PQV_PAGES) */
+#define KS_PQV_PAGES 3u   /* 13 Dec 2026: 0x0801D000, D800, E000 (parked/pqv_glue.inc PQV_PAGES) */
 int ks_pqv_erase_page(uint32_t addr) {
     if (addr < KS_PQV_PAGE || addr >= KS_PQV_PAGE + KS_PQV_PAGES * KS_PAGE_SIZE || (addr & (KS_PAGE_SIZE - 1u))) return -1;
     if (HAL_FLASH_Unlock() != HAL_OK) return -1;

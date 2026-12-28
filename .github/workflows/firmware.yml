@@ -11,6 +11,8 @@ name: firmware
 on:
   push:
     branches: [main]
+  schedule:
+    - cron: "20 15 * * 6"   # Sunday early morning, Perth: the long fuzz run
   workflow_dispatch:
     inputs:
       signer_version:
@@ -115,6 +117,8 @@ jobs:
         run: g++ -std=c++17 -fsanitize=address,undefined -DARDUINO_USB_CDC_ON_BOOT=1 -DFAVILLA_PK_RESTORABLE=1 -Ihost/inc -Isrc -Ihost -Ilib/ArduinoJson/src tests/dup_scan_test.cpp host/rk_host.cpp -lcrypto -o /tmp/ds && /tmp/ds
       - name: KEY secrets wiped with fav_wipe, never memset (11ev, audit #77)
         run: sh tools/check_wipes.sh
+      - name: No key from the main chip's generator alone (issue 169)
+        run: python3 tools/check_key_random.py --selftest
       - name: G0 RAM and flash dump scanner finds every needle (tools/g0_ramscan.py, 11fn, #77)
         run: python3 tools/g0_ramscan.py --selftest
       - name: Nostr key paths match NIP-06's test vector, old path unchanged (tools/nostr_old_key.py, 11fo)
@@ -129,26 +133,36 @@ jobs:
         run: |
           node tests/event_id_vectors.mjs 20000 > /tmp/ev.jsonl
           g++ -std=c++17 -Wall -Wextra -fsanitize=address,undefined -I src -I lib/ArduinoJson/src tests/event_id_test.cpp -lcrypto -o /tmp/evid && /tmp/evid < /tmp/ev.jsonl
+      - name: Curve work, the old maths against bitcoin-core's library (curve.h, issue 160)
+        run: |
+          sudo apt-get install -y -qq libmbedtls-dev > /dev/null
+          pip install --quiet embit==0.8.0
+          TMPDIR=/tmp sh harness/curve_old/run.sh 3000
+      - name: SE051 clean-up behind wiped wallets (se_space.inc)
+        run: sh harness/se_space/run.sh
+      - name: BITCOIN, VAULT, NOSTR and Settings menus drawn and walked with the KEY's own code (issues 163 and 168, 11iv)
+        run: |
+          sudo apt-get install -y -qq libmbedtls-dev > /dev/null
+          python3 scripts/make_menu_icons.py --check
+          sh harness/screens/run.sh screens
+      - uses: actions/upload-artifact@v4
+        with: { name: menu-screens, path: screens }
       - name: KEY received-event check, id and BIP-340 signature (nostr_verify.h, 11bl, issues 41 and 45)
         run: |
           sudo apt-get install -y -qq libmbedtls-dev > /dev/null
           python3 tests/event_verify_vectors.py 300 > /tmp/evv.jsonl
-          g++ -std=c++17 -Wno-deprecated-declarations -fsanitize=address,undefined -Ifuzz/inc -Isrc -Ilib/ArduinoJson/src tests/event_verify_test.cpp -lmbedcrypto -o /tmp/evv && /tmp/evv < /tmp/evv.jsonl
+          g++ -std=c++17 -Wno-deprecated-declarations -fsanitize=address,undefined -Ifuzz/inc -Isrc -Ilib/ArduinoJson/src tests/event_verify_test.cpp /tmp/curve_o/*.o -lmbedcrypto -o /tmp/evv && /tmp/evv < /tmp/evv.jsonl
       - name: Bunker keys, BIP-340 signing and the NIP-44/NIP-04 cores (bunker_sign.h, 11hf, issue 91)
         run: |
           sudo apt-get install -y -qq libmbedtls-dev > /dev/null
-          g++ -std=c++17 -Wno-deprecated-declarations -fsanitize=address,undefined -Ifuzz/inc -Isrc -Ilib/ArduinoJson/src tests/bunker_sign_test.cpp -lmbedcrypto -o /tmp/bks && /tmp/bks
+          g++ -std=c++17 -Wno-deprecated-declarations -fsanitize=address,undefined -Ifuzz/inc -Isrc -Ilib/ArduinoJson/src tests/bunker_sign_test.cpp /tmp/curve_o/*.o -lmbedcrypto -o /tmp/bks && /tmp/bks
       - name: CIPHER daily block check, proof of work and floor (cipher_block.h, 11bs, issue 39)
         run: g++ -std=c++17 -Wall -Wextra -Wno-deprecated-declarations -fsanitize=address,undefined -Ihost/inc -Isrc tests/cipher_block_test.cpp -lcrypto -o /tmp/cb && /tmp/cb
       - name: Emberwill ceremony check on the ESP32 against the G0's own builder, every bit flipped (ember_check.h, G0 v20, 11cd)
         run: |
           mkdir -p /tmp/ecb
-          for f in g0/src/ember_plan.c g0/src/ember_tx.c g0/lib/g0crypto/sha256.c g0/lib/g0crypto/ripemd160.c; do gcc -O1 -fsanitize=address,undefined -Ig0/src -Ig0/lib/g0crypto -c $f -o /tmp/ecb/$(basename $f .c).o; done
-          g++ -std=c++17 -O1 -Wall -Wextra -Wno-deprecated-declarations -fsanitize=address,undefined -Ifuzz/inc -Isrc -Ig0/src tests/ember_check_test.cpp /tmp/ecb/*.o -lmbedcrypto -o /tmp/ect && /tmp/ect
-      - name: G0 Emberwill glue and end to end (v20 ceremony replies)
-        run: |
-          pip install --quiet embit
-          cd g0 && bash tests/run_ember_glue.sh && bash tests/run_ember_e2e.sh
+          for f in g0/parked/ember_plan.c g0/parked/ember_tx.c g0/lib/g0crypto/sha256.c g0/lib/g0crypto/ripemd160.c; do gcc -O1 -fsanitize=address,undefined -Ig0/src -Ig0/parked -Ig0/lib/g0crypto -c $f -o /tmp/ecb/$(basename $f .c).o; done
+          g++ -std=c++17 -O1 -Wall -Wextra -Wno-deprecated-declarations -fsanitize=address,undefined -Ifuzz/inc -Isrc -Ig0/src -Ig0/parked tests/ember_check_test.cpp /tmp/ecb/*.o -lmbedcrypto -o /tmp/ect && /tmp/ect
       - name: Checksums
         run: sha256sum g0/.pio/build/g0/firmware.elf g0/.pio/build/g0/firmware.bin | tee g0/.pio/build/g0/SHA256SUMS
       - uses: actions/upload-artifact@v4
@@ -169,6 +183,44 @@ jobs:
             g0/.pio/build/g0_pqv/firmware.elf
             g0/.pio/build/g0_pqv/firmware.bin
             g0/.pio/build/g0_pqv/SHA256SUMS
+          retention-days: 30
+
+  signer-tests:
+    # Every host test of the signer, then each fuzzer for a minute (15 on the weekly run). g0/tests/run_all.sh
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Vendored crypto against the public originals
+        run: sh tools/check_vendored.sh
+      - name: The command table matches the code (docs/SIGNER_COMMANDS.md)
+        run: python3 g0/tools/command_table.py --check
+      - name: Tests and fuzzers
+        run: |
+          pip install --quiet ecdsa embit cryptography pycryptodome jsonschema jinja2
+          FUZZ=${{ github.event_name == 'schedule' && '900' || '60' }} bash g0/tests/run_all.sh
+      - name: Weekly, do the tests notice a missing safety rule (break_it.py)
+        if: github.event_name == 'schedule'
+        run: cd g0 && python3 tests/break_it.py
+
+  fuzz:
+    # The main chip's parsers: every byte that arrives by QR code, Bluetooth, USB, Wi-Fi or a backup. fuzz/run_all.sh
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: sudo apt-get install -y -qq libmbedtls-dev clang > /dev/null && sh fuzz/build.sh 2>&1 | tail -4
+      - name: A minute each (10 on the weekly run)
+        run: sh fuzz/run_all.sh ${{ github.event_name == 'schedule' && '600' || '60' }} 4
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: fuzz-findings
+          path: |
+            fuzz/findings
+            fuzz/logs
           retention-days: 30
 
   u3:

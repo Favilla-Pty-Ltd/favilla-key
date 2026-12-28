@@ -1,4 +1,4 @@
-/* host_pqv_glue.c: the vault TEST image's command layer (src/pqv_glue.inc) on the host, with the
+/* host_pqv_glue.c: the vault TEST image's command layer (parked/pqv_glue.inc) on the host, with the
  * record page on RAM behaving as NOR flash (a byte is programmed once, from 0xFF), get_seed()
  * mocked, and the requests the phone made (harness/pqsb_split/test_e2e.py passes the files).
  *

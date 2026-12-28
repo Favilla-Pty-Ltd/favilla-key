@@ -484,7 +484,7 @@ class Spend:
 # search. The phone shows the KEY the payment (FVPN); the KEY proves the amount, shows it, and on ENTER records the
 # approval and answers with the payment's nonce (FVNR), made from the vault's own nonce key, and with the next strong
 # vault's public lock when the change goes there. The phone puts the nonce last among the outputs (an OP_RETURN),
-# searches the room, and sends a version 3 request. The KEY's side is g0/src/pqv.c and pqv_glue.inc (ops 3, 4, 5).
+# searches the room, and sends a version 3 request. The KEY's side is g0/parked/pqv.c and pqv_glue.inc (ops 3, 4, 5).
 NONCE_LEN = 32
 CHANGE_NONE, CHANGE_VAULT, CHANGE_ADDR = 0, 1, 2
 

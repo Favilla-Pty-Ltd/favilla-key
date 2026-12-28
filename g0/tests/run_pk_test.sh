@@ -2,10 +2,10 @@
 # 30 Oct 2026 host test for restorable passkeys (PKSIGN / PKSCRUB, pk_glue.inc).
 # Needs a host mbedtls 3.6 build: MBT=path/to/mbedtls (default ../mbt/src).
 # Run from the project root.
-set -e
+set -eo pipefail
 MBT=${MBT:-../mbt/src}
 python3 - <<'PY'
-src=open("src/main.c").read()
+import sys; sys.path.insert(0,"tests"); from signer_src import read; src=read()
 def grab(a, b):
     i=src.index(a); return src[i:src.index(b, i)]
 cw=grab("static void commit_write(size_t n) {", "case G0_REG_HASH_IN:")
@@ -39,7 +39,7 @@ wk=grab("static void wipe_keys(void) {", "\n}\n")
 assert "uv_clear();" in wk, "wipe_keys must forget the UV reference"
 assert "G0_CMD_PKMASTER:" in cw, "commit_write must accept PKMASTER"
 import re
-regs=re.findall(r"#define (G0_REG_\w+)\s+(0x[0-9A-Fa-f]+)", src+open("src/ember_glue.inc").read()+open("src/pk_glue.inc").read())
+regs=re.findall(r"#define (G0_REG_\w+)\s+(0x[0-9A-Fa-f]+)", src+open("parked/ember_glue.inc").read()+open("src/pk_glue.inc").read())
 ids={}
 for n,v in regs: ids.setdefault(int(v,16),set()).add(n)
 dup={hex(k):v for k,v in ids.items() if len(v)>1}
@@ -48,9 +48,9 @@ sk=grab("static int do_setkeys(void) {", "\n}\n")
 assert "g_pk_scratch_own = 0" in sk and "g_pk_master_done = 0" in sk and "uv_clear();" in sk, "SETKEYS must reset the passkey and UV state"
 wa=grab("static int do_wipeall(void) {", "\n}\n")
 assert "g_pk_scratch_own = 0" in wa, "WIPEALL must drop scratch ownership"
-open("/tmp/extracted_pk.inc","w").write(grab("static void kg0_iv(uint8_t iv[16]) {", "/* Every scalar op goes through"))
+open("/tmp/extracted_pk.inc","w").write(grab("static void pin_mac(", "/* PINKEY. SIG_OUT") + grab("static int inner1_crypt(", "/* Diagnostic for SESSIONTEST"))
 print("PASS  wiring: commit_write, PK_IN single-use, NOSTR-only door + autocommit, wipe order, dispatch, no register id clash, state reset on SETKEYS/WIPEALL")
 PY
-gcc -O1 -Wall -Wno-unused-function -Iinclude -Ilib/g0crypto -Ilib/scp03 -Ilib/tinyaes -Ilib/p256m -Isrc -Itests -I/tmp -I$MBT/include \
+gcc -O1 -Wall -Wno-unused-function -Iinclude -Ilib/g0crypto -Ilib/scp03 -Ilib/tinyaes -Ilib/p256m -Isrc -Iparked -Itests -I/tmp -I$MBT/include \
   tests/host_pk.c src/p256_det.c lib/p256m/p256-m.c lib/g0crypto/sha256.c lib/tinyaes/aes.c $MBT/library/libmbedcrypto.a -o /tmp/g0_pk
 /tmp/g0_pk

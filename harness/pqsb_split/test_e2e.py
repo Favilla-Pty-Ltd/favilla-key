@@ -1,4 +1,4 @@
-"""End to end: the KEY's side (g0/src/pqv.c, through tests/host_pqv) and the phone's side (phone.py), each spend
+"""End to end: the KEY's side (g0/parked/pqv.c, through tests/host_pqv) and the phone's side (phone.py), each spend
 checked by Bitcoin Core's consensus library (verify/). The test layout and level 64 by default (seconds);
 PQV_LEVELS="72" takes about a minute in Python, level 80 hours (it needs a GPU in the app).
 

@@ -56,4 +56,4 @@ for h in range(S, A + 1):
     lines.append(x); print("  %d ok" % h)
 open(a.out, "w").write("\n".join(lines) + "\n")
 print("\nwrote %s (%d headers, both explorers agree). Next:" % (a.out, len(lines)))
-print("  python g0/tools/make_anchor.py --start %d %s > g0/include/ember_anchor.h" % (S, a.out))
+print("  python g0/tools/make_anchor.py --start %d %s > g0/parked/ember_anchor.h" % (S, a.out))

@@ -36,22 +36,8 @@
 #include <stdint.h>
 #include <stddef.h>
 
-/* Last 2 KB page of 128 KB flash: 0x08000000 + 0x20000 - 0x800. v5.1: the
- * page below it (0x0801F000) is the seed store, so the build is capped at
- * 124 KB (platformio.ini board_upload.maximum_size = 126976) and the firmware
- * image can never grow into either page. If you raise the cap, move the pages
- * and the cap together. */
-#ifndef FAV_U3
-#define KS_PAGE_ADDR   0x0801F800u
-#define KS_PAGE_SIZE   2048u
-#else
-/*
- * u3/ (STM32U375, Dec 2026): 4 KB pages at the top of bank 2, one store per
- * page, the same order: Emberwill B 0x080FB000, A 0x080FC000, plan 0x080FD000,
- * seed 0x080FE000, keys 0x080FF000. Image cap 448 KB (u3/favilla_u375.ld). */
-#define KS_PAGE_ADDR   0x080FF000u
-#define KS_PAGE_SIZE   4096u
-#endif
+#include "flash_map.h"   /* the page addresses */
+
 #define KS_KSE_LEN     16u
 #define KS_KG0_LEN     32u
 #define KS_KMODE_LEN   32u
@@ -108,11 +94,6 @@ int  ks_present(void);
  * Nothing here is secret: the outer blob opens only with the spend PIN inside
  * the SE, the inner only with K_G0.
  * ========================================================================== */
-#ifndef FAV_U3
-#define SS_PAGE_ADDR      0x0801F000u
-#else
-#define SS_PAGE_ADDR      0x080FE000u   /* u3/: see KS_PAGE_ADDR */
-#endif
 #define SS_OUTER_LEN      96u
 #define SS_KIND_SEED      0u
 #define SS_KIND_ENTROPY   1u
@@ -147,13 +128,6 @@ int ks_flash_program(uint32_t addr, const uint8_t *d, size_t n);
  *    it gives nothing to someone holding this flash alone, since the inner
  *    ciphertext it would be tested against is behind the SE's PIN-gated layer.
  * ========================================================================== */
-#if defined(FAV_U3)
-#define PL_PAGE_ADDR   0x080F9000u   /* bank 2 page 121, below the bootloader's floor page (122) */
-#elif defined(FAV_PQV)
-#define PL_PAGE_ADDR   0x0801E800u   /* Emberwill's plan page: Emberwill is not in the vault image */
-#else
-#define PL_PAGE_ADDR   0x0801D000u   /* below Emberwill state B; the image is capped below it */
-#endif
 #define PL_MAX         10u
 int pl_tries(uint8_t door);          /* tries since the door's last success (0..255) */
 int pl_try(uint8_t door);            /* append a try; 1 only if it reads back */
@@ -164,7 +138,7 @@ int ks_ref_load(uint8_t door, uint8_t ref[8]);          /* 1 present */
 int ks_ref_store(uint8_t door, const uint8_t ref[8]);   /* write-once; 1 if it reads back */
 
 #ifdef FAV_PQV
-/* 6 Dec 2026, vault TEST image only (src/pqv_glue.inc): the record page 0x0801D000 and nothing else. 0 ok. */
+/* 6 Dec 2026, vault TEST image only (parked/pqv_glue.inc): the record page 0x0801D000 and nothing else. 0 ok. */
 int ks_pqv_erase_page(uint32_t addr);   /* 13 Dec 2026: three record pages, 0x0801D000..0x0801E7FF */
 int ks_pqv_program(uint32_t addr, const uint8_t *d, size_t n);
 #endif

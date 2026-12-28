@@ -28,7 +28,6 @@
 
 #include "bip84.h"
 #include "bip143.h"
-#include "secp256k1_ecdsa.h"
 #include "psbt.h"
 #include "psbt_sign.h"
 #include "multisig.h"          // BIP-48 P2WSH sortedmulti cosigner core (Drop 1)
@@ -832,7 +831,7 @@ static void btc_address_fingerprint(const char* addr, char out[5]) {
 
 static void btc_draw_info_details() {
   spr.fillSprite(C_BG);
-  uiHeader("WALLET INFO", C_BTC_ACCENT);
+  uiHeaderIcon("WALLET INFO", C_BTC_ACCENT, MI_INFO);
 
   fSet(F_BODY); spr.setTextColor(C_DIM);
   spr.drawString("Master fingerprint:", 10, 44); fEnd();
@@ -1010,7 +1009,7 @@ static bool ab_parse_scanned(const char* in, char* out, size_t outsz){
 // must not deviate from the known-good structure. Only the parse/save differs.
 static void ab_scan_to_add(){
   spr.fillSprite(C_BG);
-  uiHeader("ADD ADDRESS", C_BTC_ACCENT);
+  uiHeaderIcon("ADD ADDRESS", C_BTC_ACCENT, MI_SCAN);
   fSet(F_BODY); spr.setTextColor(C_VDIM);
   fDrawCentre("Show the address QR on your phone", 120, 104);
   fDrawCentre("BACK to cancel", 120, 200); fEnd();
@@ -1059,7 +1058,7 @@ static void ab_scan_to_add(){
 
   // Confirm the decoded address on the trusted screen, then save.
   spr.fillSprite(C_BG);
-  uiHeader("CONFIRM ADDRESS", C_BTC_ACCENT);
+  uiHeaderIcon("CONFIRM ADDRESS", C_BTC_ACCENT, MI_BOOK);
   fSet(F_BODY); spr.setTextColor(C_TEXT2);
   spr.drawString("Save this address?", 10, 40); fEnd();
   psbtDrawAddrWrapped(captured, 10, 64, C_FG);
@@ -1098,7 +1097,7 @@ void scanSaveBtcAddress(const char* qr){
   }
   // Confirm + save on the trusted screen.
   spr.fillSprite(C_BG);
-  uiHeader("SAVE ADDRESS", C_BTC_ACCENT);
+  uiHeaderIcon("SAVE ADDRESS", C_BTC_ACCENT, MI_BOOK);
   fSet(F_BODY); spr.setTextColor(C_TEXT2);
   spr.drawString("Save to address book?", 10, 40); fEnd();
   psbtDrawAddrWrapped(addr, 10, 64, C_FG);
@@ -1125,7 +1124,7 @@ void scanSaveBtcAddress(const char* qr){
 // Returns true if the entry was deleted.
 static bool ab_confirm_delete(int i){
   spr.fillSprite(C_BG);
-  uiHeader("DELETE CONTACT", C_RED);
+  uiHeaderIcon("DELETE CONTACT", C_RED, MI_TRASH);
   fSet(F_BODY); spr.setTextColor(C_TEXT2);
   fDrawCentre("Remove this address from", 120, 56);
   fDrawCentre("the address book?", 120, 72); fEnd();
@@ -1160,7 +1159,7 @@ static void ab_show_entry(int i){
 
   auto draw = [&](){
     spr.fillSprite(C_BG);
-    uiHeader("CONTACT", C_BTC_ACCENT);
+    uiHeaderIcon("CONTACT", C_BTC_ACCENT, MI_BOOK);
     if(showing_qr){
       QRCode qr;
       uint8_t qrBuf[qrcode_getBufferSize(3)];
@@ -1223,7 +1222,7 @@ static void btc_show_addrbook(){
     if(sel < top) top = sel;
     if(sel >= top + ROWS) top = sel - ROWS + 1;
     spr.fillSprite(C_BG);
-    uiHeader("ADDRESS BOOK", C_BTC_ACCENT);
+    uiHeaderIcon("ADDRESS BOOK", C_BTC_ACCENT, MI_BOOK);
     for(int r=0; r<ROWS && (top+r)<total; r++){
       int row = top + r;
       int yy = 44 + r * 38;
@@ -2541,7 +2540,7 @@ static void cmRecord(const psbt_t* ps) {
   }
   if (!cmSave()) LOG_BOOT("[psbt] coin memory: save failed\n");
 }
-// Forget coin history / wipe: every slot back to random.
+// Forget history / wipe: every slot back to random.
 void cmForgetAll() {
   if (g_cmBlob) esp_fill_random(g_cmBlob, CM_SLOTS * 2 * CM_TAG);
   Preferences p; if (p.begin(CM_NS, false, NVSPART_SEC)) { p.clear(); p.end(); }
@@ -2961,10 +2960,10 @@ int airgapPsbtConfirmAndSign(const uint8_t *psbt_bytes, size_t psbt_len,
 // wallet-agnostic (the PSBT names its wallet), so the single-sig / multisig
 // split lives under RECEIVE and WALLETS, not at the top. The two sub-menus
 // are in multisig_ui.inc (included below) because they call its statics.
-void btcReceiveMenu();     // multisig_ui.inc: Single-sig / each multisig wallet / Verify address
-void btcWalletsMenu();     // multisig_ui.inc: Single-sig / each multisig wallet / Import / Export cosigner key
+void btcReceiveMenu();     // multisig_ui.inc: Single-sig / each multisig wallet / Check an address
+void btcWalletsMenu();     // multisig_ui.inc: Single-sig / each multisig wallet / Connect the app / Set up multisig
+void btcSettingsMenu();    // multisig_ui.inc: USB data / Forget history
 void btcExportSingleSig(); // multisig_ui.inc: 3-page single-sig key export (replaces btc_show_export)
-void drawScanLogo(int cx, int cy, uint16_t col, uint16_t bg);   // main.cpp, baked mask (defined earlier)
 
 // Number of registered multisig wallets (0 when the store is unavailable).
 static int btcMsCount() {
@@ -2973,79 +2972,33 @@ static int btcMsCount() {
   for (int i = 0; i < MS_MAX_WALLETS; i++) if (g_ms->w[i].valid) n++;
   return n;
 }
-// Name of the only registered multisig wallet, or NULL if not exactly one.
-static const char* btcMsSoleName() {
-  if (!g_ms) return nullptr;
-  const char* nm = nullptr; int n = 0;
-  for (int i = 0; i < MS_MAX_WALLETS; i++) if (g_ms->w[i].valid) { nm = g_ms->w[i].name; n++; }
-  return (n == 1) ? nm : nullptr;
-}
-
-// ── Door-menu glyphs: same 3px stroke as the main-menu icon family ────────
-// RECEIVE — an arrow dropping into an open tray.
-static void drawIconReceive(int cx, int cy, uint16_t col) {
-  const int t = ICON_STROKE;
-  spr.drawWideLine(cx - 15, cy + 2,  cx - 15, cy + 14, t, col);   // tray left
-  spr.drawWideLine(cx - 15, cy + 14, cx + 15, cy + 14, t, col);   // tray floor
-  spr.drawWideLine(cx + 15, cy + 14, cx + 15, cy + 2,  t, col);   // tray right
-  spr.drawWideLine(cx, cy - 16, cx, cy + 5, t, col);              // shaft
-  spr.drawWideLine(cx - 8, cy - 3, cx, cy + 6, t, col);           // head L
-  spr.drawWideLine(cx + 8, cy - 3, cx, cy + 6, t, col);           // head R
-}
-// WALLETS — three stacked cards with a clasp on the front one.
-static void drawIconWallets(int cx, int cy, uint16_t col) {
-  const int t = ICON_STROKE;
-  spr.drawRoundRect(cx - 16, cy - 2, 32, 18, 4, col);
-  spr.drawRoundRect(cx - 15, cy - 1, 30, 16, 3, col);             // 2px-ish outline without a second colour
-  spr.drawWideLine(cx - 12, cy - 8,  cx + 12, cy - 8,  t, col);   // second card
-  spr.drawWideLine(cx - 8,  cy - 14, cx + 8,  cy - 14, t, col);   // third card
-  spr.fillRect(cx + 6, cy + 4, 7, 6, col);                        // clasp
-}
-
-// Draw the three-card door. sel = highlighted card.
+// The door's page. sel = the chosen row. 26 Dec 2026 (the owner's mock-up): the same page as every other list,
+// with a title, an icon a row and the answers in the corners. It was three tall cards with no title.
 static void btcDoorDraw(int sel) {
-  const int CARD_X = 12, CARD_W = 216, CARD_H = 68, CARD_TOP = 10, CARD_GAP = 8;
-  spr.fillSprite(C_BG);
-  // Live descriptions: RECEIVE and WALLETS say what they will open onto.
-  int ms = btcMsCount(); const char* sole = btcMsSoleName();
-  char dRecv[40], dWal[40];
-  if (ms == 0)        snprintf(dRecv, sizeof dRecv, "Next address");
-  else if (sole && strlen(sole) <= 10) snprintf(dRecv, sizeof dRecv, "Single-sig or %s", sole);   // longer names would run off the card
-  else                snprintf(dRecv, sizeof dRecv, "Single-sig or multisig");
+  // A live line: WALLETS says what it will open onto.
+  int ms = btcMsCount();
+  char dWal[40];
   if (ms == 0)        snprintf(dWal, sizeof dWal, "Single-sig only");
   else                snprintf(dWal, sizeof dWal, "1 single-sig, %d multisig", ms);
+  // 27 Dec 2026 (the owner's mock-up): Settings, so that WALLETS holds only wallets.
 #ifdef FAVILLA_EMBERWILL
-  const char* title[4] = { "SIGN", "RECEIVE", "WALLETS", "EMBERWILL" };
-  const char* desc[4]  = { "Transaction or message", dRecv, dWal, "Inheritance plan, BETA" };
+  const char* title[5] = { "Sign", "Receive", "Wallets", "Emberwill", "Settings" };
+  const char* desc[5]  = { "Transaction or message", "Show or check an address", dWal, "Inheritance plan, BETA", btcUsbSwitchable() ? "USB data, history" : "History" };
+  static const uint8_t icon[5] = { MI_SIGN, MI_RECEIVE, MI_WALLETS, MI_EMBER, MI_GEAR };
+  const int n = 5;
 #else
-  const char* title[3] = { "SIGN", "RECEIVE", "WALLETS" };
-  const char* desc[3]  = { "Transaction or message", dRecv, dWal };
+  const char* title[4] = { "Sign", "Receive", "Wallets", "Settings" };
+  const char* desc[4]  = { "Transaction or message", "Show or check an address", dWal, btcUsbSwitchable() ? "USB data, history" : "History" };
+  static const uint8_t icon[4] = { MI_SIGN, MI_RECEIVE, MI_WALLETS, MI_GEAR };
+  const int n = 4;
 #endif
-  // 28 Oct 2026 (bench): a fourth card, EMBERWILL. Three cards fill the panel,
-  // so the list scrolls: the window of three slides once the selection is
-  // below it.
-  int first = sel > 2 ? sel - 2 : 0;
-  for (int r = 0; r < 3; r++) {
-    int i = first + r;
-    int y = CARD_TOP + r * (CARD_H + CARD_GAP);
-    bool s = (i == sel);
-    // 7 Oct 2026 (Entropy Ember): the shared list card, same as the passphrase
-    // and onboarding choices. Icon grey until selected, then the BTC accent.
-    uint16_t cardBg = uiListCard(CARD_X, y, CARD_W, CARD_H, s, C_BTC_ACCENT, title[i], desc[i], CARD_X + 64);
-    int icx = CARD_X + 34, icy = y + CARD_H / 2;
-    uint16_t icol = s ? C_BTC_ACCENT : C_EB_GREY;
-    if (i == 0)      drawScanLogo(icx, icy, icol, cardBg);
-    else if (i == 1) drawIconReceive(icx, icy, icol);
-    else if (i == 2) drawIconWallets(icx, icy, icol);
-    else             ebMarkSmall(icx - 12, icy - 12, 4, 1);          // the ember, 24 px
-  }
-  dispPush();
+  dispCardList("Bitcoin", title, desc, n, sel, C_BTC_ACCENT, true, -1, -1, icon, MI_BITCOIN, "SLEEP");
 }
 #ifdef FAVILLA_EMBERWILL   // 11cd: Emberwill BETA, its own switch
-static const int BTC_DOOR_SIZE = 4;
+static const int BTC_DOOR_SIZE = 5;
 static bool emwDoorScreen();   // ember_mvp.inc
 #else
-static const int BTC_DOOR_SIZE = 3;
+static const int BTC_DOOR_SIZE = 4;
 #endif
 
 // Collect the spend PIN on-device (same screen and button grammar as the
@@ -3304,7 +3257,7 @@ static bool btcFindOwnAddress(const char* want, uint32_t* change_out, uint32_t* 
 // true + bare lowercase bc1 address in out.
 static bool btcMsgScanAddress(const char* msg, char* out, size_t cap) {
   spr.fillSprite(C_BG);
-  uiHeader("SIGN WITH", C_BTC_ACCENT);
+  uiHeaderIcon("SIGN WITH", C_BTC_ACCENT, MI_SCAN);
   fSet(F_BODY); spr.setTextColor(C_TEXT2);
   { char pv[28]; snprintf(pv, sizeof pv, strlen(msg) > 24 ? "%.22s.." : "%s", msg); fDrawCentre(pv, 120, 64); }
   spr.setTextColor(C_VDIM);
@@ -3537,6 +3490,9 @@ void runBtcDoorMenu() {
         case 2: btcWalletsMenu(); break;
 #ifdef FAVILLA_EMBERWILL
         case 3: if (emwDoorScreen()) { nextState = ST_AIRGAP_SIGN; return; } break;   // scan the plan (PSBT), same scanner as SIGN
+        case 4: btcSettingsMenu(); break;
+#else
+        case 3: btcSettingsMenu(); break;
 #endif
       }
       drainButtonsAfterTransition();

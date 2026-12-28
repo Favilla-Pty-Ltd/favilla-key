@@ -1,4 +1,4 @@
-# Nostr event vectors for src/ember_life.c, signed with embit (BIP-340).
+# Nostr event vectors for parked/ember_life.c, signed with embit (BIP-340).
 import json, hashlib, random, sys
 from embit import ec
 out = sys.argv[1]; rng = random.Random(28)

@@ -1,18 +1,18 @@
 // 11bl (issues #41, #45): src/nostr_verify.h, the check the KEY now makes on
 // every NIP-46 envelope and every NIP-17 seal, against events signed by the
 // BIP-340 reference code (tests/event_verify_vectors.py) and tampered copies.
-// The verifier is the KEY's own (secp256k1.h + antiexfil_host.h schnorr_verify).
+// The verifier is the KEY's own (curve.h curve_schnorr_verify).
 //   python3 tests/event_verify_vectors.py 300 > /tmp/evv.jsonl
 //   g++ -std=c++17 -Wno-deprecated-declarations -fsanitize=address,undefined -Ifuzz/inc -Isrc -Ilib/ArduinoJson/src tests/event_verify_test.cpp -lmbedcrypto -o /tmp/evv && /tmp/evv < /tmp/evv.jsonl
 #include <cstdio>
 #include <iostream>
 #include <string>
-#include "secp256k1.h"
+#include "nip_crypto.h"
 #include "antiexfil_host.h"
 #include "nostr_verify.h"
-bool (*g_nostr_ecdh_hook)(const uint8_t peer_xonly32[32], uint8_t shared[32]) = nullptr;   // secp256k1.h wants it; unused here
+bool (*g_nostr_ecdh_hook)(const uint8_t peer_xonly32[32], uint8_t shared[32]) = nullptr;   // nip_crypto.h wants it; unused here
 
-static bool verifyFn(const uint8_t p[32], const uint8_t m[32], const uint8_t s[64]) { return schnorr_verify(p, m, s); }
+static bool verifyFn(const uint8_t p[32], const uint8_t m[32], const uint8_t s[64]) { return curve_schnorr_verify(p, m, s); }
 
 int main() {
   std::string line; int n = 0, fail = 0, good = 0;

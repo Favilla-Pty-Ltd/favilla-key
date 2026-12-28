@@ -2687,7 +2687,10 @@ static void runBrowsersPage(uint32_t& lp);
 static int chanPairedCount();
 #endif
 #ifdef FAVILLA_BLE_KBD
-static void runBluetoothPage(uint32_t& lp);
+static void runPhonesPage(uint32_t& lp);
+static void btPhonesLine(char* d, size_t n);
+static bool btAppPaired();
+static void btPairFromMenu(uint32_t& lp);
 #endif
 // ── 9i (7 Nov 2026, G0 v17): one-time codes ───────────────────────────────────
 // Josh's ruling B: the secret never leaves the G0. ADD BY QR reads an
@@ -3044,19 +3047,26 @@ static void runCodesPage(uint32_t& lp){
     lp = millis();
   }
 }
+// 27 Dec 2026 (the owner's mock-up): the VAULT lists are drawn as the BITCOIN ones, an icon a row and one in the title.
+static void pkIconRows(const char* title, uint8_t titleIcon, const char* const* nm, const char* const* vl, const uint8_t* ic, int n, int sel, int& off){
+  spr.fillSprite(C_BG);
+  uiIconTitle(title, 14, C_EB_BRASS, titleIcon);
+  uiRows(title, nm, vl, n, sel, off, "LEAVE", -1, -1, true, ic);
+  dispPush();
+}
 static void pkSettings(uint32_t& lp){
   // 4 Nov 2026 (phase 6): rows built per build; three on screen, the list
   // scrolls (same cards and type as before, a thumb when there are more).
-  enum { R_USERS, R_LIMIT, R_BROWSERS, R_BT, R_BATT, R_FLASH, R_RDP, R_SIGNER };   // Dec 2026: R_SIGNER, the U375 signer's updates   // v19: the "In NOSTR mode" row is gone (one door, one PIN); 11ct: R_BATT; 11ep: R_LIMIT; 11eu: R_RDP
+  enum { R_USERS, R_LIMIT, R_BROWSERS, R_PHONES, R_BATT, R_FLASH, R_RDP, R_SIGNER };   // Dec 2026: R_SIGNER, the U375 signer's updates   // v19: the "In NOSTR mode" row is gone (one door, one PIN); 11ct: R_BATT; 11ep: R_LIMIT; 11eu: R_RDP
   int rows[8], nr = 0;
-  rows[nr++] = R_USERS;
-  rows[nr++] = R_LIMIT;   // 11ep: the vault limit (G0 v24)
+#ifdef FAVILLA_BLE_KBD
+  rows[nr++] = R_PHONES;   // 27 Dec 2026 (the owner: pairing was too deep): first, and by the same name as in NOSTR mode
+#endif
 #if defined(FAVILLA_VCHAN)
   rows[nr++] = R_BROWSERS;
 #endif
-#ifdef FAVILLA_BLE_KBD
-  rows[nr++] = R_BT;
-#endif
+  rows[nr++] = R_USERS;
+  rows[nr++] = R_LIMIT;   // 11ep: the vault limit (G0 v24)
 #ifdef FAVILLA_BENCH_PROBES
   rows[nr++] = R_BATT;    // 11ct: the Battery page and its dark view in this life too (bench builds only)
 #endif
@@ -3074,37 +3084,34 @@ static void pkSettings(uint32_t& lp){
     const int VIS = 3;
     auto draw = [&](){   // 11cy: plain rows
       static int off = 0;
-      const char* nm[8]; const char* vl[8]; static char dv[8][32];
+      const char* nm[8]; const char* vl[8]; static char dv[8][32]; uint8_t ic[8] = {0};
       for(int r = 0; r < nr; r++){
         char* d = dv[r]; d[0] = 0;
         switch(rows[r]){
-          case R_USERS: nm[r] = "Usernames";
+          case R_USERS: nm[r] = "Usernames"; ic[r] = MI_USER;
             if(nub < 0) snprintf(d, 32, "%s", "Locked"); else snprintf(d, 32, nub == 0 ? "None yet" : nub == 1 ? "1 saved" : "%d saved", nub); break;
-          case R_LIMIT: nm[r] = "Open limit";
+          case R_LIMIT: nm[r] = "Open limit"; ic[r] = MI_LIMIT;
             if(lim.next != lim.now) snprintf(d, 32, lim.next ? "%d, next restart" : "None, next restart", lim.next);
             else snprintf(d, 32, lim.now ? "%d per sitting" : "No limit", lim.now); break;
 #if defined(FAVILLA_VCHAN)
-          case R_BROWSERS: { nm[r] = "Browsers"; int nb = chanPairedCount(); snprintf(d, 32, nb == 0 ? "None paired" : nb == 1 ? "1 paired" : "%d paired", nb); } break;
+          case R_BROWSERS: { nm[r] = "Browsers"; ic[r] = MI_BROWSER; int nb = chanPairedCount(); snprintf(d, 32, nb == 0 ? "None paired" : nb == 1 ? "1 paired" : "%d paired", nb); } break;
 #endif
 #ifdef FAVILLA_BLE_KBD
-          case R_BT: { nm[r] = "Bluetooth"; const bool set = blek::settingOn();
-            if(g_btLife) snprintf(d, 32, "%s", !set ? "Off from next start" : blek::ready() ? "Connected" : "On");
-            else snprintf(d, 32, "%s", set ? "On from next start" : "Off"); } break;
+          case R_PHONES: nm[r] = "Phones"; ic[r] = MI_PHONE; btPhonesLine(d, 32); break;
 #endif
 #ifdef FAVILLA_BENCH_PROBES
-          case R_BATT: nm[r] = "Battery"; break;   // 11cy: actions carry no status
+          case R_BATT: nm[r] = "Battery"; ic[r] = MI_BATTERY; break;   // 11cy: actions carry no status
 #endif
-          case R_FLASH: nm[r] = "Flash mode"; break;
-          case R_RDP: { nm[r] = "Readout lock"; const int a = g0_rdp_rank(rdpNow), b = g0_rdp_rank(rdpNext);
+          case R_FLASH: nm[r] = "Flash mode"; ic[r] = MI_FLASH; break;
+          case R_RDP: { nm[r] = "Readout lock"; ic[r] = MI_LOCK; const int a = g0_rdp_rank(rdpNow), b = g0_rdp_rank(rdpNext);
             if(!rdpOk) snprintf(d, 32, "%s", "Could not read");
             else if(b > a) snprintf(d, 32, "Level %d after restart", b);
             else snprintf(d, 32, a == 0 ? "None (dev unit)" : "Level %d", a); } break;
-          case R_SIGNER: nm[r] = "Signer"; snprintf(d, 32, "%s", SIGNER_IMAGE_LEN ? "Update" : "Version"); break;
+          case R_SIGNER: nm[r] = "Signer"; ic[r] = MI_CHIP; snprintf(d, 32, "%s", SIGNER_IMAGE_LEN ? "Update" : "Version"); break;
         }
         vl[r] = d;
       }
-      uiRows("SETTINGS", nm, vl, nr, sel, off);
-      dispPush();
+      pkIconRows("SETTINGS", MI_GEAR, nm, vl, ic, nr, sel, off);
     };
     draw(); clearButtonPending();
     int choice = -1;
@@ -3122,7 +3129,7 @@ static void pkSettings(uint32_t& lp){
     else if(choice == R_BROWSERS) runBrowsersPage(lp);
 #endif
 #ifdef FAVILLA_BLE_KBD
-    else if(choice == R_BT) runBluetoothPage(lp);
+    else if(choice == R_PHONES) runPhonesPage(lp);
 #endif
 #ifdef FAVILLA_BENCH_PROBES
     else if(choice == R_BATT){ g_lifeMenuTick = [](){ pkSerialTick(); pkTripwire(); }; lastActivity = millis(); runBatteryPage(); g_lifeMenuTick = nullptr; }   // 11cu: the dim timer starts at the open
@@ -3582,25 +3589,36 @@ static void runVaultBackupPage(uint32_t& lp){
     pkPageMsg("BACKUP", l1, l2[0] ? l2 : nullptr); pwWaitBack(lp);
   }
 }
+// 27 Dec 2026 (the owner: "Bluetooth pairing might be a little too deep in the menu"): while no phone has the app
+// paired, Pair a phone is the first row here. Once one has, the row goes and it lives in Settings > Phones.
 static uint32_t pkMenu(){
-  int sel = 0; uint32_t lp = millis();
-  const int N = 5;   // 9i: Passkeys, Passwords, Codes, Settings. #131: Backup
+  enum { V_PAIR, V_KEYS, V_PW, V_CODES, V_BACKUP, V_SET };
+  int sel = 0, off = 0; uint32_t lp = millis();
   for(;;){
     if(pkLeaveNow()) return lp;   // 6c: no flash of this menu on the way out
-    auto draw = [&](){   // 11cy: plain rows
-      static int off = 0;
-      char d0[24], d1[24], d2[24], d3[24];
-      { int nk = favilla::rk_count(); snprintf(d0, sizeof d0, nk == 1 ? "1 saved" : "%d saved", nk); }
-      { int np = favilla::rk_pw_count(); snprintf(d1, sizeof d1, np == 1 ? "1 saved" : "%d saved", np); }
-      { int nc = favilla::rk_totp_count(); snprintf(d2, sizeof d2, nc == 1 ? "1 code" : "%d codes", nc); }
-      { uint32_t lt = 0; uint16_t ln = 0;   // #131: where the backup stands
-        if(favilla::rk_dirty()) snprintf(d3, sizeof d3, "Changes waiting");
-        else if(vbLastLoad(&lt, &ln)){ time_t tt = (time_t)lt; struct tm tmv; localtime_r(&tt, &tmv); char mon[8]; strftime(mon, sizeof mon, "%b", &tmv); snprintf(d3, sizeof d3, "%d %s", tmv.tm_mday, mon); }
-        else snprintf(d3, sizeof d3, "Not yet"); }
-      const char* nm[N] = { "Passkeys", "Passwords", "Codes", "Backup", "Settings" };
-      const char* vl[N] = { d0, d1, d2, d3, nullptr };   // statuses, so they sit on the right
-      uiRows("VAULT", nm, vl, N, sel, off);
-      dispPush();
+    int row[6], n = 0;
+#ifdef FAVILLA_BLE_KBD
+    if(!btAppPaired()) row[n++] = V_PAIR;
+#endif
+    row[n++] = V_KEYS; row[n++] = V_PW; row[n++] = V_CODES; row[n++] = V_BACKUP; row[n++] = V_SET;
+    if(sel >= n) sel = n - 1;
+    auto draw = [&](){
+      char d[6][24]; const char* nm[6]; const char* vl[6]; uint8_t ic[6];
+      for(int r = 0; r < n; r++){
+        char* t = d[r]; const size_t T = sizeof d[r]; vl[r] = t;
+        switch(row[r]){
+          case V_PAIR:  nm[r] = "Pair a phone"; ic[r] = MI_PHONE;    snprintf(t, T, "Do this first"); break;
+          case V_KEYS:  { nm[r] = "Passkeys";  ic[r] = MI_PASSKEY;  const int k = favilla::rk_count();      if(k) snprintf(t, T, "%d saved", k); else snprintf(t, T, "None yet"); } break;
+          case V_PW:    { nm[r] = "Passwords"; ic[r] = MI_PASSWORD; const int k = favilla::rk_pw_count();   if(k) snprintf(t, T, "%d saved", k); else snprintf(t, T, "None yet"); } break;
+          case V_CODES: { nm[r] = "Codes";     ic[r] = MI_CODE;     const int k = favilla::rk_totp_count(); if(k) snprintf(t, T, k == 1 ? "1 code" : "%d codes", k); else snprintf(t, T, "None yet"); } break;
+          case V_BACKUP: { nm[r] = "Backup";   ic[r] = MI_BACKUP;   uint32_t lt = 0; uint16_t ln = 0;   // #131: where the backup stands
+            if(favilla::rk_dirty()) snprintf(t, T, "Changes waiting");
+            else if(vbLastLoad(&lt, &ln)){ time_t tt = (time_t)lt; struct tm tmv; localtime_r(&tt, &tmv); char mon[8]; strftime(mon, sizeof mon, "%b", &tmv); snprintf(t, T, "%d %s", tmv.tm_mday, mon); }
+            else snprintf(t, T, "Not yet"); } break;
+          default:      nm[r] = "Settings"; ic[r] = MI_GEAR; snprintf(t, T, "Phones, limits"); break;
+        }
+      }
+      pkIconRows("VAULT", MI_LOCK, nm, vl, ic, n, sel, off);
     };
     draw(); clearButtonPending();
     int choice = -1;
@@ -3609,16 +3627,22 @@ static uint32_t pkMenu(){
       if(tickSleepGesture()) return lp;
       if(pkMenuLeave(lp)) return lp;      // a site is asking, the door wedged, or idle: back to the home loop
       if(btn4.isPressed()) return lp;
-      if(btn1.isPressed()){ sel = (sel + 1) % N; draw(); }
-      else if(btn3.isPressed()){ sel = (sel + N - 1) % N; draw(); }
-      if(btn2.isPressed()) choice = sel;
+      if(btn1.isPressed()){ sel = (sel + 1) % n; draw(); }
+      else if(btn3.isPressed()){ sel = (sel + n - 1) % n; draw(); }
+      if(btn2.isPressed()) choice = row[sel];
       delay(10);
     }
-    if(choice == 0){ runPasskeysPage(); lp = millis(); continue; }
-    if(choice == 1){ runPasswordsPage(lp); lp = millis(); continue; }
-    if(choice == 2){ runCodesPage(lp); lp = millis(); continue; }
-    if(choice == 3){ runVaultBackupPage(lp); lp = millis(); continue; }
-    pkSettings(lp); lp = millis();
+    switch(choice){
+#ifdef FAVILLA_BLE_KBD
+      case V_PAIR:   btPairFromMenu(lp); sel = 0; off = 0; break;
+#endif
+      case V_KEYS:   runPasskeysPage(); break;
+      case V_PW:     runPasswordsPage(lp); break;
+      case V_CODES:  runCodesPage(lp); break;
+      case V_BACKUP: runVaultBackupPage(lp); break;
+      default:       pkSettings(lp); break;
+    }
+    lp = millis();
   }
 }
 // PASSKEY > Settings > Usernames (4 Nov 2026): the usernames book. ADD ONE types a
@@ -4228,7 +4252,7 @@ static chan::Status chanCodeRun(const char* site, uint64_t t, uint8_t flags, uin
 #endif
 #endif
 #ifdef FAVILLA_BLE_KBD
-// ── Settings > Bluetooth (4 Nov 2026, Vault phase 6) ─────────────────────────
+// ── Settings > Phones, Bluetooth (4 Nov 2026, Vault phase 6) ─────────────────────────
 // The setting is read at power-on: changing it here never starts or stops the
 // radio in this life. Phones pair only from PAIR A PHONE, in a Bluetooth life.
 static bool btYesNo(uint32_t& lp){
@@ -4365,7 +4389,7 @@ static void btPairScreen(uint32_t& lp){
            !appAsked ? "not asked" : appPaired ? "paired" : "not paired", blek::peersCount(), blek::peersCount() == 1 ? "" : "s");
   // 11cg: good news closes by itself; "not paired" waits for a press.
   if(appAsked){
-    if(appPaired) wp::done("PAIR A PHONE", "App paired", "Sign-ins go only to the app.");
+    if(appPaired) wp::done("PAIR A PHONE", "Phone paired", "To add one: Settings, Phones.");
     else { pkPage("PAIR A PHONE", "App not paired", "Nothing was saved.", nullptr, "ENTER TO GO BACK"); pwWaitBack(lp); }
   }
   else if(asked){
@@ -4373,6 +4397,79 @@ static void btPairScreen(uint32_t& lp){
     else { pkPage("PAIR A PHONE", "Not paired", "Nothing was saved.", nullptr, "ENTER TO GO BACK"); pwWaitBack(lp); }
   }
   lp = millis();
+}
+// ── 27 Dec 2026: pairing where a new owner looks for it ─────────────────────
+// Paired means the Favilla app holds a pairing, not only that a phone is bonded: the bond alone does nothing.
+static bool btAppPaired(){
+#ifdef FAVILLA_PK_RESTORABLE
+  return ag::known() > 0;
+#else
+  return blek::peersCount() > 0;
+#endif
+}
+static void btPhonesLine(char* d, size_t n){
+#ifdef FAVILLA_PK_RESTORABLE
+  const int k = ag::known();
+#else
+  const int k = blek::peersCount();
+#endif
+  if(!blek::settingOn()) snprintf(d, n, "Bluetooth is off");
+  else if(k) snprintf(d, n, "%d paired", k);
+  else snprintf(d, n, blek::peersCount() ? "App not paired yet" : "None paired");
+}
+// What the next unlock should do about pairing ("sys"): pairnext 1 = open it in NOSTR (chosen at setup), 2 = open it in
+// VAULT (Bluetooth was just turned on from the row); pairno 1 = the owner said Not now, so NOSTR stops asking.
+static uint8_t btPairFlag(const char* key){ Preferences p; uint8_t v = 0; if(p.begin("sys", true)){ v = p.getUChar(key, 0); p.end(); } return v; }
+static void btPairFlagSet(const char* key, uint8_t v){ Preferences p; if(p.begin("sys", false)){ if(v) p.putUChar(key, v); else p.remove(key); p.end(); } }
+// VAULT's row, and Phones > Pair a phone. Bluetooth is decided at the start of a life, so with it off the KEY offers to
+// turn it on and restart; the door survives that, and pairing opens after the PIN.
+static void btPairFromMenu(uint32_t& lp){
+  if(g_btLife){ btPairScreen(lp); return; }
+  const bool on = blek::settingOn();
+  pkAsk("PAIR A PHONE", on ? "Restart needed" : "Bluetooth is off", on ? "Bluetooth starts with the KEY." : "Turn it on and restart?", "Pairing opens after your PIN.", "LEAVE", on ? "RESTART" : "TURN ON");
+  if(!btYesNo(lp)) return;
+  if(!on && !blek::settingSet(true)){ pkPageMsg("PAIR A PHONE", "Not turned on.", "The setting could not be written."); pwWaitBack(lp); return; }
+  btPairFlagSet("pairnext", 2);
+  LOG_BOOT("[BT] turned on from Pair a phone: restarting in VAULT mode, pairing opens after the PIN\n");
+  passkeyLock("restart to pair a phone");   // the PIN is out of RAM before the restart
+  cleanRestart();
+}
+// VAULT, after the PIN: once, if the row above asked for the restart. Bluetooth comes up beside the unlock; give it a moment.
+static void btPairAfterRestart(uint32_t& lp){
+  if(btPairFlag("pairnext") != 2) return;
+  btPairFlagSet("pairnext", 0);
+  if(!g_btLife) return;   // it did not start this life (a failed start): the row is still there
+  if(!blek::s_up){
+    pkWorking("PAIR A PHONE", "Starting", "Bluetooth is coming up.", nullptr);
+    const uint32_t t0 = millis();
+    while(!blek::s_up && millis() - t0 < 15000UL){ pumpInputs(); btn3.poll(); btn4.poll(); pkSerialTick(); pkTripwire(); if(tickSleepGesture()) return; delay(20); }
+  }
+  btPairScreen(lp);
+}
+// NOSTR over Bluetooth, after the PIN: nothing works there without the app, so the KEY asks until a phone is paired or
+// the owner says Not now. Its home is four fixed tiles, with no room for a row.
+void btPairAtNostrUnlock(){
+  uint32_t lp = millis();
+  const bool chosen = btPairFlag("pairnext") == 1;
+  if(chosen) btPairFlagSet("pairnext", 0);
+  if(btAppPaired()) return;
+  if(!chosen){
+    if(btPairFlag("pairno")) return;
+    if(dimActive) idleDimWake();
+    pkAsk("PAIR A PHONE", "Pair now?", "Open the Favilla app,", "then tap Pair KEY.", "NOT NOW", "PAIR");
+    clearButtonPending();
+    const uint32_t t0 = millis(); int a = 0;
+    while(!a && millis() - t0 < 60000UL){   // nobody there: no answer is stored, it asks again at the next PIN
+      pumpInputs(); btn3.poll(); btn4.poll(); esp_task_wdt_reset();
+      if(tickSleepGesture()) return;
+      if(btn4.isPressed()) a = 2; else if(btn2.isPressed()) a = 1;
+      delay(10);
+    }
+    if(a == 2){ btPairFlagSet("pairno", 1); LOG_BOOT("[BT] pairing: Not now. It stays in Settings > Phones\n"); }
+    if(a != 1) return;
+  }
+  LOG_BOOT("[BT] opening pairing after the NOSTR unlock%s\n", chosen ? " (chosen at setup)" : "");
+  btPairScreen(lp);
 }
 // 9c: Bluetooth off / on for the app only / on with the keyboard as well.
 // Both settings are read at power-on, so a change applies from the next start.
@@ -4404,26 +4501,22 @@ static void btModePicker(uint32_t& lp){
     pwWaitBack(lp); return;
   }
 }
-static void runBluetoothPage(uint32_t& lp){
-  int sel = 0;
+// Settings > Phones (27 Dec 2026; it was Settings > Bluetooth): pair, forget, and Bluetooth itself.
+static void runPhonesPage(uint32_t& lp){
+  int sel = 0, off = 0;
   for(;;){
     if(pkLeaveNow()) return;
-    const bool set = blek::settingOn(); const int np = blek::peersCount();
-    fEnd(); spr.fillSprite(C_BG);
-    uiTrackLabel("BLUETOOTH", 120, 14, C_EB_BRASS);
-    char d[40];
+    char d0[40], d2[40];
+    btPhonesLine(d0, sizeof d0);
     { const int m = btModeNow(); const bool now = g_btLife && blek::s_up;   // 9c: what this life runs vs what the next start will
       const int live = !now ? 0 : blek::kbOn() ? 2 : 1;
       static const char* M[3] = { "Off", "App only", "App and keyboard" };
-      if(m == live || (!g_btLife && m == 0)) snprintf(d, sizeof d, "%s", M[m]); else snprintf(d, sizeof d, "%s, next start", M[m]); }
-    uiListCard(12, 52, 216, 42, sel == 0, C_EB_BRASS, "Bluetooth", d, 24);
-    snprintf(d, sizeof d, "%s", !g_btLife ? "Needs it on at start" : np >= blek::MAX_PEERS ? "List full" : blek::ready() ? "A phone is connected" : "Ready");
-    uiListCard(12, 98, 216, 42, sel == 1, C_EB_BRASS, "Pair a phone", d, 24);
-    snprintf(d, sizeof d, np == 0 ? "None paired" : np == 1 ? "1 paired" : "%d paired", np);
-    uiListCard(12, 144, 216, 42, sel == 2, C_EB_BRASS, "Forget phones", d, 24);
-    uiTrackLabel("ENTER TO OPEN", 120, 196, C_EB_BRASS);
-    uiTrackLabel("BACK TO LEAVE", 120, 216, C_EB_GREY);
-    dispPush(); clearButtonPending();
+      if(m == live || (!g_btLife && m == 0)) snprintf(d2, sizeof d2, "%s", M[m]); else snprintf(d2, sizeof d2, "%s, next start", M[m]); }
+    const char* nm[3] = { "Pair a phone", "Forget phones", "Bluetooth" };
+    const char* vl[3] = { blek::peersCount() >= blek::MAX_PEERS ? "List full" : d0, "They can pair again", d2 };
+    static const uint8_t ic[3] = { MI_PHONE, MI_FORGET, MI_BLUETOOTH };
+    pkIconRows("PHONES", MI_PHONE, nm, vl, ic, 3, sel, off);
+    clearButtonPending();
     int act = 0;
     while(!act){ pumpInputs(); btn3.poll(); btn4.poll(); pkSerialTick(); pkTripwire();
       if(tickSleepGesture() || pkMenuLeave(lp) || btn4.isPressed()) return;
@@ -4431,13 +4524,9 @@ static void runBluetoothPage(uint32_t& lp){
       delay(10); }
     lp = millis();
     if(act == 1) continue;
-    if(sel == 0){
-      (void)set; btModePicker(lp);   // 9c
-    } else if(sel == 1){
-      btPairScreen(lp);
-    } else {
-      btForgetScreen(lp);
-    }
+    if(sel == 0) btPairFromMenu(lp);
+    else if(sel == 1) btForgetScreen(lp);
+    else btModePicker(lp);   // 9c
     lp = millis();
   }
 }
@@ -4637,8 +4726,11 @@ static void passkeyLifeRun(){
 #endif
   }
   bootMarkEnd("opening the vault (first-login copy, backup key, index)");   // 11gs
-  pkHome();
   uint32_t lastUse = millis();
+#ifdef FAVILLA_BLE_KBD
+  btPairAfterRestart(lastUse); lastUse = millis();   // 27 Dec 2026
+#endif
+  pkHome();
   bool shown = false; uint32_t shownSeq = 0; unsigned long shownAt = 0;
   for(;;){
     esp_task_wdt_reset();

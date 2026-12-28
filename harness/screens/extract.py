@@ -1,0 +1,35 @@
+#!/usr/bin/env python3
+"""Copies the KEY's own drawing functions out of src/ into one header, so the screen test runs the real code.
+Each name is a function defined at the start of a line and closed by a } at the start of a line.
+usage: extract.py <src> > drawing.h      extract.py <src> vault > vault.h      extract.py <src> nostr > nostr.h"""
+import re, sys, os
+src = sys.argv[1]
+WANT = [("key/battery_dim.inc", ["blend565"]),
+        ("key/brand.inc", ["ebMix", "ebTarget", "ebMarkSmall"]),
+        ("key/menus.inc", ["blitA4"]),
+        ("key/bunker.inc", ["uiHeaderCaps", "uiMenuIcon", "uiCapsWidth", "uiFitCaps", "uiIconTitle", "uiHeaderIcon", "uiHeader", "uiNoHeader", "uiBigTick"]),
+        ("key/brand.inc", ["uiTrackWidth", "uiCornerAnswers", "uiTrackLabel", "uiHoldFooter", "uiUpper", "uiListCard", "uiRows"]),
+        ("key/menus.inc", ["dispCardList", "pinDrawLabel"]),
+        ("key/battery_dim.inc", ["uiWrapCentre"]),
+        ("bitcoin_menu.inc", ["btcMsCount", "btcDoorDraw", "psbtDrawAddrWrapped"])]
+# VAULT mode's menus and the pairing questions (test_vault.h has what is around them).
+VAULT = [("passkey_life.inc", ["pkPage", "pkAsk", "pkIconRows", "btYesNo", "btAppPaired", "btPhonesLine", "btPairFlag", "btPairFlagSet", "btPairFromMenu",
+                               "btPairAfterRestart", "btPairAtNostrUnlock", "btModeNow", "runPhonesPage", "pkSettings", "pkMenu"])]
+# The NOSTR page and Settings (test_nostr.h has what is around them). "=" is a table or a struct, copied to its closing };
+NOSTR = [("key/menus.inc", ["menuPick", "nostrApps", "runNostrMenu", "networkChangeMode", "runNetworkMenu", "runScreenMenu", "runSoundMenu", "runSleepMenu",
+                            "=struct AdvRow", "=static const AdvRow kAdvRows[]", "runAdvancedMenu", "runDeviceMenu", "runSecurityMenu", "runSettingsMenu"])]
+for path, names in (VAULT if "vault" in sys.argv[2:] else NOSTR if "nostr" in sys.argv[2:] else WANT):
+    text = open(os.path.join(src, path), encoding="utf-8").read()
+    for n in names:
+        if n[0] == "=":
+            i = text.index("\n" + n[1:]) + 1; e = text.index("};", i) + 2
+            print("// " + path); print(text[i:e]); print(); continue
+        m = None
+        for c in re.finditer(r"^(?:static |inline |__attribute__\(\(unused\)\) )*[\w ]+[\w*]\s*\*?\s*" + n + r"\s*\(", text, re.M):
+            brace, semi = text.find("{", c.end()), text.find(";", c.end())
+            if brace != -1 and (semi == -1 or brace < semi): m = c
+        if not m: sys.exit("extract.py: %s not found in %s" % (n, path))
+        line_end = text.find("\n", text.find("{", m.end()))
+        first = text[m.start():line_end]
+        end = line_end if first.count("{") == first.count("}") else text.index("\n}", line_end) + 2
+        print("// " + path); print(text[m.start():end]); print()

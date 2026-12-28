@@ -9,6 +9,7 @@
 #   make boot BOOT_PUB=key.pub [BOOT_KEY_KIND=1]
 #                     -> build-boot/favilla_u375_boot.elf: the bootloader with
 #                        that HSS public key (kind 0 = TEST, 1 = production)
+#   EMBER=1           with Emberwill, which is parked and left out by default (docs/PARKED_FEATURES.md)
 #   APP_VERSION=N     the image's version number (anti-rollback), default 1
 #   FLOOR=N           with BOOTED=1: once this image boots, nothing below N boots again (default 0)
 # Toolchain: arm-none-eabi-gcc (CI: Ubuntu's gcc-arm-none-eabi).
@@ -28,16 +29,27 @@ BB   := build-boot
 APP_VERSION ?= 1
 FLOOR ?= 0          # the floor this image raises to once it has booted (0 = none)
 BOOT_KEY_KIND ?= 0
+EMBER ?= 0          # 1 = Emberwill in the image (parked, docs/PARKED_FEATURES.md)
 T    := arm-none-eabi-
 
 CPU  := -mcpu=cortex-m33 -mthumb -mfloat-abi=soft
 DEFS := -DFAV_U3 -DSTM32U375xx -DUSE_HAL_DRIVER \
         -DECMULT_WINDOW_SIZE=2 -DCOMB_BLOCKS=2 -DCOMB_TEETH=5 \
         -DENABLE_MODULE_EXTRAKEYS=1 -DENABLE_MODULE_SCHNORRSIG=1 -DENABLE_MODULE_ECDH=1 -DENABLE_MODULE_RECOVERY=1 \
-        -DUSE_EXTERNAL_DEFAULT_CALLBACKS=1
+        -DUSE_EXTERNAL_DEFAULT_CALLBACKS=1 \
+        -DFAVILLA_UNROLLED_SHA256   # libsecp256k1's own SHA-256: the G0's smaller loop is not needed here
+ifneq ($(strip $(EMBER)),1)
+DEFS += -DFAV_NO_EMBER
+PARKED :=
+else
+PARKED := $(wildcard $(G0)/parked/ember*.c)
+endif
 INC  := -I. -I$(HAL)/Inc -I$(DEV)/Include -I$(CORE) \
         -I$(G0)/include -I$(G0)/src -I$(G0)/lib/secp256k1/include -I$(G0)/lib/g0crypto \
         -I$(G0)/lib/aes128 -I$(G0)/lib/tinyaes -I$(G0)/lib/scp03 -I$(G0)/lib/p256m -I$(G0)/boot
+ifneq ($(PARKED),)
+INC  += -I$(G0)/parked
+endif
 # Reproducible: no paths or dates in the image.
 REPRO := -ffile-prefix-map=$(abspath $(G0))=g0 -ffile-prefix-map=$(abspath .)=u3
 CFLAGS := $(CPU) $(DEFS) $(INC) $(REPRO) -Os -Wall -ffunction-sections -fdata-sections -fno-common
@@ -47,7 +59,7 @@ CFLAGS += -DFAV_HCHK   # 15 Dec 2026: the breach check's hashes on the signer (g
 endif
 LIBFLAGS := $(CFLAGS) -Wno-unused-function -Wno-unused-parameter
 
-APP := $(wildcard $(G0)/src/*.c) u3_crt.c
+APP := $(wildcard $(G0)/src/*.c) $(PARKED) u3_crt.c
 LIB := $(G0)/lib/secp256k1/src/secp256k1.c $(G0)/lib/secp256k1/src/precomputed_ecmult.c \
        $(G0)/lib/secp256k1/src/precomputed_ecmult_gen.c \
        $(G0)/lib/g0crypto/sha256.c $(G0)/lib/g0crypto/sha512.c $(G0)/lib/g0crypto/ripemd160.c \
@@ -100,7 +112,7 @@ $(B)/app $(B)/lib $(B)/hal:
 	mkdir -p $@
 
 # The app's objects also depend on the headers here and in src (simple and safe).
-$(APP_O): $(wildcard *.h *.inc $(G0)/src/*.h $(G0)/src/*.inc $(G0)/include/*.h)
+$(APP_O): $(wildcard *.h *.inc $(G0)/src/*.h $(G0)/src/*.inc $(G0)/src/signer/*.inc $(G0)/parked/*.h $(G0)/parked/*.inc $(G0)/include/*.h)
 
 $(ELF): $(APP_O) $(LIB_O) $(HAL_O) $(ASM_O) $(LD) Makefile
 	$(T)gcc $(CPU) -T $(LD) -Wl,--gc-sections -Wl,-Map=$(B)/favilla_u375.map -Wl,--build-id=none \

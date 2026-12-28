@@ -1,0 +1,200 @@
+// Draws the BITCOIN, VAULT and NOSTR modes' menus with the firmware's own code (src/key/*.inc, src/multisig_ui.inc) and walks them
+// with scripted button presses. Checks where each press leads, that nothing is drawn past the panel or over the
+// scroll bar, and writes each page as a .ppm (OUT/*.ppm) to look at.   sh harness/screens/run.sh [OUT]
+#include "stub.h"
+static uint16_t ebMix(uint16_t a, uint16_t b, uint8_t t);
+static uint16_t mix(uint16_t bg, uint16_t fg, int a){ return a >= 255 ? fg : ebMix(bg, fg, (uint8_t)a); }
+void Spr::drawString(const char* s, int x, int y){
+  words.push_back(s);
+  for (; *s; s++) { uint8_t u = *s; if (u == ' ' || !f->has[u]) { x += f->space; continue; }
+    auto& q = f->g[u]; if (x == 0) x -= q.dx;
+    for (int j = 0; j < q.h; j++) for (int i = 0; i < q.w; i++) { int a = q.bmp[j * q.w + i]; if (!a) continue;
+      int X = x + q.dx + i, Y = y + f->asc - q.dy + j; if (X > right) right = X;
+      if (X >= 0 && X < 240 && Y >= 0 && Y < 240) px[Y][X] = mix(px[Y][X], col, a); }
+    x += q.adv; }
+}
+void Spr::drawWideLine(float x0, float y0, float x1, float y1, float w, uint16_t c){
+  for (int y = 0; y < 240; y++) for (int x = 0; x < 240; x++) { float dx = x1 - x0, dy = y1 - y0, t = ((x - x0) * dx + (y - y0) * dy) / (dx * dx + dy * dy); t = t < 0 ? 0 : t > 1 ? 1 : t;
+    float d = hypotf(x - x0 - t * dx, y - y0 - t * dy), a = w / 2 + .5f - d; if (a > 0) put(x, y, mix(px[y][x], c, a >= 1 ? 255 : (int)(a * 255))); }
+}
+#include "psbt.h"
+#include "psbt_sign.h"
+#include "multisig.h"
+#include "ur_psbt.h"
+#include "ms_vectors.h"
+static ms_store_t* g_ms = nullptr; static bip32_xpub g_ms_our_xpub; static bool g_ms_our_valid = false;
+static uint8_t* g_ms_scratch = nullptr; static uint8_t g_btc_master_fp[4]; static bip32_xpub g_btc_account_xpub; static bool g_btc_xpub_valid = false;
+static ur_decoder_t* urAirgapDec = nullptr;
+static bool urAirgapEnsure(){ if (!urAirgapDec) urAirgapDec = (ur_decoder_t*)malloc(sizeof(ur_decoder_t)); ur_decoder_reset(urAirgapDec); return true; }
+static bool msEnsureMem(){ return g_ms != nullptr; } static bool ms_store_save(){ return true; }
+static uint32_t g_btc_recv_index = 0; static bool g_acctOk = true; static bool btc_load_account_xpub(){ return g_acctOk; } static bool btc_derive_pubkey_pub(uint32_t, uint32_t, uint8_t o[33]){ memset(o, 2, 33); return true; }
+static std::string g_opened;   // pages outside this test: only their name
+static void btc_show_receive(){ g_opened = "receive"; } static void btc_show_wallet_info(){ g_opened = "info"; } static void btc_show_addrbook(){ g_opened = "book"; }
+static void cmForgetAll(){ g_opened = "forgot"; }
+static bool g_usb = false; static bool btcUsbSwitchable(){ return true; } static bool btcUsbOn(){ return g_usb; } static void btcUsbSave(bool on){ g_usb = on; } static void btcUsbApply(bool){}
+#include "drawing.h"
+#include "multisig_ui.inc"
+#include "test_vault.h"
+#include "test_nostr.h"
+
+static int g_fail = 0, g_checks = 0; static const char* g_out = "."; static std::string g_page; static int g_n = 0;
+#define CHECK(c, what) do { g_checks++; if (!(c)) { g_fail++; printf("  FAIL %s (page \"%s\", said \"%s\", opened \"%s\")\n", what, g_page.c_str(), g_said.c_str(), g_opened.c_str()); } } while (0)
+static bool g_list = false;
+void shot(const char* what){
+  g_page.clear(); for (auto& w : spr.words) g_page += w;
+  if (spr.right > 239) { g_fail++; printf("  FAIL text to x %d, past the panel: %s\n", spr.right, g_page.c_str()); }
+  g_checks++; (void)what;
+}
+static void save(const char* name){
+  char p[300]; snprintf(p, sizeof p, "%s/%02d-%s.ppm", g_out, ++g_n, name); FILE* f = fopen(p, "wb"); if (!f) return;
+  fprintf(f, "P6 240 240 255\n"); for (auto& r : spr.px) for (uint16_t c : r) { fputc((c >> 11) * 255 / 31, f); fputc((c >> 5 & 63) * 255 / 63, f); fputc((c & 31) * 255 / 31, f); } fclose(f);
+}
+static bool has(const char* s){ return g_page.find(s) != std::string::npos; }
+template <class F> static void run(const char* keys, F f, const char* code = nullptr){
+  g_script.clear(); g_polls = 0; g_said.clear(); g_opened.clear();
+  for (const char* k = keys; *k; k++) g_script.push_back({*k, *k == '"' && code ? code : ""});
+  try { f(); } catch (ScriptOver&) {}
+  if (g_stuck) { g_stuck = false; g_fail++; printf("  FAIL %s: nobody took \"%c\" (%d left) on \"%s\"\n", keys, g_script[0].key, (int)g_script.size(), g_page.c_str()); }
+}
+// The gap between the words and the scroll bar (x 235 to 237), rows only.
+static bool barClear(){ for (int y = 46; y < 186; y++) if (spr.px[y][233] != C_BG) return false; return true; }
+
+int main(int argc, char** argv){
+  if (argc > 1) g_out = argv[1];
+  static ms_store_t st; ms_store_init(&st); g_ms = &st; g_ms_scratch = (uint8_t*)malloc(UR_MAX_MESSAGE);
+  memcpy(g_btc_master_fp, MS_KAT_FP0, 4); CHECK(ms_xpub_from_string(MS_KAT_XPUBSTR_0, strlen(MS_KAT_XPUBSTR_0), &g_ms_our_xpub), "our key"); g_ms_our_valid = true;
+  g_btc_account_xpub = g_ms_our_xpub; g_btc_xpub_valid = true;
+
+  puts("The door");
+  for (int i = 0; i < 3; i++) { btcDoorDraw(i); CHECK(has("SIGN") && has("RECEIVE") && has("WALLETS") && has("SLEEP") && has("Show or check an address"), "door rows"); CHECK(barClear(), "clear of the scroll bar"); }
+  btcDoorDraw(3); CHECK(has("SETTINGS") && has("USB data, history") && !has("SIGN"), "the fourth row"); save("door-down"); btcDoorDraw(0); save("door");
+
+  puts("Setting up a multisig on a KEY with none");
+  run("", btcWalletsMenu); CHECK(has("SETUPMULTISIG") || has("SET") , "one row for multisig"); save("wallets-empty");
+  run("E", btcReceiveMenu); CHECK(g_opened == "receive", "Receive, then Single-sig"); run("", btcReceiveMenu); CHECK(has("CHECKANADDRESS"), "and checking, with no multisig"); save("receive-no-multisig");
+  run("", btcSetupMultisig); CHECK(has("SHARE") && has("Show its code to the app"), "three steps"); save("setup-1");
+  g_shownQrs = 0; run("E", btcSetupMultisig); CHECK(g_shownQrs >= 1, "step 1 shows this KEY's code"); CHECK(strncasecmp(g_lastQr.c_str(), "ur:crypto-account", 17) == 0, "as a crypto-account"); run("EB", btcSetupMultisig); save("setup-2");
+  g_said.clear(); run("EBE\"", btcSetupMultisig, "not a wallet"); CHECK(g_said.find("ERROR") == 0 && btcMsCount() == 0, "a wrong code adds nothing");
+  run("DDE", btcSetupMultisig); CHECK(g_said == "ERROR Add the wallet first", "step 3 before step 2 says so");
+  run("DE\"", btcSetupMultisig, MS_KAT_CONFIG); CHECK(btcMsCount() == 0 && has("Any 2 of 3 can spend") && has("Same codes in the app?"), "asked before it is added"); save("add-wallet");
+  run("DE\"B", btcSetupMultisig, MS_KAT_CONFIG); CHECK(btcMsCount() == 0, "BACK adds nothing");
+  run("DE\"E", btcSetupMultisig, MS_KAT_CONFIG); CHECK(btcMsCount() == 0, "a tap of ENTER adds nothing: it takes the hold");
+  // The whole thing in one sitting: share, scan, hold, then ENTER on step 3 and the app's first address.
+  g_script = { {'E', ""}, {'B', ""}, {'E', ""}, {'"', MS_KAT_CONFIG}, {'H', ""}, {'E', ""}, {'"', MS_KAT_ADDR_0_0} }; g_polls = 0; g_said.clear();
+  try { btcSetupMultisig(); } catch (ScriptOver&) {}
+  CHECK(btcMsCount() == 1, "the hold adds it"); CHECK(has("It matches") && has("KAT 2of3"), "and step 3 checks the new wallet"); save("it-matches");
+  run("DE\"", btcSetupMultisig, MS_KAT_CONFIG); CHECK(g_said == "ERROR Already added", "twice is refused");
+  { std::string other = "bc1qwqdg6squsna38e46795at95yu9atm8azzmyvckulcc7kytlcckxswvvzej"; run("DDE\"", btcSetupMultisig, other.c_str()); CHECK(has("Not this wallet") && has("Do not send to it."), "another wallet's address is refused"); save("no-match"); }
+  { uint8_t fp[4]; memcpy(fp, g_btc_master_fp, 4); g_btc_master_fp[0] ^= 1; ms_wallet_t keep = st.w[0]; st.w[0].valid = 0; run("DE\"", btcSetupMultisig, MS_KAT_CONFIG);
+    CHECK(btcMsCount() == 0 && has("not one of its keys"), "a wallet this KEY is not in is refused"); save("not-in-wallet"); st.w[0] = keep; memcpy(g_btc_master_fp, fp, 4); }
+
+  puts("Every other page");
+  btcDoorDraw(1); CHECK(has("1 single-sig, 1 multisig"), "door counts it"); save("door-one");
+  run("", btcReceiveMenu); save("receive"); run("DDE\"", btcReceiveMenu, MS_KAT_ADDR_0_0); CHECK(has("It matches") && has("KAT 2of3"), "a multisig address, found by itself");
+  run("", btcWalletsMenu); save("wallets"); CHECK(barClear(), "clear of the scroll bar"); run("DDD", btcWalletsMenu); CHECK(has("SETUPMULTISIG"), "setup row"); save("wallets-down"); CHECK(barClear(), "clear of the scroll bar");
+  run("DDDE", btcWalletsMenu); CHECK(has("SHARE"), "row 4 is the setup");
+  run("E", btcWalletsMenu); CHECK(has("ADDRESSBOOK"), "single-sig"); CHECK(!has("KEY") , "with no export left in it"); save("single-sig");
+  run("EE", btcWalletsMenu); CHECK(g_opened == "info", "single 1"); run("EDE", btcWalletsMenu); CHECK(g_opened == "book", "single 2");
+  run("DDE", btcWalletsMenu); CHECK(has("ADDRESSESONLY") && has("WATCH-ONLYKEY"), "row 3 connects the app"); save("connect-app");
+  run("DDEE", btcWalletsMenu); CHECK(has("0to99") || has("0 to 99") || has("0TO99"), "the batches"); save("addresses-only");
+  g_shownQrs = 0; run("DDEDE", btcWalletsMenu); CHECK(g_shownQrs >= 1, "the watch-only key is shown");
+  run("", btcSettingsMenu); CHECK(has("USBDATA") && has("FORGETHISTORY"), "BITCOIN settings"); save("btc-settings");
+  run("E", btcSettingsMenu); CHECK(g_usb, "USB data turns on"); run("DEH", btcSettingsMenu); CHECK(g_opened == "forgot", "forget, on a hold"); run("DE", btcSettingsMenu); CHECK(g_opened.empty(), "not on a tap"); save("forget");
+
+  puts("Check an address: the everyday wallet (the BIP-84 test words; addresses made with embit)");
+  { bip32_xpub keep = g_btc_account_xpub; static const char X[] = "xpub6CatWdiZiodmUeTDp8LT5or8nmbKNcuyvz7WyksVFkKB4RHwCD3XyuvPEbvqAQY3rAPshWcMLoP2fMFMKHPJ4ZeZXYVUhLv1VMrjPC7PW6V";
+    CHECK(ms_xpub_from_string(X, strlen(X), &g_btc_account_xpub), "the account key");
+    struct { const char* a; const char* say; } in[] = { {"bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu", "Receive address #0 of"}, {"bitcoin:BC1QNJG0JD8228AQ7EGYZACY8CYS3KNF9XVRERKF9G?amount=1", "Receive address #1 of"},
+      {"bc1q8c6fshw2dlwun7ekn9qwf37cu2rn755upcp6el", "Change address #0 of"}, {"bc1q5nlgay52lh6segw8cmsxu2x0kgfphf57a00fd9", "Receive address #37 of"}, {"bc1q307g9p95ef5m8te5sgnv8nrfy4f6jn6xxt2vee", "Change address #1000 of"} };
+    for (uint32_t from : {0u, 40u, 99u}) { g_btc_recv_index = from; for (auto& t : in) { run("DDE\"", btcReceiveMenu, t.a); CHECK(has("It matches") && has(t.say) && has("Single-sig"), t.say); } }
+    run("DDE\"", btcReceiveMenu, in[3].a); save("check-yes");
+    run("DDE\"", btcReceiveMenu, "bc1qp9sekv80s3fnqy8yssgwtejc47vlfrlccvh7nh"); CHECK(has("Not found") && has("Do not send to it."), "one past the search is not called ours"); save("check-no");
+    run("DDE\"", btcReceiveMenu, "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4"); CHECK(has("Not found"), "a stranger's address");
+    run("DDE\"", btcReceiveMenu, "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t5"); CHECK(g_said == "ERROR Not a bc1 address", "one letter wrong");
+    run("DDE\"", btcReceiveMenu, "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa"); CHECK(g_said == "ERROR Not a bc1 address", "an old kind of address");
+    run("DDE\"", btcReceiveMenu, "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr"); CHECK(has("Not found"), "taproot: not one of this KEY's");
+    run("DDE\"", btcReceiveMenu, "bc1qwqdg6squsna38e46795at95yu9atm8azzmyvckulcc7kytlcckxswvvzej"); CHECK(has("Not found"), "another multisig's address");
+    g_acctOk = false; run("DDE\"", btcReceiveMenu, in[0].a); CHECK(g_said == "ERROR Wallet not derived", "never 'not found' when it could not look"); g_acctOk = true;
+    g_btc_account_xpub = keep; g_btc_recv_index = 0; }
+  run("DE", btcWalletsMenu); save("multisig"); run("DEDDD", btcWalletsMenu); CHECK(has("DELETE"), "delete row"); save("multisig-down");
+  run("DEE", btcWalletsMenu); save("multisig-info"); run("DEDDE", btcWalletsMenu); save("cosigners");
+  run("DEDDDE", btcWalletsMenu); CHECK(btcMsCount() == 1, "delete asks"); save("delete"); run("DEDDDEE", btcWalletsMenu); CHECK(btcMsCount() == 1, "a tap deletes nothing");
+
+  puts("Long names");
+  for (const char* nm : {"WWWWWWWWWWWWWWWWWWWWWWW", "The Coverage Family Vault", "Family", "x", "A  B"}) {
+    snprintf(st.w[0].name, MS_NAME_LEN, "%s", nm);
+    run("D", btcWalletsMenu); CHECK(barClear(), "clear of the scroll bar"); if (nm[0] == 'W' || nm[0] == 'T') save("long-row");
+    run("DE", btcWalletsMenu); if (nm[0] == 'W' || nm[0] == 'T') save("long-title"); btcDoorDraw(1); run("D", btcReceiveMenu); }
+  snprintf(st.w[0].name, MS_NAME_LEN, "Family");
+  run("DEDDDEH", btcWalletsMenu); CHECK(btcMsCount() == 0, "the hold deletes");
+
+  puts("VAULT: pairing a phone");
+  auto menu = [](){ pkMenu(); }; auto nostr = [](){ btPairAtNostrUnlock(); }; auto after = [](){ uint32_t lp = 0; btPairAfterRestart(lp); };
+  run("", menu); CHECK(has("PAIRAPHONE") && has("Do this first") && has("PASSKEYS"), "first row while no phone is paired"); save("vault-new"); CHECK(barClear(), "clear of the scroll bar");
+  run("E", menu); CHECK(g_opened == "pairing;" && has("PAIRAPHONE"), "it opens pairing, and stays when nothing was paired");
+  v_bonds = 1; run("", menu); CHECK(has("PAIRAPHONE"), "a phone with no app paired is not paired"); v_bonds = 0;
+  v_sys["test-pairs"] = 1; run("E", menu); CHECK(g_opened == "pairing;" && !has("PAIRAPHONE") && has("PASSKEYS"), "once paired, the row goes"); v_sys.clear();
+  v_keys = 12; v_pw = 108; v_codes = 1; run("", menu); CHECK(has("12 saved") && has("108 saved") && has("1 code"), "the counts"); save("vault-paired");
+  const char* want[] = {"passkeys;", "passwords;", "codes;", "backup;"}; std::string keys = "E"; for (auto w : want) { run(keys.c_str(), menu); CHECK(g_opened == w, w); keys = "D" + keys; }
+  run("DDDD", menu); CHECK(has("SETTINGS"), "the last row"); save("vault-down"); run("U", menu); CHECK(has("SETTINGS"), "UP wraps");
+  run("DDDDE", menu); CHECK(has("PHONES") && has("1 paired") && has("BROWSERS"), "Settings: Phones first"); save("vault-settings"); CHECK(barClear(), "clear of the scroll bar");
+  { const char* w[] = {"browsers;", "usernames;", "limit;", "flash;", "readout;", "signer;"}; std::string k = "DDDD" "ED"; for (auto x : w) { run((k + "E").c_str(), menu); CHECK(g_opened == x, x); if (x[0] == 's') save("vault-settings-down"); k += "D"; } }
+  run("DDDDEE", menu); CHECK(has("PAIRAPHONE") && has("FORGETPHONES") && has("BLUETOOTH") && has("App only"), "Phones"); save("phones");
+  run("DDDDEEE", menu); CHECK(g_opened == "pairing;", "pair another"); run("DDDDEEDE", menu); CHECK(g_opened == "forget;", "forget"); run("DDDDEEDDE", menu); CHECK(g_opened == "bluetooth;", "Bluetooth itself");
+
+  puts("Bluetooth off");
+  v_apps = v_bonds = 0; v_on = false; v_life = false; v_up = false;
+  run("E", menu); CHECK(has("Bluetooth is off") && has("TURN") && g_opened.empty(), "it offers to turn it on"); save("bluetooth-off");
+  run("EB", menu); CHECK(!v_on && !v_restarts && v_sys.empty(), "LEAVE changes nothing");
+  v_nvsOk = false; run("EE", menu); CHECK(g_said == "Not turned on." && !v_restarts, "a setting that did not save does not restart"); v_nvsOk = true;
+  { bool went = false; try { run("EE", menu); } catch (Restarted&) { went = true; } CHECK(went && v_on && v_locks == 1 && v_sys["pairnext"] == 2, "TURN ON: saved, the PIN wiped, restart"); }
+  v_life = true; run("", after); CHECK(g_opened == "pairing;" && v_up && v_sys.empty(), "after the PIN pairing opens, once Bluetooth is up"); run("", after); CHECK(g_opened.empty(), "and only once");
+  v_sys["pairnext"] = 2; v_life = false; run("", after); CHECK(g_opened.empty() && v_sys.empty(), "Bluetooth did not start: no loop"); v_life = false; run("E", menu); CHECK(has("Restart needed"), "on, but not this time"); save("restart-needed"); v_life = true;
+
+  puts("NOSTR over Bluetooth, after the PIN");
+  v_sys["pairnext"] = 1; run("", nostr); CHECK(g_opened == "pairing;" && v_sys.empty(), "chosen at setup: straight to pairing");
+  run("E", nostr); CHECK(g_opened == "pairing;" && v_sys.empty(), "not paired: it asks, ENTER pairs");
+  g_script.clear(); g_polls = -8000; g_opened.clear(); try { nostr(); } catch (ScriptOver&) {} CHECK(g_opened.empty() && v_sys.empty() && has("Pair now?"), "nobody there: no answer is kept"); save("pair-now");
+  run("B", nostr); CHECK(g_opened.empty() && v_sys["pairno"] == 1, "NOT NOW is kept"); run("", nostr); CHECK(g_opened.empty(), "and it does not ask again");
+  v_sys.clear(); v_apps = 1; run("", nostr); CHECK(g_opened.empty(), "paired: nothing is asked");
+  puts("The NOSTR page and Settings, on Wi-Fi");
+  auto nos = [](){ nextState = currentState = ST_MENU; runNostrMenu(); }; auto set = [](){ nextState = currentState = ST_MENU; runSettingsMenu(); };
+  // Nothing cut short, nothing in the scroll bar's gap.
+  auto tidy = [](const char* what){ CHECK(!has(".."), what); CHECK(barClear(), what); };
+  run("", nos); CHECK(has("PHONE") && has("APPS") && has("MYNPUB") && has("In the phone's browser") && has("Sign for other apps"), "Phone, Apps, My npub"); tidy("nostr"); save("nostr-wifi");
+  run("E", nos); CHECK(g_opened == "browser;", "Phone: the browser steps"); run("DDE", nos); CHECK(g_opened == "npub;", "My npub"); run("B", nos); CHECK(nextState == ST_MENU && g_opened.empty(), "BACK goes home");
+  run("DE", nos); CHECK(g_opened == "status;" && nextState == ST_BUNKER_STATUS && currentState == ST_BUNKER_STATUS && bunkerActive, "Apps: on, and its page"); run("DE", nos); CHECK(g_opened == "status;" && bunkerActive, "already on: its page"); bunkerActive = false;
+  n_net = false; run("DE", nos); CHECK(g_said == "ERROR No Wi-Fi" && !bunkerActive && nextState == ST_MENU && currentState == ST_MENU, "no Wi-Fi: undone, and said"); n_net = true;
+  effectiveMode = MODE_OFFLINE; run("DE", nos); CHECK(g_said == "ERROR Needs Wi-Fi" && !bunkerActive, "offline: said"); effectiveMode = MODE_NETWORK;
+  n_npub = false; run("DDE", nos); CHECK(nextState == ST_MENU, "a pairing PIN over the npub is left to be drawn"); n_npub = true;
+  run("", set); CHECK(has("NETWORK") && has("SECURITY") && has("SIGNING") && has("Wi-Fi, relays, mode"), "Settings"); tidy("settings"); save("settings-wifi"); run("U", set); CHECK(has("DEVICE") && has("Screen, sound, sleep"), "Device last"); tidy("settings"); save("settings-down");
+  run("E", set); CHECK(has("WI-FINETWORKS") && has("RELAYS") && has("CHANGEMODE"), "Network"); tidy("network"); save("network"); run("EE", set); CHECK(g_opened == "wifi;", "Wi-Fi networks");
+  run("EDE", set); CHECK(nextState == ST_RELAYS && relaySelIdx == 0, "Relays leaves the menus"); run("EDDE", set); CHECK(g_opened == "modes+bt;", "Change mode offers Bluetooth");
+  n_mode = MODE_OFFLINE; run("EDDE", set); CHECK(g_opened == "modes+bt;applied;" && deviceMode == MODE_OFFLINE && has("CHANGEMODE"), "a mode picked is applied, and the list stays"); deviceMode = MODE_NETWORK;
+  n_mode = MODE_BLUETOOTH; { bool went = false; try { run("EDDE", set); } catch (Restarted&) { went = true; } CHECK(went && n_bt == 1, "Bluetooth: saved, restart"); } n_restart = false; n_bt = -1; run("EDDE", set); CHECK(n_bt == -1, "not when the owner says no"); n_restart = true; n_mode = -1;
+  run("DDE", set); CHECK(g_opened == "runSigningSettings;" && has("SIGNING"), "Signing, and back to the list");
+  { const char* w[] = {"runSecuritySettings;", "runLockChordMenu;", "runCoverModeMenu;", "runReconnectConfirmMenu;", "runReadLimitMenu;", "runDeleteKeyPage;"}; std::string k = "DE"; for (auto x : w) { run(k.c_str(), set); tidy(x); if (x[3] == 'S') save("security"); if (x[3] == 'D') { save("security-down"); CHECK(has("DELETEKEY") && has("Erase the key for good"), "delete last"); } run((k + "E").c_str(), set); CHECK(g_opened == x, x); k += "D"; } }
+  run("UE", set); CHECK(has("SCREEN") && has("SOUNDANDTOUCH") && has("SLEEP") && has("After 5 minutes"), "Device"); tidy("device"); save("device");
+  run("UEDDD", set); CHECK(has("BATTERY") && has("82%"), "the charge"); run("UEDDDDD", set); CHECK(has("REGULATORY") && has("RCM and FCC labels"), "Regulatory on the first page of Device: three presses from home"); tidy("device"); save("device-middle"); run("UEU", set); CHECK(has("ADVANCED"), "Advanced last"); tidy("device"); save("device-down");
+  AUTO_SLEEP_MS = 60000; run("UE", set); CHECK(has("After 1 minute") && !has("minutes"), "one minute"); AUTO_SLEEP_MS = 0; run("UE", set); CHECK(has("Auto sleep is off"), "never"); AUTO_SLEEP_MS = 300000; battPercent = -1; run("UEDDD", set); CHECK(!has("%"), "no gauge, no number"); battPercent = 82;
+  { struct { const char* keys; const char* opens; const char* pic; } w[] = {
+      {"UEEE", "runBrightnessMenu;", "screen"}, {"UEEDE", "runQrBrightnessMenu;", nullptr}, {"UEEDDE", "runUiColourMenu;", nullptr}, {"UEDEE", "runFeedbackMenu;", "sound"}, {"UEDEDE", "runKeyClickMenu;", nullptr},
+      {"UEDDEE", "goSleep;", "sleep"}, {"UEDDEDE", "runAutoSleepMenu;", nullptr}, {"UEDDDE", "runBatteryPage;", nullptr}, {"UEDDDDE", "runAbout;", nullptr}, {"UEDDDDDE", "runRegulatory;", nullptr},
+      {"UEUEE", "flash;", "advanced"}, {"UEUEDE", "runHapticCalPage;", nullptr}, {"UEUEDDE", "runHapticTestPage;", nullptr}, {"UEUEDDDE", "runPasskeysNostr;", "advanced-down"}, {"UEUEDDDDE", "runHotspotIdleMenu;", nullptr}, {"UEUEDDDDDE", "runWifiPowerMenu;", "advanced-end"} };
+    for (auto& x : w) { std::string k = x.keys; run(k.substr(0, k.size() - 1).c_str(), set); tidy(x.opens); if (x.pic) save(x.pic); run(x.keys, set); CHECK(g_opened == x.opens, x.opens); } }
+
+  puts("The same over Bluetooth");
+  g_nostrBtLife = true; effectiveMode = MODE_OFFLINE; v_on = true; v_apps = v_bonds = 1;
+  run("", nos); CHECK(has("PHONE") && has("1 paired"), "the phone count"); tidy("nostr"); save("nostr-bluetooth"); v_apps = v_bonds = 0; run("", nos); CHECK(has("None paired"), "none"); v_bonds = 1; run("", nos); CHECK(has("App not paired yet"), "half paired"); tidy("nostr"); v_apps = 1;
+  run("E", nos); CHECK(has("PAIRAPHONE") && has("FORGETPHONES") && has("Bluetooth, Wi-Fi, offline"), "Phones, straight from the NOSTR page"); tidy("phones"); save("nostr-phones"); run("EE", nos); CHECK(g_opened == "pairing;", "pair"); run("EDE", nos); CHECK(g_opened == "forget;", "forget"); run("EDDE", nos); CHECK(g_opened == "modes+bt;", "change mode"); run("EB", nos); CHECK(has("MYNPUB"), "BACK returns to the NOSTR page");
+  run("DE", nos); CHECK(has("Use the Favilla app") && has("then Sign for other apps.") && !bunkerActive, "Apps says where its switch is"); save("nostr-apps-bluetooth"); run("DEB", nos); CHECK(has("MYNPUB"), "and BACK returns");
+  run("", set); CHECK(has("PHONES") && has("1 paired") && !has("NETWORK"), "Settings: Phones, no network"); tidy("settings"); save("settings-bluetooth"); run("E", set); CHECK(has("PAIRAPHONE"), "the same page");
+  run("UEUEU", set); CHECK(has("PASSKEYS") && !has("HOTSPOT") && !has("WI-FI"), "no Wi-Fi rows in Advanced"); tidy("advanced");
+  n_mode = MODE_NETWORK; { bool went = false; try { run("EDDE", nos); } catch (Restarted&) { went = true; } CHECK(went && n_bt == 0 && deviceMode == MODE_NETWORK, "back to Wi-Fi: saved, restart"); } n_mode = MODE_BLUETOOTH; n_bt = -1; run("EDDE", nos); CHECK(n_bt == -1, "Bluetooth again changes nothing"); n_mode = -1;
+
+  puts("Something else needs the screen: every page above lets go");
+  for (const char* k : {"E", "UE", "UEE", "UEUE", "DE", "UEDDE"}) { g_script.clear(); for (const char* q = k; *q; q++) g_script.push_back({*q, ""}); g_polls = 0; nextState = ST_RELAYS; n_away = 0; bool out = false; try { runSettingsMenu(); out = true; } catch (ScriptOver&) {} n_away = -1; CHECK(out && nextState == ST_MENU, k); }
+  for (const char* k : {"", "E", "DE"}) { g_script.clear(); for (const char* q = k; *q; q++) g_script.push_back({*q, ""}); g_polls = 0; nextState = ST_RELAYS; n_away = 0; bool out = false; try { runNostrMenu(); out = true; } catch (ScriptOver&) {} n_away = -1; CHECK(out && nextState == ST_MENU, "nostr"); }
+  pendingApproval = true; run("", set); CHECK(nextState == ST_APPROVAL && g_opened == "approval;", "an approval is shown"); pendingApproval = false;
+  printf("%d checks, %d failed, %d pages in %s\n", g_checks, g_fail, g_n, g_out); return g_fail ? 1 : 0;
+}

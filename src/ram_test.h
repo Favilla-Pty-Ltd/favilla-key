@@ -1,7 +1,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // ram_test.h — RAM TEST: prove the boot scrub clears what a life leaves behind
 //                                                                   [BENCH ONLY]
-// Settings > Device > RAM test   (bench env: pio run -e favilla_key_bench)
+// Settings > Device > Advanced > RAM test   (bench env: pio run -e favilla_key_bench)
 //
 // Plants a canary across the places a secret really leaves residue, frees it
 // (so it is exactly like leftover String copies / buffers), then soft-restarts.

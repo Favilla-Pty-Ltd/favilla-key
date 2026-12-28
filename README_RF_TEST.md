@@ -60,7 +60,7 @@ and **Bluetooth** mode selected.
     same row again.
 - Wi-Fi and Bluetooth are never on together in this build (EMC mode G is
     not available).
-- The RF test and EMC tests pages are also in **Settings > Device**.
+- The RF test and EMC tests pages are also in **Settings > Device > Advanced**.
 
 Buttons:
 

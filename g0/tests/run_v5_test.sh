@@ -2,9 +2,9 @@
 # v5 / v5.1 host test: runs the REAL fetch_blob_se / g0_read_mode_pcr / seed_inner_crypt
 # from src/main.c (extracted verbatim) against a fake SE that holds MODE_PCR.
 # Run from the project root.
-set -e
+set -eo pipefail
 python3 - <<'PY'
-src=open("src/main.c").read()
+import sys; sys.path.insert(0,"tests"); from signer_src import read; src=read()
 def grab(a, b):
     i=src.index(a); return src[i:src.index(b, i)]
 parts=[grab("static const uint8_t INNER_PKT_MAGIC[4]", "\n")+"\n",

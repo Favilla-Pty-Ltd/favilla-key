@@ -1,4 +1,4 @@
-/* host_ember_tx.c — src/ember_tx.c against embit and the BIP-143 KAT. 28 Oct 2026.
+/* host_ember_tx.c — parked/ember_tx.c against embit and the BIP-143 KAT. 28 Oct 2026.
  * Run tests/run_ember_tx.sh from the project root. */
 #include "ember_tx.h"
 #include "data/tx_vectors.h"

@@ -29,8 +29,8 @@ paper and notes.
 | What | Where |
 |---|---|
 | Design study | `docs/PQSB_SPLIT.md` |
-| The KEY's side (derive, script, coarse test, spend checks, openings) | `g0/src/pqv.c`, `g0/src/pqv.h` |
-| The G0 command, registers, record page | `g0/src/pqv_glue.inc`, `g0/src/key_store.c` (`ks_pqv_*`) |
+| The KEY's side (derive, script, coarse test, spend checks, openings) | `g0/parked/pqv.c`, `g0/parked/pqv.h` |
+| The G0 command, registers, record page | `g0/parked/pqv_glue.inc`, `g0/src/key_store.c` (`ks_pqv_*`) |
 | The ESP32 screens and driver | `src/multisig_ui.inc` (`btcVault*`, `pqv*`), `src/g0_signer.cpp` (`g0_pqv`) |
 | The phone's side, reference | `harness/pqsb_split/phone.py` |
 | The phone's side, web page | `harness/pqsb_split/web/core.js`, `page.html` |

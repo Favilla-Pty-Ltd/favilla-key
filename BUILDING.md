@@ -25,7 +25,7 @@ Everyday bench build with the channel (11u, 11 Nov 2026): `-e favilla_key_fido_p
 the light-sleep build with the USB serial port off and the browser channel on
 (the S3's four IN endpoints: serial took two). The log and console are in the
 extension's options page (Bench panel), and the KEY is put on its flashing port
-from Settings > Device > Flash mode (or the Bench panel's Flash mode button)
+from Settings > Device > Advanced > Flash mode (or the Bench panel's Flash mode button)
 before `-t upload`, since esptool has no serial port to toggle. Start from a
 copy of the pm core folder:
 

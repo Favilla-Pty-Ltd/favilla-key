@@ -1,8 +1,9 @@
 /* Restorable passkeys host test (30 Oct 2026, v2 after review). Runs the REAL
- * src/pk_glue.inc and the REAL kg0_iv / kg0_seal from main.c (extracted by
+ * src/pk_glue.inc and the REAL door-PIN layers (door_key, door_ref_set,
+ * door_check, inner1_crypt: signer/pins.inc and scalar.inc, extracted by
  * run_pk_test.sh) against a fake SE that models:
- *   - the master blob: sealed by PKMASTER, read back the way fetch_scalar_se
- *     does (K_G0 CBC decrypt with the SCALAR IV);
+ *   - the master blob: sealed by PKMASTER under door 3's key, read back in the
+ *     passkey session;
  *   - the scratch P-256 object: owner/policy, delete, create, private-only
  *     write, sign (mbedtls), and a write that lands but answers with a bad MAC
  *     (the session is then dead);
@@ -49,7 +50,12 @@ static void entropy_mix(const uint8_t *d, size_t n) {
 #include "hedge.inc"   /* v18: the firmware's own hedge32 */
 static void host_challenge(uint8_t hc[8]) { uint8_t h[32]; entropy_mix((const uint8_t *)"hc", 2); sha256(g_pool, 32, h); memcpy(hc, h, 8); }
 static int relay_xfer(void *c, const uint8_t *a, size_t al, uint8_t *r, size_t rc, size_t *rl) { (void)c;(void)a;(void)al;(void)r;(void)rc;(void)rl; return -1; }
-#include "extracted_pk.inc"   /* REAL kg0_iv + kg0_seal from main.c */
+/* PIN mods (13 Dec 2026): door secrets held, references in a RAM stand-in for the key store's page */
+static uint8_t g_psec[4][32], g_psec_ok = 0; static uint8_t g_refs[4][8], g_ref_set[4];
+static int ks_ref_load(uint8_t d, uint8_t r[8]) { if (!g_ref_set[d]) return 0; memcpy(r, g_refs[d], 8); return 1; }
+static int ks_ref_store(uint8_t d, const uint8_t r[8]) { if (g_ref_set[d]) return !memcmp(g_refs[d], r, 8); memcpy(g_refs[d], r, 8); g_ref_set[d] = 1; return 1; }
+static int pl_ok(uint8_t d) { (void)d; return 1; }
+#include "extracted_pk.inc"   /* REAL door-PIN layers */
 
 /* ---- fake SE ---- */
 static mbedtls_ecp_group G;
@@ -220,6 +226,7 @@ static int seal_master(const uint8_t spk[32]) {
 int main(void) {
     srand(42); mbedtls_ecp_group_init(&G); mbedtls_ecp_group_load(&G, MBEDTLS_ECP_DP_SECP256R1);
     for (int i = 0; i < 32; i++) g_kg0[i] = (uint8_t)(0x5A ^ i);
+    for (int d = 1; d <= 3; d++) { memset(g_psec[d], 0x40 + d, 32); g_psec_ok |= (uint8_t)(1u << d); }   /* the three PINs typed */
     v3_value(fake_pcr);   /* a passkey window is open unless a check says otherwise */
     printf("restorable passkeys G0 host test (pk_glue.inc, G0 v16: signed in the G0)\n");
 
@@ -247,7 +254,7 @@ int main(void) {
     g_pk_master_done = 0; g_seal_window = 0;
     CHECK(seal_master(KAT_SPK) != 0, "PKMASTER outside the seal window: refused (a running ESP32 cannot plant a master)");
     g_seal_window = 1; g_pk_master_done = 0; seal_master(KAT_SPK); g_seal_window = 0;
-    { uint8_t blob[32], x[32] = {7}, got[32]; kg0_seal(x, blob);   /* what PROVISION hands out: the SCALAR IV */
+    { uint8_t blob[32], x[32] = {7}, got[32]; memcpy(blob, x, 32); inner1_crypt(blob, 1);   /* what PROVISION hands out: door 1's layer */
       memcpy(g_pkm_in, blob, 32); g_pkm_valid = 1;                  /* with the real master's tag, or a made-up one */
       CHECK(pk_fetch_master(got) != 0, "v19: a PROVISION blob handed in as the master: refused (its tag does not check)");
       give_pkm(); }

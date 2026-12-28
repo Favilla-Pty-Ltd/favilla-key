@@ -13,10 +13,10 @@
 //                   Multisig -> Show QR) or a single-QR Coldcard text file.
 //                   Confirms name / policy / every cosigner fingerprint (ours
 //                   marked) before saving. Refuses configs we are not part of.
-//   <wallet>        Receive, Verify address, Cosigners, Delete
+//   <wallet>        Receive, Cosigners, Delete
 //   Receive         address browser at the wallet's bookmark: up/down = index,
 //                   ENTER = scan-to-verify, BACK = leave (bookmark saved)
-//   Verify address  camera: scan an address QR from Sparrow/BlueWallet, search
+//   Check an address  camera: scan an address QR from Sparrow/BlueWallet, search
 //                   both chains outward from the bookmark, verdict screen.
 //   Export key      page 0: animated UR crypto-account (wpkh m/84 + wsh m/48/2)
 //                   page 1: text [fp/48h/0h/0h/2h]xpub...  (up/down toggles)
@@ -32,7 +32,7 @@
 // ab_scan_to_add(): synchronous, live preview, camera torn down on exit.
 static bool msScanOneQr(const char* header, const char* prompt, unsigned long timeoutMs) {
   spr.fillSprite(C_BG);
-  uiHeader(header, C_BTC_ACCENT);
+  uiHeaderIcon(header, C_BTC_ACCENT, MI_SCAN);
   fSet(F_BODY); spr.setTextColor(C_EB_GREY);
   fDrawCentre(prompt, 120, 108); fEnd();
   dispPush(); delay(600);
@@ -62,7 +62,7 @@ static int msScanUrOrText(const char* header, const char* prompt, uint8_t* out, 
   if (!urAirgapEnsure()) { dispError("UR: no memory"); errorPause(); return -1; }
   ur_decoder_reset(urAirgapDec);
   spr.fillSprite(C_BG);
-  uiHeader(header, C_BTC_ACCENT);
+  uiHeaderIcon(header, C_BTC_ACCENT, MI_SCAN);
   fSet(F_BODY); spr.setTextColor(C_EB_GREY);
   fDrawCentre(prompt, 120, 108); fEnd();
   dispPush(); delay(600);
@@ -137,7 +137,7 @@ static int msCosignerPages(const ms_wallet_t* w){ return (w->n + MS_CS_PER_PAGE 
 static void msDrawCosignersPage(const ms_wallet_t* w, const char* header, uint16_t accent, int page,
                                 const char* holdAction, const char* sub, float hp) {
   spr.fillSprite(C_BG);
-  uiHeader(header, accent);
+  uiHeaderIcon(header, accent, holdAction ? MI_KEYRING : MI_COSIGNERS);
   char pol[16]; msPolicyStr(w, pol, sizeof(pol));
   fSet(F_HEAD); spr.setTextColor(C_EB_INK); fDrawCentre(w->name, 120, 34); fEnd();
   int pages = msCosignerPages(w);
@@ -145,7 +145,7 @@ static void msDrawCosignersPage(const ms_wallet_t* w, const char* header, uint16
   { char l[48];
     if (pages > 1) snprintf(l, sizeof(l), "%s multisig   keys %d-%d of %u", pol, page * MS_CS_PER_PAGE + 1,
                             (page + 1) * MS_CS_PER_PAGE < w->n ? (page + 1) * MS_CS_PER_PAGE : w->n, (unsigned)w->n);
-    else snprintf(l, sizeof(l), "%s multisig, P2WSH", pol);
+    else snprintf(l, sizeof(l), "Any %s can spend", pol);   // 26 Dec 2026: said "2 of 3 multisig, P2WSH"
     fDrawCentre(l, 120, 54); } fEnd();
   int y = 78;
   for (int i = page * MS_CS_PER_PAGE; i < w->n && i < (page + 1) * MS_CS_PER_PAGE; i++) {
@@ -158,10 +158,12 @@ static void msDrawCosignersPage(const ms_wallet_t* w, const char* header, uint16
     y += 18;
   }
   if (w->our_index == 0xFF) {
-    fSet(F_BODY); spr.setTextColor(C_RED); fDrawCentre("This KEY is not a cosigner", 120, 186); fEnd();
+    fSet(F_BODY); spr.setTextColor(C_RED); fDrawCentre("This KEY is not one of its keys", 120, w->n <= 5 ? 174 : 184); fEnd();   // 26 Dec 2026: at 186 the footer cut it in half
+  } else if (holdAction && w->n <= 5) {   // the check that matters before adding it; there is room up to five keys
+    fSet(F_BODY); spr.setTextColor(C_EB_INK); fDrawCentre("Same codes in the app?", 120, 174); fEnd();
   }
   if (holdAction) uiHoldFooter(holdAction, sub, hp, accent);
-  else { spr.fillRect(0, 196, 240, 44, C_BG); fSet(F_SMALL); spr.setTextColor(C_EB_GREY); fDrawCentre(sub ? sub : "BACK to leave", 120, 214); }
+  else { spr.fillRect(0, 200, 240, 40, C_BG); fSet(F_SMALL); spr.setTextColor(C_EB_GREY); fDrawCentre(sub ? sub : "BACK to leave", 120, 214); }
   dispPush();
 }
 // Read-only cosigner pages (COSIGNERS, NOT A COSIGNER). UP/DOWN page, ENTER or BACK leaves.
@@ -186,9 +188,9 @@ static bool msConfirmRegister(const ms_wallet_t* w) {
   int page = 0, pages = msCosignerPages(w), seen = 0;
   auto draw = [&](float hp){
     bool all = (seen >= pages - 1);
-    msDrawCosignersPage(w, "REGISTER WALLET", C_BTC_ACCENT, page,
-                        all ? "HOLD ENTER TO REGISTER" : "DOWN FOR MORE KEYS",
-                        all ? "BACK cancels" : "See every key before registering", hp);
+    msDrawCosignersPage(w, "ADD WALLET?", C_BTC_ACCENT, page,
+                        all ? "HOLD ENTER TO ADD" : "DOWN FOR MORE KEYS",
+                        all ? "BACK cancels" : "See every key before adding it", hp);
   };
   draw(0);
   drainButtonsAfterTransition();
@@ -204,7 +206,7 @@ static bool msConfirmRegister(const ms_wallet_t* w) {
     if (seen < pages - 1) continue;
     float hp = holdSince(btn2, shown, 1500);
     if (hp >= 1.0f) { btn2.resetHold(); g_ceremonyStart = millis(); return true; }
-    if (hp > 0 || last > 0) { uiHoldFooter("HOLD ENTER TO REGISTER", hp > 0 ? "Let go to stop" : "BACK cancels", hp, C_BTC_ACCENT);
+    if (hp > 0 || last > 0) { uiHoldFooter("HOLD ENTER TO ADD", hp > 0 ? "Let go to stop" : "BACK cancels", hp, C_BTC_ACCENT);
                               dispPushRegion(0, 196, 240, 44); last = hp; t0 = millis(); }
   }
   return false;
@@ -214,6 +216,7 @@ static bool msConfirmRegister(const ms_wallet_t* w) {
 // Shared by the Multisig menu ("Import wallet") and by ST_AIRGAP_SIGN when a
 // ur:bytes sequence is scanned in Send. Parses, checks membership, confirms
 // on the trusted display, saves. Returns true if a wallet was added.
+static int g_msJustAdded = -1;   // the slot the last import filled, this power-on
 bool msImportConfig(const char* text, size_t len) {
   // Distinguish the two failure causes: no memory vs no BIP-48 key this life.
   // "Wallet key not ready" used to cover both and told you nothing.
@@ -224,15 +227,16 @@ bool msImportConfig(const char* text, size_t len) {
   if (!ms_config_parse(text, len, &w, err)) { dispError(err[0] ? err : "Bad wallet file"); errorPause(); return false; }
   bool member = ms_wallet_find_ours(&w, g_btc_master_fp, &g_ms_our_xpub);
   if (!member) {
-    msShowCosigners(&w, "NOT A COSIGNER", C_RED);
+    msShowCosigners(&w, "NOT IN THIS WALLET", C_RED);
     return false;
   }
-  if (ms_store_find_same(g_ms, &w) >= 0) { dispError("Already registered"); errorPause(); return false; }
+  if (ms_store_find_same(g_ms, &w) >= 0) { dispError("Already added"); errorPause(); return false; }
   if (ms_store_free_slot(g_ms) < 0) { dispError("Wallet slots full (4)"); errorPause(); return false; }
   if (!msConfirmRegister(&w)) return false;   // 29 Oct 2026: hold ENTER, every key seen
   if (!ms_store_add(g_ms, &w)) { dispError("Could not add"); errorPause(); return false; }
   if (!ms_store_save()) { dispError("Save failed"); errorPause(); return false; }
-  dispSuccess("Registered", w.name, C_BTC_ACCENT); errorPause();
+  g_msJustAdded = ms_store_find_same(g_ms, &w);   // SET UP step 3 checks this one
+  dispSuccess("Wallet added", w.name, C_BTC_ACCENT); errorPause();
   return true;
 }
 
@@ -254,15 +258,15 @@ bool msImportFromUrBytes(const uint8_t* msg, size_t msg_len) {
   return msImportConfig((const char*)g_ms_scratch, (size_t)n);
 }
 
-static void msImportScan() {
-  if (!g_ms_scratch) { dispError("No memory"); errorPause(); return; }
+static bool msImportScan() {   // true = a wallet was added
+  if (!msEnsureMem() || !g_ms_scratch) { dispError("No memory"); errorPause(); return false; }
   char type[24];
-  int n = msScanUrOrText("IMPORT WALLET", "Scan your wallet app's QR", g_ms_scratch, UR_MAX_MESSAGE - 1, type, 120000UL);
-  if (n < 0) { dispError("Bad QR sequence"); errorPause(); return; }
-  if (n == 0) return;
-  if (strcmp(type, "bytes") == 0) { msImportFromUrBytes(g_ms_scratch, (size_t)n); return; }
-  if (strcmp(type, "text") == 0) { g_ms_scratch[n] = 0; msImportConfig((const char*)g_ms_scratch, (size_t)n); return; }
-  dispError("Not a wallet file"); errorPause();
+  int n = msScanUrOrText("ADD THE WALLET", "Scan the wallet's code in the app", g_ms_scratch, UR_MAX_MESSAGE - 1, type, 120000UL);
+  if (n < 0) { dispError("Bad QR sequence"); errorPause(); return false; }
+  if (n == 0) return false;
+  if (strcmp(type, "bytes") == 0) return msImportFromUrBytes(g_ms_scratch, (size_t)n);
+  if (strcmp(type, "text") == 0) { g_ms_scratch[n] = 0; return msImportConfig((const char*)g_ms_scratch, (size_t)n); }
+  dispError("Not a wallet file"); errorPause(); return false;
 }
 
 // ── Receive (browse + scan-to-verify) ────────────────────────────────────
@@ -307,44 +311,98 @@ static bool msSearchProgress(uint32_t done, uint32_t total) {
   return true;
 }
 
-// Scan an address QR and prove (or disprove) it belongs to wallet w.
-static void msVerifyAddress(ms_wallet_t* w) {
-  if (!msScanOneQr("VERIFY ADDRESS", "Scan the address to check", 60000UL)) return;
-  uint8_t spk[40];
-  size_t sl = ms_addr_to_spk(qrResultBuf, spk, sizeof(spk));
-  if (sl == 0) { dispError("Not a Bitcoin address"); errorPause(); return; }
-  if (sl != 34 || spk[0] != 0x00 || spk[1] != 0x20) { dispError("Not a P2WSH address"); errorPause(); return; }
+// The single-sig half of the search: P2WPKH from the account key, both chains, out from `centre` (where Receive has
+// got to). The two chain keys are worked out once, so an address costs one derivation. No seed, no PIN.
+static bool ssSearchSpk(const bip32_xpub* acct, const uint8_t* spk, size_t spk_len, uint32_t centre,
+                        uint32_t* change_out, uint32_t* index_out, ms_progress_fn progress) {
+  if (spk_len != 22 || spk[0] != 0x00 || spk[1] != 0x14) return false;
+  bip32_xpub chain[2];
+  for (uint32_t c = 0; c < 2; c++) if (!bip32_derive_child_pub(acct, c, &chain[c])) return false;
+  if (centre > PSBT_CHANGE_GAP_LIMIT) centre = PSBT_CHANGE_GAP_LIMIT;
+  const uint32_t total = (PSBT_CHANGE_GAP_LIMIT + 1) * 2; uint32_t done = 0;
+  for (uint32_t d = 0; d <= PSBT_CHANGE_GAP_LIMIT; d++) for (int sign = 0; sign < (d ? 2 : 1); sign++) {
+    const int64_t i = sign ? (int64_t)centre - d : (int64_t)centre + d;
+    if (i < 0 || i > PSBT_CHANGE_GAP_LIMIT) continue;
+    for (uint32_t c = 0; c < 2; c++) {
+      bip32_xpub leaf; uint8_t h[20];
+      if (bip32_derive_child_pub(&chain[c], (uint32_t)i, &leaf)) { hash160(leaf.pubkey, 33, h); if (memcmp(h, spk + 2, 20) == 0) { *change_out = c; *index_out = (uint32_t)i; return true; } }
+      if ((++done & 15) == 0 && progress && !progress(done, total)) return false;
+    }
+  }
+  return false;
+}
+static void btcSearchingPage() {
   spr.fillSprite(C_BG); uiNoHeader();   // 16 Dec 2026: the words say it
   fSet(F_HEAD); spr.setTextColor(C_EB_INK); fDrawCentre("Searching addresses", 120, 100); fEnd();
   fSet(F_BODY); spr.setTextColor(C_DIM); fDrawCentre("both chains, 0-1000", 120, 124); fEnd();
   dispPush();
-  pwrBoost();
-  uint32_t c = 0, i = 0;
-  bool found = ms_search_spk(w, spk, 34, w->recv_bookmark, PSBT_CHANGE_GAP_LIMIT, &c, &i, msSearchProgress);
-  pwrIdle();
-  char addr[100]; addr[0] = 0;
-  spr.fillSprite(C_BG);
-  if (found) {
-    uiNoHeader();   // 16 Dec 2026: the tick and "Yours:" carry it; the address gets the room
-    uiBigTick(120, 38, C_BTC_ACCENT);   // centred (the old small tick sat at x 104)
-    char l[40]; snprintf(l, sizeof(l), "Yours: %s #%u", c ? "Change" : "Receive", (unsigned)i);
-    fSet(F_HEAD); spr.setTextColor(C_BTC_ACCENT); fDrawCentre(l, 120, 56); fEnd();
-    fSet(F_BODY); spr.setTextColor(C_EB_GREY); fDrawCentre(w->name, 120, 82); fEnd();
-    ms_address(w, c, i, addr, sizeof(addr));
-    psbtDrawAddrWrapped(addr, 10, 110, C_EB_GREY);
-    // 29 Oct 2026: persist the advance here. Receive used to write its own
-    // (lower) index back on exit, undoing it, and Verify from the menu never saved.
-    if (!c && i > w->recv_bookmark) { w->recv_bookmark = i; ms_store_save(); }
-  } else {
-    uiNoHeader();   // 16 Dec 2026: the red cross and "Not this wallet" carry it
-    spr.drawWideLine(108, 46, 132, 62, 3, C_RED); spr.drawWideLine(132, 46, 108, 62, 3, C_RED);
-    fSet(F_HEAD); spr.setTextColor(C_RED); fDrawCentre("Not this wallet", 120, 76); fEnd();
-    fSet(F_BODY); spr.setTextColor(C_EB_GREY);
-    fDrawCentre("Not in the first 1000", 120, 102);
-    fDrawCentre("addresses of this wallet.", 120, 120);
-    fDrawCentre("Do not send to it.", 120, 146); fEnd();
-  }
+}
+static void btcMatchPage(const char* wallet, uint32_t change, uint32_t index, const char* addr) {
+  spr.fillSprite(C_BG); uiNoHeader();   // 16 Dec 2026: the tick and the words carry it; the address gets the room
+  uiBigTick(120, 38, C_BTC_ACCENT);   // centred (the old small tick sat at x 104)
+  char l[40]; snprintf(l, sizeof(l), "%s address #%u of", change ? "Change" : "Receive", (unsigned)index);
+  fSet(F_HEAD); spr.setTextColor(C_BTC_ACCENT); fDrawCentre("It matches", 120, 56); fEnd();
+  fSet(F_BODY); spr.setTextColor(C_EB_GREY); fDrawCentre(l, 120, 82);
+  spr.setTextColor(C_EB_INK); fDrawCentre(wallet, 120, 100); fEnd();
+  psbtDrawAddrWrapped(addr, 46, 130, C_EB_GREY);   // 21 x 7 px a line, centred
   dispPush();
+}
+static void btcNoMatchPage(const char* head, const char* l1, const char* l2) {
+  spr.fillSprite(C_BG); uiNoHeader();   // 16 Dec 2026: the red cross and the words carry it
+  spr.drawWideLine(108, 46, 132, 62, 3, C_RED); spr.drawWideLine(132, 46, 108, 62, 3, C_RED);
+  fSet(F_HEAD); spr.setTextColor(C_RED); fDrawCentre(head, 120, 76); fEnd();
+  fSet(F_BODY); spr.setTextColor(C_EB_GREY);
+  fDrawCentre(l1, 120, 102); fDrawCentre(l2, 120, 120);
+  fDrawCentre("Do not send to it.", 120, 146); fEnd();
+  dispPush();
+}
+// Search one multisig wallet and show the match. false = not in it (nothing is drawn).
+static bool msFindAndShow(ms_wallet_t* w, const uint8_t* spk) {
+  uint32_t c = 0, i = 0; char addr[100]; addr[0] = 0;
+  if (!ms_search_spk(w, spk, 34, w->recv_bookmark, PSBT_CHANGE_GAP_LIMIT, &c, &i, msSearchProgress)) return false;
+  ms_address(w, c, i, addr, sizeof(addr));
+  btcMatchPage(w->name, c, i, addr);
+  // 29 Oct 2026: persist the advance here. Receive used to write its own
+  // (lower) index back on exit, undoing it, and Verify from the menu never saved.
+  if (!c && i > w->recv_bookmark) { w->recv_bookmark = i; ms_store_save(); }
+  return true;
+}
+// The camera, and the script the address pays. 0 = nothing to check (cancelled, or said why).
+static size_t btcScanAddress(uint8_t spk[40]) {
+  if (!msScanOneQr("CHECK AN ADDRESS", "Scan the address to check", 60000UL)) return 0;
+  const size_t sl = ms_addr_to_spk(qrResultBuf, spk, 40);
+  if (sl == 0) { dispError("Not a bc1 address"); errorPause(); }   // 27 Dec 2026: it said "Not a Bitcoin address", wrong for the old 1 and 3 kinds
+  return sl;
+}
+
+// Scan an address QR and prove (or disprove) it belongs to wallet w (the multisig setup's step 3, and ENTER on its Receive page).
+static void msVerifyAddress(ms_wallet_t* w) {
+  uint8_t spk[40]; const size_t sl = btcScanAddress(spk);
+  if (!sl) return;
+  if (sl != 34 || spk[0] != 0x00 || spk[1] != 0x20) { dispError("Not a multisig address"); errorPause(); return; }
+  btcSearchingPage();
+  pwrBoost(); const bool found = msFindAndShow(w, spk); pwrIdle();
+  if (!found) btcNoMatchPage("Not this wallet", "Not in the first 1000", "addresses of this wallet.");
+  msWaitEnterBack(60000);
+}
+// RECEIVE > Check an address (27 Dec 2026, the owner): any wallet on this KEY, found from the address itself. A
+// single-sig address and a multisig one pay different scripts, so only the wallets it could belong to are searched.
+static void btcCheckAddress() {
+  uint8_t spk[40]; const size_t sl = btcScanAddress(spk);
+  if (!sl) return;
+  const bool single = sl == 22 && spk[0] == 0x00 && spk[1] == 0x14, multi = sl == 34 && spk[0] == 0x00 && spk[1] == 0x20;
+  if (single && !btc_load_account_xpub()) { dispError("Wallet not derived"); errorPause(); return; }   // never "not found" for a wallet it could not look in
+  bool found = false;
+  btcSearchingPage();
+  pwrBoost();
+  if (single) {
+    uint32_t c = 0, i = 0; char addr[100];
+    if (ssSearchSpk(&g_btc_account_xpub, spk, sl, g_btc_recv_index, &c, &i, msSearchProgress) && segwit_addr_encode("bc", 0, spk + 2, 20, addr)) { found = true; btcMatchPage("Single-sig", c, i, addr); }
+  } else if (multi && g_ms) {
+    for (int k = 0; k < MS_MAX_WALLETS && !found; k++) if (g_ms->w[k].valid && g_ms->w[k].our_index != 0xFF) found = msFindAndShow(&g_ms->w[k], spk);
+  }
+  pwrIdle();
+  if (!found) btcNoMatchPage("Not found", "Not in the first 1000 addresses", "of any wallet on this KEY.");
   msWaitEnterBack(60000);
 }
 
@@ -417,7 +475,7 @@ static void btcExportPager(const uint8_t* acct, size_t al, const char* json, con
     if (btn1.isPressedFresh(shownAt)) { page = (page + 1) % 3; redraw = true; fi = 0; g_ceremonyStart = millis(); }
     else if (btn3.isPressedFresh(shownAt)) { page = (page + 2) % 3; redraw = true; fi = 0; g_ceremonyStart = millis(); }
     if (btn2.isPressedFresh(shownAt) || btn4.isPressedFresh(shownAt)) break;
-    if (redraw) msPageCard(page == 0 ? "Sparrow" : page == 1 ? jsonLabel : textLabel, page, 3);
+    if (redraw) msPageCard(page == 0 ? "Favilla, Sparrow" : page == 1 ? jsonLabel : textLabel, page, 3);
     if (page == 0) {
       if (redraw || (nf > 1 && millis() - lastFrame > 500)) {
         lastFrame = millis(); qrDisp.showUrFrame(frags[fi], fi, nf); fi = (fi + 1) % nf; redraw = false;
@@ -435,19 +493,20 @@ static void btcExportPager(const uint8_t* acct, size_t al, const char* json, con
 //           cosigner import, Sparrow "Coldcard Multisig"). Zpub, not xpub: the
 //           SLIP-132 version bytes are how that format signals P2WSH.
 //   page 3  [fp/48h/0h/0h/2h]xpub...   (manual entry, no camera)
-static void msExportKey() {
-  if (!g_ms_our_valid) { dispError("BIP-48 key unavailable"); errorPause(); return; }
+static bool msExportKey() {   // true = it was shown
+  if (!g_ms_our_valid) { dispError("BIP-48 key unavailable"); errorPause(); return false; }
   static uint8_t acct[512];
   size_t al = ms_export_crypto_account(g_btc_master_fp, nullptr, &g_ms_our_xpub, acct, sizeof(acct));
-  if (!al) { dispError("Export failed"); errorPause(); return; }
+  if (!al) { dispError("Export failed"); errorPause(); return false; }
   char zp[128];
-  if (!ms_xpub_to_string(&g_ms_our_xpub, MS_VER_ZPUB, zp, sizeof(zp))) { dispError("Zpub encode failed"); errorPause(); return; }
+  if (!ms_xpub_to_string(&g_ms_our_xpub, MS_VER_ZPUB, zp, sizeof(zp))) { dispError("Zpub encode failed"); errorPause(); return false; }
   char json[260];
   snprintf(json, sizeof(json),
            "{\"xfp\":\"%02X%02X%02X%02X\",\"p2wsh_deriv\":\"m/48'/0'/0'/2'\",\"p2wsh\":\"%s\"}",
            g_btc_master_fp[0], g_btc_master_fp[1], g_btc_master_fp[2], g_btc_master_fp[3], zp);
   char expr[200]; ms_key_expr(g_btc_master_fp, &g_ms_our_xpub, expr, sizeof(expr));
   btcExportPager(acct, al, json, expr, "BlueWallet", "Paste as text");
+  return true;
 }
 
 // ── Export single-sig account key (m/84'/0'/0') ───────────────────────────
@@ -488,7 +547,7 @@ void btcExportSingleSig() {
 static void msWalletInfo(const ms_wallet_t* w) {
   static PS_ARRAY(char, desc, 1200); char cs[9] = "--------";
   bool ok = ms_wallet_descriptor(w, desc, sizeof(desc), cs);
-  spr.fillSprite(C_BG); uiHeader("WALLET INFO", C_BTC_ACCENT);
+  spr.fillSprite(C_BG); uiHeaderIcon("WALLET INFO", C_BTC_ACCENT, MI_INFO);
   fSet(F_HEAD); spr.setTextColor(C_EB_INK); fDrawCentre(w->name, 120, 44); fEnd();
   char line[48];
   fSet(F_BODY); spr.setTextColor(C_EB_GREY);
@@ -543,19 +602,20 @@ static void msExportDescriptor(const ms_wallet_t* w) {
   }
 }
 
-static const char* msWalletItems[] = { "Wallet info", "Export descriptor", "Cosigners", "Delete wallet" };
+static const char* msWalletItems[] = { "Wallet info", "Descriptor", "Cosigners", "Delete wallet" };
 static const char* msWalletDescs[]  = { "Policy and checksum", "QR for any wallet app", "Keys and fingerprints", "Forget this wallet" };
+static const uint8_t msWalletIcons[] = { MI_INFO, MI_QR, MI_COSIGNERS, MI_TRASH };
 #define MS_WALLET_ITEMS 4
 static void msWalletMenu(int slot) {
   ms_wallet_t* w = &g_ms->w[slot];
   int idx = 0;
   drainButtonsAfterTransition();
-  dispCardList(w->name, msWalletItems, msWalletDescs, MS_WALLET_ITEMS, idx, C_BTC_ACCENT, true, -1, 3);
+  dispCardList(w->name, msWalletItems, msWalletDescs, MS_WALLET_ITEMS, idx, C_BTC_ACCENT, true, -1, 3, msWalletIcons, MI_KEYRING);
   while (true) {
     esp_task_wdt_reset(); delay(5);
     if (tickSleepGesture()) continue;
-    if (btn1.isPressed()) { idx = (idx + 1) % MS_WALLET_ITEMS; g_ceremonyStart = millis(); dispCardList(w->name, msWalletItems, msWalletDescs, MS_WALLET_ITEMS, idx, C_BTC_ACCENT, true, -1, 3); }
-    else if (btn3.isPressed()) { idx = (idx + MS_WALLET_ITEMS - 1) % MS_WALLET_ITEMS; g_ceremonyStart = millis(); dispCardList(w->name, msWalletItems, msWalletDescs, MS_WALLET_ITEMS, idx, C_BTC_ACCENT, true, -1, 3); }
+    if (btn1.isPressed()) { idx = (idx + 1) % MS_WALLET_ITEMS; g_ceremonyStart = millis(); dispCardList(w->name, msWalletItems, msWalletDescs, MS_WALLET_ITEMS, idx, C_BTC_ACCENT, true, -1, 3, msWalletIcons, MI_KEYRING); }
+    else if (btn3.isPressed()) { idx = (idx + MS_WALLET_ITEMS - 1) % MS_WALLET_ITEMS; g_ceremonyStart = millis(); dispCardList(w->name, msWalletItems, msWalletDescs, MS_WALLET_ITEMS, idx, C_BTC_ACCENT, true, -1, 3, msWalletIcons, MI_KEYRING); }
     else if (btn4.isPressed()) { g_ceremonyStart = millis(); return; }
     else if (btn2.isPressed()) {
       g_ceremonyStart = millis();
@@ -564,7 +624,7 @@ static void msWalletMenu(int slot) {
         case 1: msExportDescriptor(w); break;
         case 2: msShowCosigners(w, "COSIGNERS", C_BTC_ACCENT); break;
         case 3: {
-          spr.fillSprite(C_BG); uiHeader("DELETE WALLET?", C_RED);
+          spr.fillSprite(C_BG); uiHeaderIcon("DELETE WALLET?", C_RED, MI_TRASH);
           fSet(F_HEAD); spr.setTextColor(C_EB_INK); fDrawCentre(w->name, 120, 50); fEnd();
           fSet(F_BODY); spr.setTextColor(C_EB_GREY);
           fDrawCentre("The KEY forgets this wallet.", 120, 80);
@@ -589,22 +649,23 @@ static void msWalletMenu(int slot) {
         }
       }
       drainButtonsAfterTransition();
-      dispCardList(w->name, msWalletItems, msWalletDescs, MS_WALLET_ITEMS, idx, C_BTC_ACCENT, true, -1, 3);
+      dispCardList(w->name, msWalletItems, msWalletDescs, MS_WALLET_ITEMS, idx, C_BTC_ACCENT, true, -1, 3, msWalletIcons, MI_KEYRING);
     }
   }
 }
 
 // ── Generic scrolling list with the ceremony idle refresh. Returns the
 // chosen index or -1 on BACK. Keeps the four door sub-menus to one shape. ──
-static int msPickFrom(const char* title, const char** items, int n, const char** descs = nullptr) {
-  int idx = 0;
+static int msPickFrom(const char* title, const char** items, int n, const char** descs = nullptr,
+                      const uint8_t* icons = nullptr, uint8_t titleIcon = MI_NONE, int start = 0) {
+  int idx = start;
   drainButtonsAfterTransition();
-  dispCardList(title, items, descs, n, idx, C_BTC_ACCENT, true);
+  dispCardList(title, items, descs, n, idx, C_BTC_ACCENT, true, -1, -1, icons, titleIcon);
   while (true) {
     esp_task_wdt_reset(); delay(5);
     if (tickSleepGesture()) continue;
-    if (btn1.isPressed())      { idx = (idx + 1) % n;     g_ceremonyStart = millis(); dispCardList(title, items, descs, n, idx, C_BTC_ACCENT, true); }
-    else if (btn3.isPressed()) { idx = (idx + n - 1) % n; g_ceremonyStart = millis(); dispCardList(title, items, descs, n, idx, C_BTC_ACCENT, true); }
+    if (btn1.isPressed())      { idx = (idx + 1) % n;     g_ceremonyStart = millis(); dispCardList(title, items, descs, n, idx, C_BTC_ACCENT, true, -1, -1, icons, titleIcon); }
+    else if (btn3.isPressed()) { idx = (idx + n - 1) % n; g_ceremonyStart = millis(); dispCardList(title, items, descs, n, idx, C_BTC_ACCENT, true, -1, -1, icons, titleIcon); }
     else if (btn4.isPressed()) { g_ceremonyStart = millis(); return -1; }
     else if (btn2.isPressed()) { g_ceremonyStart = millis(); return idx; }
   }
@@ -651,37 +712,41 @@ static bool msOursOrRefuse(ms_wallet_t* w) {
   dispError("Not this seed's wallet"); errorPause(); return false;
 }
 
-// ── RECEIVE (door card 2) ──────────────────────────────────────────────────
-// No multisig registered -> straight to the single-sig receive screen.
-// Otherwise: Single-sig, each multisig wallet by name, Verify address.
+// ── RECEIVE (door row 2) ───────────────────────────────────────────────────
+// Single-sig, each multisig wallet by name, Check an address. 27 Dec 2026: the same page with no multisig too (it went
+// straight to the single-sig address), or checking an address would have no place for most owners.
+// Step 3 of the multisig setup: Check an address the app shows. `slot` >= 0: that wallet. Else the only one, or the owner picks.
+static void msVerifyPick(int slot) {
+  const int cnt = btcMsCount();
+  if (!g_ms || cnt == 0) { dispError("Add the wallet first"); errorPause(); return; }
+  if (slot < 0 || slot >= MS_MAX_WALLETS || !g_ms->w[slot].valid) {
+    const char* vi[MS_MAX_WALLETS]; const char* vd[MS_MAX_WALLETS]; int vs[MS_MAX_WALLETS]; int vn = 0;
+    static char wd[MS_MAX_WALLETS][20]; uint8_t ic[MS_MAX_WALLETS];
+    for (int i = 0; i < MS_MAX_WALLETS; i++) if (g_ms->w[i].valid) { msWalletDesc(&g_ms->w[i], wd[i], sizeof wd[i]); vi[vn] = g_ms->w[i].name; vd[vn] = wd[i]; vs[vn] = i; ic[vn] = MI_KEYRING; vn++; }
+    const int vp = vn == 1 ? 0 : msPickFrom("Check it", vi, vn, vd, ic, MI_VERIFY);
+    if (vp < 0) return;
+    slot = vs[vp];
+  }
+  if (msOursOrRefuse(&g_ms->w[slot])) msVerifyAddress(&g_ms->w[slot]);
+}
+
 void btcReceiveMenu() {
-  if (!g_ms || btcMsCount() == 0) { btc_show_receive(); return; }
-  const char* items[MS_MAX_WALLETS + 2]; int slots[MS_MAX_WALLETS + 2];
+  const char* items[MS_MAX_WALLETS + 2]; int slots[MS_MAX_WALLETS + 2]; uint8_t icons[MS_MAX_WALLETS + 2];
   const char* descs[MS_MAX_WALLETS + 2]; static char wd[MS_MAX_WALLETS][20];
   while (true) {
     int n = 0;
-    items[n] = "Single-sig"; descs[n] = "Your everyday wallet"; slots[n] = -1; n++;
-    for (int i = 0; i < MS_MAX_WALLETS; i++) if (g_ms->w[i].valid) { msWalletDesc(&g_ms->w[i], wd[i], sizeof wd[i]); items[n] = g_ms->w[i].name; descs[n] = wd[i]; slots[n] = i; n++; }
-    items[n] = "Verify address"; descs[n] = "Check a multisig address"; slots[n] = -2; n++;
-    int pick = msPickFrom("Receive", items, n, descs);
+    items[n] = "Single-sig"; descs[n] = "Your everyday wallet"; slots[n] = -1; icons[n] = MI_KEY; n++;
+    if (g_ms) for (int i = 0; i < MS_MAX_WALLETS; i++) if (g_ms->w[i].valid) { msWalletDesc(&g_ms->w[i], wd[i], sizeof wd[i]); items[n] = g_ms->w[i].name; descs[n] = wd[i]; slots[n] = i; icons[n] = MI_KEYRING; n++; }
+    items[n] = "Check an address"; descs[n] = "Scan it from the app"; slots[n] = -2; icons[n] = MI_VERIFY; n++;
+    int pick = msPickFrom("Receive", items, n, descs, icons, MI_RECEIVE);
     if (pick < 0) return;
     if (slots[pick] == -1) { btc_show_receive(); continue; }
-    if (slots[pick] == -2) {
-      // Verify is per multisig wallet: one wallet -> go; several -> pick which.
-      int cnt = btcMsCount(), only = -1;
-      for (int i = 0; i < MS_MAX_WALLETS; i++) if (g_ms->w[i].valid) only = i;
-      if (cnt == 1) { if (msOursOrRefuse(&g_ms->w[only])) msVerifyAddress(&g_ms->w[only]); continue; }
-      const char* vi[MS_MAX_WALLETS]; const char* vd[MS_MAX_WALLETS]; int vs[MS_MAX_WALLETS]; int vn = 0;
-      for (int i = 0; i < MS_MAX_WALLETS; i++) if (g_ms->w[i].valid) { msWalletDesc(&g_ms->w[i], wd[i], sizeof wd[i]); vi[vn] = g_ms->w[i].name; vd[vn] = wd[i]; vs[vn] = i; vn++; }
-      int vp = msPickFrom("Verify address", vi, vn, vd);
-      if (vp >= 0 && msOursOrRefuse(&g_ms->w[vs[vp]])) msVerifyAddress(&g_ms->w[vs[vp]]);
-      continue;
-    }
+    if (slots[pick] == -2) { btcCheckAddress(); continue; }
     if (msOursOrRefuse(&g_ms->w[slots[pick]])) msReceive(&g_ms->w[slots[pick]]);
   }
 }
 
-// ── SEND ADDRESSES: the address-only wallet (5 Dec 2026) ─────────────────────
+// ── ADDRESSES ONLY: the address-only wallet (5 Dec 2026; its row was "Send addresses" until 27 Dec) ─────────────────────
 // Instead of the account xpub, the phone gets a numbered batch of addresses
 // (src/fvab.h, docs/ADDRESS_ONLY_WALLET.md): nothing in it gives away other
 // addresses or any pubkey. Batch k = receive 100k..100k+99 and change
@@ -711,9 +776,9 @@ static void btcSendAddresses() {
     snprintf(ds[k], sizeof ds[k], k ? "Next batch, change %d+" : "First batch", k * 20);
     items[k] = it[k]; descs[k] = ds[k];
   }
-  const int k = msPickFrom("Send addresses", items, 10, descs);
+  const int k = msPickFrom("Addresses only", items, 10, descs, nullptr, MI_KEYSHIELD);
   if (k < 0) return;
-  spr.fillSprite(C_BG); uiHeader("ADDRESSES", C_BTC_ACCENT);
+  spr.fillSprite(C_BG); uiHeaderIcon("ADDRESSES", C_BTC_ACCENT, MI_KEYSHIELD);
   fSet(F_BODY); spr.setTextColor(C_EB_GREY); fDrawCentre("Working out 120 addresses", 120, 108); fEnd();
   dispPush();
   static PS_ARRAY(uint8_t, msg, 3328);
@@ -1136,7 +1201,7 @@ static void btcVaultScan() {
   btcVaultTake(code, g_ms_scratch, (size_t)m);
 }
 
-// ROOM LEFT (11 Dec 2026): the G0 keeps 42 vault records for the life of the KEY (g0/src/pqv_glue.inc). A strong
+// ROOM LEFT (11 Dec 2026): the G0 keeps 42 vault records for the life of the KEY (g0/parked/pqv_glue.inc). A strong
 // payment takes two (its approval and its opening), and an approved vault's opening has one kept for it. The G0's
 // op 6 gives the page: records in all, blank, kept.
 static void btcVaultRoom() {
@@ -1167,29 +1232,32 @@ static void btcVaultMenu() {
 #endif  // FAVILLA_QVAULT
 
 // ── WALLETS (door card 3) ──────────────────────────────────────────────────
-// Single-sig (info / address book / export), each multisig wallet (cosigners /
-// delete), Import multisig, Export cosigner key.
-static const char* btcSingleSigItems[] = { "Wallet info", "Address book", "Send addresses", "Export watch-only"
+// Single-sig (info / address book), each multisig wallet (cosigners / delete),
+// Connect the app, Set up multisig.
+static const char* btcSingleSigItems[] = { "Wallet info", "Address book"
 #ifdef FAVILLA_QVAULT
   , "Quantum vault"
 #endif
 };
-static const char* btcSingleSigDescs[] = { "Account key and path", "Saved destinations", "Address-only wallet", "Full key: Sparrow, sees all"
+static const char* btcSingleSigDescs[] = { "Account key and path", "Saved destinations"
 #ifdef FAVILLA_QVAULT
   , "Test: needs the vault G0"
 #endif
 };   // 5 Dec 2026: + Send addresses; 6 Dec: + Quantum vault (test)
+static const uint8_t btcSingleSigIcons[] = { MI_INFO, MI_BOOK
+#ifdef FAVILLA_QVAULT
+  , MI_NONE
+#endif
+};
 static void btcSingleSigMenu() {
   while (true) {
-    int pick = msPickFrom("Single-sig", btcSingleSigItems, (int)(sizeof btcSingleSigItems / sizeof *btcSingleSigItems), btcSingleSigDescs);
+    int pick = msPickFrom("Single-sig", btcSingleSigItems, (int)(sizeof btcSingleSigItems / sizeof *btcSingleSigItems), btcSingleSigDescs, btcSingleSigIcons, MI_KEY);
     if (pick < 0) return;
     switch (pick) {
       case 0: btc_show_wallet_info(); break;
       case 1: btc_show_addrbook(); break;
-      case 2: btcSendAddresses(); break;
-      case 3: btcExportSingleSig(); break;
 #ifdef FAVILLA_QVAULT
-      case 4: btcVaultMenu(); break;
+      case 2: btcVaultMenu(); break;
 #endif
     }
   }
@@ -1198,7 +1266,7 @@ static void btcSingleSigMenu() {
 // signed with a wrong amount (the attack's first round), so its true amount is
 // now refused. A hold of ENTER, as Delete wallet.
 static void btcForgetCoinHistory() {
-  spr.fillSprite(C_BG); uiHeader("FORGET HISTORY?", C_RED);
+  spr.fillSprite(C_BG); uiHeaderIcon("FORGET HISTORY?", C_RED, MI_FORGET);
   fSet(F_BODY); spr.setTextColor(C_EB_GREY);
   fDrawCentre("The KEY forgets the amounts", 120, 62);
   fDrawCentre("it signed coins with.", 120, 80);
@@ -1228,24 +1296,62 @@ static void btcUsbToggle() {
   btcUsbSave(on); btcUsbApply(on);
   dispSuccess(on ? "USB data on" : "USB data off", on ? "USB works as before" : "Charging only in BITCOIN", C_BTC_ACCENT); errorPause();
 }
+// SET UP MULTISIG (26 Dec 2026, the owner: "easier for less technical people"). One row in WALLETS where there
+// were two, in the wrong order (Import before Join). The three steps the app walks through, each KEY in turn:
+// share this KEY, add the finished wallet, check one address. The page moves on to the next step by itself; any
+// step can be opened at any time, since the app does the other KEYs in between and this one may have slept.
+static void btcSetupMultisig() {
+  static const char* items[] = { "1 Share this KEY", "2 Add the wallet", "3 Check it" };
+  static const char* descs[] = { "Show its code to the app", "Scan the app's code", "Scan an address to test" };
+  static const uint8_t icons[] = { MI_QR, MI_SCAN, MI_VERIFY };
+  int at = 0; g_msJustAdded = -1;
+  while (true) {
+    const int pick = msPickFrom("Set up", items, 3, descs, icons, MI_KEYRING, at);
+    if (pick < 0) return;
+    at = pick;
+    if (pick == 0)      { if (msExportKey()) at = 1; }
+    else if (pick == 1) { if (msImportScan()) at = 2; }
+    else                msVerifyPick(g_msJustAdded);
+  }
+}
+// CONNECT THE APP (27 Dec 2026, the owner): a new owner's first step, under its own name. It was two rows inside
+// Single-sig, the first called "Send addresses", which reads as sending coins.
+static void btcConnectApp() {
+  static const char* items[] = { "Addresses only", "Watch-only key" };
+  static const char* descs[] = { "Private. Best for Favilla", "For Sparrow. Sees all" };
+  static const uint8_t icons[] = { MI_KEYSHIELD, MI_EYE };
+  while (true) {
+    const int pick = msPickFrom("Connect the app", items, 2, descs, icons, MI_NONE);
+    if (pick < 0) return;
+    if (pick == 0) btcSendAddresses(); else btcExportSingleSig();
+  }
+}
+// BITCOIN's own settings (27 Dec 2026): these two sat among the wallets.
+void btcSettingsMenu() {
+  while (true) {
+    const char* items[2]; const char* descs[2]; uint8_t icons[2]; int n = 0;
+    const bool usb = btcUsbSwitchable();
+    if (usb) { items[n] = "USB data"; descs[n] = btcUsbOn() ? "On. Select to turn off" : "Off: charging only"; icons[n] = MI_USB; n++; }   // 14 Dec 2026
+    items[n] = "Forget history"; descs[n] = "Clear remembered amounts"; icons[n] = MI_FORGET; n++;   // 23 Nov 2026 (#57)
+    const int pick = msPickFrom("Settings", items, n, descs, icons, MI_GEAR);
+    if (pick < 0) return;
+    if (usb && pick == 0) btcUsbToggle(); else btcForgetCoinHistory();
+  }
+}
 void btcWalletsMenu() {
-  const char* items[MS_MAX_WALLETS + 5]; int slots[MS_MAX_WALLETS + 5];
-  const char* descs[MS_MAX_WALLETS + 5]; static char wd[MS_MAX_WALLETS][20];
+  const char* items[MS_MAX_WALLETS + 4]; int slots[MS_MAX_WALLETS + 4]; uint8_t icons[MS_MAX_WALLETS + 4];
+  const char* descs[MS_MAX_WALLETS + 4]; static char wd[MS_MAX_WALLETS][20];
   while (true) {
     int n = 0;
-    items[n] = "Single-sig"; descs[n] = "Info, address book, export"; slots[n] = -1; n++;
-    if (g_ms) for (int i = 0; i < MS_MAX_WALLETS; i++) if (g_ms->w[i].valid) { msWalletDesc(&g_ms->w[i], wd[i], sizeof wd[i]); items[n] = g_ms->w[i].name; descs[n] = wd[i]; slots[n] = i; n++; }
-    items[n] = "Import multisig";     descs[n] = "Scan a wallet config"; slots[n] = -2; n++;
-    items[n] = "Join a multisig";     descs[n] = "Public key only, can't spend"; slots[n] = -3; n++;   // 29 Oct 2026: was "Share this KEY's key"
-    items[n] = "Forget coin history"; descs[n] = "Clear remembered amounts"; slots[n] = -4; n++;   // 23 Nov 2026 (#57)
-    if (btcUsbSwitchable()) { items[n] = "USB data"; descs[n] = btcUsbOn() ? "On. Select to turn off" : "Off: charging only"; slots[n] = -5; n++; }   // 14 Dec 2026
-    int pick = msPickFrom("Wallets", items, n, descs);
+    items[n] = "Single-sig"; descs[n] = "Info, address book"; slots[n] = -1; icons[n] = MI_KEY; n++;
+    if (g_ms) for (int i = 0; i < MS_MAX_WALLETS; i++) if (g_ms->w[i].valid) { msWalletDesc(&g_ms->w[i], wd[i], sizeof wd[i]); items[n] = g_ms->w[i].name; descs[n] = wd[i]; slots[n] = i; icons[n] = MI_KEYRING; n++; }
+    items[n] = "Connect the app"; descs[n] = "Favilla or Sparrow"; slots[n] = -3; icons[n] = MI_PHONE; n++;
+    items[n] = "Set up multisig"; descs[n] = "Several KEYs, one wallet"; slots[n] = -2; icons[n] = MI_SETUP; n++;
+    int pick = msPickFrom("Wallets", items, n, descs, icons, MI_WALLETS);
     if (pick < 0) return;
     if (slots[pick] == -1)      btcSingleSigMenu();
-    else if (slots[pick] == -2) { if (g_ms) msImportScan(); else { dispError("No memory"); errorPause(); } }
-    else if (slots[pick] == -3) msExportKey();
-    else if (slots[pick] == -4) btcForgetCoinHistory();
-    else if (slots[pick] == -5) btcUsbToggle();
+    else if (slots[pick] == -2) btcSetupMultisig();
+    else if (slots[pick] == -3) btcConnectApp();
     else                        msWalletMenu(slots[pick]);
   }
 }

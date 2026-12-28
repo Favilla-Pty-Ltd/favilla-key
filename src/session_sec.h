@@ -25,8 +25,8 @@
 //     compromise) can read sk from RAM — no transport scheme survives that.
 //   - PIN brute-force: bounded by the SE051 hardware retry counter, not here.
 //
-// CRYPTO — all primitives reused from secp256k1.h, no new dependencies:
-//   - ecdh_raw()        secp256k1 ECDH (x-only pubkey in, shared X out)
+// CRYPTO — from nip_crypto.h and curve.h, no new dependencies:
+//   - curve_ecdh_x()    secp256k1 ECDH (x-only pubkey in, shared X out)
 //   - hkdf_extract/expand, hmac_sha256   (mbedTLS-backed)
 //   - cc20_xor + hmac_sha256   NIP-44-style ChaCha20 encrypt-then-MAC AEAD
 //   - se_aes_wrap_block()  one-time, to root the device identity in the SE
@@ -46,7 +46,7 @@
 //   sk = HKDF(ee ‖ se ‖ es, info="favilla-session-v3")
 // ============================================================================
 
-#include "secp256k1.h"   // ecdh_raw, hkdf_*, hmac_sha256, cc20_xor, b64_*, sc_*, pt_mul_base
+#include "nip_crypto.h"  // hkdf_*, hmac_sha256, cc20_xor, b64_*; the curve: curve.h
 #include "se_signer.h"   // favilla::se_pair_wrap_block (cold identity), se_random
 #include <Preferences.h>
 #include <ArduinoJson.h>
@@ -106,12 +106,9 @@ static bool deviceIdentityInit() {
   hkdf_expand(prk, 32, (const uint8_t*)"device-pair", 11, raw, 32);
   memset(wrapped, 0, 32); memset(prk, 0, 32);
 
-  // reduce mod n → valid scalar, then derive x-only pubkey
-  sc d; sc_from_b32(&d, raw); sc_reduce_once(&d);
-  if (sc_is_zero(&d)) { memset(raw,0,32); return false; }
-  sc_to_b32(g_dDevice, &d);
-  if (!bip340_make_key(g_dDevice, g_qDevice)) { memset(raw,0,32); return false; }
-  memset(raw, 0, 32);
+  // The secret in its even-y form and its x-only pubkey (refused if 0 or >= n).
+  memcpy(g_dDevice, raw, 32); fav_wipe(raw, 32);
+  if (!curve_xonly_key(g_dDevice, g_qDevice)) { fav_wipe(g_dDevice, 32); return false; }
   g_devIdReady = true;
   return true;
 }

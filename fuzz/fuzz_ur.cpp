@@ -1,6 +1,7 @@
 // libFuzzer (9u): the UR decoder (animated QR: ur:crypto-psbt and ur:bytes).
 // The input is lines, one QR's text each, fed through ur_feed like the scan
 // loop; a finished message is unwrapped and parsed as a PSBT.
+#include <Arduino.h>
 #include "ur_psbt.h"
 #include <cstdlib>
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* d, size_t n){

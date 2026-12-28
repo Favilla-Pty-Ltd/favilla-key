@@ -263,7 +263,8 @@ bool se_pk_old_generation() { return g_ready && (se_object_exists(SE_OBJ_K_PKN) 
 
 static bool pk2bKeyCreate(uint32_t id, const uint8_t* policy, size_t pp, const char* what) {
   if (se_object_exists(id)) { Serial.printf("[PK2B] %s 0x%08X already exists - refusing (a policy is fixed at creation; wipe first)\n", what, (unsigned)id); return false; }
-  uint8_t key[32]; esp_fill_random(key, 32);
+  uint8_t key[32];   // #169: as the wrap keys in se_signer.cpp. No randomness, no key.
+  if (!::favillaRandom(key, 32)) { Serial.printf("[PK2B] %s: no randomness from the SE - no key made\n", what); mbedtls_platform_zeroize(key, 32); return false; }
   uint8_t payload[200]; size_t p = 0; uint8_t oid[4]; obj_be(id, oid);
   p = appendTLV(payload, p, sizeof(payload), TAG_POLICY, policy, pp);
   p = appendTLV(payload, p, sizeof(payload), TAG_1, oid, 4);

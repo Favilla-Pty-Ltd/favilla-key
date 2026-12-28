@@ -1,5 +1,5 @@
 // ember_check_test.cpp - the ESP32's Emberwill ceremony check (src/ember_check.h,
-// G0 v20) against the G0's own transaction builder (g0/src/ember_plan.c,
+// G0 v20) against the G0's own transaction builder (g0/parked/ember_plan.c,
 // ember_tx.c). Every transaction and digest of a plan must pass; any single
 // changed bit in any transaction, a wrong digest, a wrong tip or an
 // out-of-order transaction must be refused.

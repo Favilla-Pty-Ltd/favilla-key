@@ -29,6 +29,14 @@ arm-none-eabi-gcc 13.2.1. The image is the same from any folder (checked Dec 202
 - `favilla_u375.ld`: ST's template linker script, MEMORY only changed.
 - `stm32u3xx_hal_conf.h`: ST's template, unused modules off.
 
+## Left out of this image
+
+- Emberwill and the quantum vault, both parked (`docs/PARKED_FEATURES.md`).
+  `make EMBER=1` builds with Emberwill; its three flash pages stay reserved either
+  way. The quantum vault (`FAV_PQV`) has not been ported to this chip.
+- Our smaller SHA-256 inside libsecp256k1: the U375 has the room, so it runs the
+  library's own code (`FAVILLA_UNROLLED_SHA256`).
+
 ## Memory
 
 | What | Where |

@@ -1,4 +1,4 @@
-# Reference vectors for src/ember_tx.c, built with embit (independent library):
+# Reference vectors for parked/ember_tx.c, built with embit (independent library):
 # random Emberwill-shaped transactions (1-3 P2WPKH inputs, 1-7 standard
 # outputs), signed by embit, with expected witness serialisation, txid and
 # BIP-143 sighash per input. Plus the BIP-143 native P2WPKH sighash KAT.

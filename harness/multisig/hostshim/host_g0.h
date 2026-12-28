@@ -1,7 +1,7 @@
 // Host stand-in for the G0's BTCSIGN command (v3). The harness plays the G0:
 // it parses the fixed request, derives the leaf from a HOST seed with the
 // ESP32's own bip32/bip84/multisig helpers, recomputes the BIP-143 sighash and
-// signs with the ESP32's secp256k1_ecdsa.h. The caller (psbt_sign_all /
+// signs with libsecp256k1, as the signer does. The caller (psbt_sign_all /
 // ms_sign_all) must then agree with this sighash and pubkey — so the harness
 // exercises the exact contract the firmware relies on, on both sides.
 #pragma once
@@ -9,6 +9,9 @@
 #include <string.h>
 #include "psbt_sign.h"
 #include "multisig.h"
+extern "C" {
+#include "../../../g0/lib/secp256k1/include/secp256k1.h"
+}
 
 static const uint8_t* g_host_g0_seed = nullptr;   // what the "G0" holds
 
@@ -57,10 +60,11 @@ static bool host_g0_sign(const uint8_t req[416], uint8_t pub33_out[33], uint8_t 
   else scl = bip143_p2wsh_scriptcode(req + 164, wslen, sc);
   if (!scl) return false;
   if (!bip143_input_sighash_sc(ver, lock, req + 108, seq, amount, sc, scl, req + 12, req + 44, req + 76, BIP143_SIGHASH_ALL, sighash_out)) return false;
-  uint8_t r[32], s[32];
-  if (!ecdsa_sign(priv, sighash_out, r, s)) return false;
+  static secp256k1_context* c = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
+  secp256k1_ecdsa_signature sig; size_t dl = 72;
+  if (!secp256k1_ecdsa_sign(c, &sig, sighash_out, priv, nullptr, nullptr)) return false;
   memset(priv, 0, 32);
-  int dl = ecdsa_der_encode(r, s, der_out); if (dl <= 0 || dl > 72) return false;
+  if (!secp256k1_ecdsa_signature_serialize_der(c, der_out, &dl, &sig)) return false;
   *der_len_out = (uint8_t)dl;
   return true;
 }
