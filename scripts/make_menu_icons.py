@@ -12,7 +12,7 @@ NAMES = ["bitcoin", "sign", "receive", "wallets", "key", "keyring", "keyshield",
          "phone", "passkey", "password", "code", "backup", "gear", "bluetooth",
          "browser", "user", "limit", "lock", "battery", "flash", "chip",
          "apps", "shield", "signing", "device", "screen", "sound", "sleep", "timer", "label", "advanced",
-         "wifi", "radio", "haptic", "touch", "colours", "dice", "relays", "motion", "game", "nostr"]
+         "wifi", "radio", "haptic", "touch", "colours", "dice", "relays", "motion", "game", "nostr", "vault"]
 here = os.path.dirname(os.path.abspath(__file__))
 art = os.path.join(here, "..", "docs", "brand", "menu")
 

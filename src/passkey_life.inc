@@ -3655,7 +3655,7 @@ static uint32_t pkMenu(){
           default:      nm[r] = "Settings"; ic[r] = MI_GEAR; snprintf(t, T, "Phones, limits"); break;
         }
       }
-      pkIconRows("VAULT", MI_LOCK, nm, vl, ic, n, sel, off);
+      pkIconRows("VAULT", MI_VAULT, nm, vl, ic, n, sel, off);
     };
     draw(); clearButtonPending();
     int choice = -1;
