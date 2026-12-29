@@ -740,7 +740,7 @@ void runStateMachine(){
                 fEndHard(); spr.loadFont(FONT_Archivo_Bold_28_full); spr.setTextColor(C_EB_INK);
                 spr.drawString("Signs you in", 120 - spr.textWidth("Signs you in")/2, 92);
                 fEndHard(); spr.loadFont(FONT_Archivo_Regular_13); spr.setTextColor(C_EB_GREY);
-                spr.drawString("A third PIN, only for passkeys.", 120 - spr.textWidth("A third PIN, only for passkeys.")/2, 134);
+                spr.drawString("For passkeys, passwords and codes.", 120 - spr.textWidth("For passkeys, passwords and codes.")/2, 134);
                 spr.drawString("Asked once each time you use them.", 120 - spr.textWidth("Asked once each time you use them.")/2, 152);
                 fEndHard();
                 uiTrackLabel("ENTER TO SET IT", 120, 202, C_EB_BRASS);
@@ -1620,7 +1620,7 @@ void runStateMachine(){
               }
 #ifdef FAVILLA_PASSKEY_DOOR
               if(!favilla::se_passkey_pin_provision((const uint8_t*)passkeyPinBuf,PIN_NEW_LEN)){   // 30 Oct 2026: before MODE_PCR names it
-                OB_FAIL("Passkey PIN failed"); break;
+                OB_FAIL("Vault PIN failed"); break;
               }
               pkFailsClear();
 #endif

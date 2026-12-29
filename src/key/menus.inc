@@ -3579,8 +3579,8 @@ void dispPin(){
       case PINPHASE_DAILY_CONFIRM: hdr="Confirm Nostr";    break;
       case PINPHASE_SPEND_SET:     hdr="BTC PIN";          break;
       case PINPHASE_SPEND_CONFIRM: hdr="Confirm BTC";      break;
-      case PINPHASE_PASSKEY_SET:     hdr="Passkey PIN";    break;   // 30 Oct 2026
-      case PINPHASE_PASSKEY_CONFIRM: hdr="Confirm passkey"; break;
+      case PINPHASE_PASSKEY_SET:     hdr="Vault PIN";      break;   // 30 Oct 2026
+      case PINPHASE_PASSKEY_CONFIRM: hdr="Confirm Vault"; break;
       default:                     hdr="New Key";          break;
     }
   }

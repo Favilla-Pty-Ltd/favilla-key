@@ -54,6 +54,12 @@ int main() {
     // A tampered NIP-44 payload is refused.
     std::string bad(enc.c_str()); bad[60] = bad[60] == 'A' ? 'B' : 'A';
     CHECK(nip44_decrypt_ck(ck, bad.c_str()).length() == 0, "tampered NIP-44 accepted (%d)", it);
+    // 11iw: the MAC is the last 32 bytes, all of them compared. One wrong bit in any of them is refused.
+    if (it < 20) {
+      static uint8_t raw[1024]; size_t rl = b64_dec(enc, raw, sizeof raw);
+      CHECK(rl > 99 && nip44_decrypt_ck(ck, b64_enc(raw, rl).c_str()) == msg, "NIP-44 payload re-encoded (%d)", it);
+      for (int k = 1; k <= 32; k++) { raw[rl - k] ^= 1; CHECK(nip44_decrypt_ck(ck, b64_enc(raw, rl).c_str()).length() == 0, "wrong MAC byte %d accepted (%d)", 32 - k, it); raw[rl - k] ^= 1; }
+    }
     n++;
   }
   // The identity-path guards kept: no ECDH for an obviously malformed payload.

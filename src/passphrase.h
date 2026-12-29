@@ -1034,9 +1034,8 @@ static bool ppFingerprintConfirm(const uint8_t fpWords[4], const uint8_t fpFinal
     // restore case says so, since a mismatch there can mean a forgotten
     // passphrase). With a passphrase, keep the two cards (CHANGE IT is useful).
     if(!hasPass){
-      uiTrackLabel(restoreMode ? "ENTER IF IT MATCHES" : "ENTER TO CONTINUE", 120, 196, C_EB_BRASS);
-      fSet(F_SMALL); spr.setTextColor(C_EB_GREY);
-      fDrawCentre(restoreMode ? "No match? BACK to add a passphrase" : "BACK goes back", 120, 218);
+      if(restoreMode){ fSet(F_SMALL); spr.setTextColor(C_EB_GREY); fDrawCentre("No match? Go back, add a passphrase", 120, 176); fEnd(); }
+      uiCornerAnswers("BACK", restoreMode ? "IT MATCHES" : "CONTINUE");   // 11iw: the words sat on top of each other
       dispPush();
       while(true){
         btn1.poll(); btn2.poll(); btn3.poll(); btn4.poll();

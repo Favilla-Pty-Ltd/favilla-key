@@ -17,7 +17,7 @@ Exception by design: Emberwill release. It needs no PIN because the owner may
 be dead. What it releases is transactions already signed at the ceremony (BTC
 door, spend PIN), never a key.
 
-## Today (checked 29 December 2026, drop 11iv, signer v33)
+## Today (checked 29 December 2026, drop 11iw, signer v33)
 
 | Key | Outer layer, in the secure element | Inner layer, in the signer | From a full read of the signer's flash |
 |---|---|---|---|

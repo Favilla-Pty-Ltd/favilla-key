@@ -763,7 +763,7 @@ static void obButtons(){
 
     fSet(F_BODY); spr.setTextColor(C_TEXT2);
     fDrawCentre("Enter accepts. Back undoes.", 120, 190); fEnd();
-    uiTrackLabel("ENTER TO CONTINUE", 120, 208, C_EB_BRASS);
+    uiTrackLabel("ENTER TO CONTINUE", 120, 196, C_EB_BRASS);   // 11iw: in ENTER's corner, clear of the line above
     dispPush();
     while(true){
       btn1.poll(); btn2.poll(); btn3.poll(); btn4.poll();

@@ -243,7 +243,11 @@ inline String nip44_decrypt_ck(const uint8_t ck[32],const char *cb64){
     uint8_t *mi=(uint8_t*)malloc(32+cl); if (!mi){free(blob);return"";}
     memcpy(mi,nonce,32); memcpy(mi+32,ct,cl);
     uint8_t mc[32]; hmac_sha256(hkey,32,mi,32+cl,mc); free(mi);
-    if (memcmp(mc,mr,32)){Serial.println("NIP-44: MAC FAILED");free(blob);return"";}
+    // All 32 bytes are always compared (29 Dec 2026): memcmp stops at the first
+    // difference, so its time tells how much of a made-up MAC was right.
+    uint8_t md8=0; for (int i=0;i<32;i++) md8|=(uint8_t)(mc[i]^mr[i]);
+    memset(mc,0,32);
+    if (md8){Serial.println("NIP-44: MAC FAILED");free(blob);return"";}
     uint8_t *plain=(uint8_t*)malloc(cl+1); if (!plain){free(blob);return"";}
     cc20_xor(ckey,cnonce,0,ct,plain,cl); free(blob);
     uint16_t ml=((uint16_t)plain[0]<<8)|plain[1];
