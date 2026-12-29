@@ -80,9 +80,9 @@ bool attestHandleScanned(const char* scanned){
 }
 
 // The attestation flow. True once the KEY has shown its reply, false when it was
-// cancelled or could not finish. firstRun: opened from "Is it genuine?" at first
-// setup (11jc), where the question has just been asked, so the page says what to get.
-bool runAttestFlow(bool firstRun){
+// cancelled or could not finish. Both ways in (first setup, and ENTER + BACK held on a
+// PIN screen) have just asked "Is it genuine?", so the first page says what to get.
+bool runAttestFlow(){
   // ── 0. precondition: key must exist ─────────────────────────────────────
   if(!favilla::se_attest_exists()){
     attestMsg("Not provisioned", "No attestation key", C_RED);
@@ -100,18 +100,12 @@ bool runAttestFlow(bool firstRun){
     spr.fillSprite(C_BG);
     uiTrackLabel("VERIFY DEVICE", 120, 14, C_EB_BRASS);
     spr.loadFont(FONT_Archivo_Bold_28_full); spr.setTextColor(C_EB_INK);
-    if(firstRun){
-      const char* h = "Get your phone"; spr.drawString(h, 120 - spr.textWidth(h)/2, 52);
-    } else {
-      const char* h1 = "Is this KEY"; const char* h2 = "genuine?";
-      spr.drawString(h1, 120 - spr.textWidth(h1)/2, 40);
-      spr.drawString(h2, 120 - spr.textWidth(h2)/2, 72);
-    }
+    { const char* h = "Get your phone"; spr.drawString(h, 120 - spr.textWidth(h)/2, 52); }
     fEndHard();
     const char* stepT[2] = { "Scan the next QR", "Press ENTER" };
     const char* stepS[2] = { "with your phone", "when the page is open" };
     for(int i = 0; i < 2; i++){
-      const int y = firstRun ? 108 + i * 46 : 122 + i * 34;
+      const int y = 108 + i * 46;
       spr.drawCircle(39, y + 11, 11, C_EB_BRASS); spr.drawCircle(39, y + 11, 10, C_EB_BRASS);
       // 11cc: centre the digit on its INK, from the font's own glyph metrics
       // (TFT_eSPI draws a glyph's top at y + ascent - dY and its left at
@@ -214,7 +208,7 @@ bool runAttestFlow(bool firstRun){
   clearButtonPending();
   while(true){
     btn2.poll(); btn4.poll(); esp_task_wdt_reset();
-    if(btn4.isPressed() || (firstRun && btn2.isPressed())) break;   // first setup: ENTER goes on too
+    if(btn4.isPressed() || btn2.isPressed()) break;   // BACK or ENTER: done
     delay(20);
   }
   clearButtonPending();

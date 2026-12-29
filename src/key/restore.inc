@@ -810,7 +810,7 @@ static void obGenuine(){
   while(true){
     int c = obTwoCards("BEFORE YOU START", "Is it genuine?", "CHECK IT", "With your phone", obIconCheck, "SKIP", "Straight to set up", obIconArrow);
     if(c == 1) return;
-    if(c == 0 && runAttestFlow(true)) return;
+    if(c == 0 && runAttestFlow()) return;
   }
 }
 // "Set up as new", not "new wallet": the words are behind Nostr and the vault as well as Bitcoin.

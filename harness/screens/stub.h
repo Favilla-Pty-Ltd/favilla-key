@@ -81,7 +81,9 @@ static void idle(){ g_now += 10; g_polls++; if (g_script.empty() && g_polls > 25
 struct Button { char k; int stable = 1; unsigned long pressStart = 0;
   bool isPressed(){ if (!g_script.empty() && g_script[0].key == k) { g_script.pop_front(); g_polls = 0; return true; } return false; }
   bool isPressedFresh(unsigned long){ return isPressed(); }
-  float holdProgress(int){ return 0; } void resetHold(){} void poll(){} };
+  float holdProgress(int){ return 0; } void resetHold(){} bool pending = false; void poll(); };
+static unsigned long g_letGoAt = 0;   // held buttons (stable == 0) are let go at this time
+inline void Button::poll(){ if (g_letGoAt && g_now >= g_letGoAt) stable = 1; }
 static Button btn1{'D'}, btn2{'E'}, btn3{'U'}, btn4{'B'};
 static float holdSince(Button&, unsigned long, unsigned long){ if (!g_script.empty() && g_script[0].key == 'H') { g_script.pop_front(); return 1.0f; } return 0; }
 void shot(const char* what);

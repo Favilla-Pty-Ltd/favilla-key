@@ -189,6 +189,48 @@ static void holdBarLog(HoldBar& h, const char* what, const char* how){
            what, how, (unsigned long)(millis() - h.shownAt), (unsigned long)h.fulls, h.fulls == 1 ? "" : "s",
            (unsigned long)h.pushes, (unsigned long)h.heldPushes, (unsigned long)h.heldMs, fps);
 }
+// ENTER + BACK held on a PIN screen (buttons.inc says what for). 11jd: the page comes up
+// as soon as both are down and the bar fills, as on every other hold; it used to show
+// nothing until the buttons were let go. Let go early and the PIN screen comes back.
+#define VERIFY_SHOW_MS 150
+#define VERIFY_HOLD_MS 850
+static void blitA4(const uint8_t* a4, int w, int h, int rowBytes, int cx, int cy, uint16_t fg, uint16_t bg);
+static void verifyHoldIcon(float p){
+  spr.fillRect(100, 104, 40, 40, C_BG);
+  blitA4(MENU_ICON_32_VERIFY, 32, 32, 16, 120, 124, ebMix(C_EB_GREY, C_EB_BRASS, (uint8_t)(255 * p)), C_BG);
+}
+static bool pinVerifyChord(){
+  static unsigned long t0 = 0;
+  if(btn2.stable != LOW || btn4.stable != LOW){ t0 = 0; return false; }
+  btn2.pending = false; btn4.pending = false;       // neither press is a digit action
+  if(!t0) t0 = millis();
+  if(millis() - t0 < VERIFY_SHOW_MS) return false;  // deliberate, not a fumbled double press
+  t0 = 0;
+  spr.fillSprite(C_BG);
+  uiTrackLabel("VERIFY DEVICE", 120, 14, C_EB_BRASS);
+  fEndHard(); spr.loadFont(FONT_Archivo_Bold_28_full); spr.setTextColor(C_EB_INK);
+  { const char* q = "Is it genuine?"; spr.drawString(q, 120 - spr.textWidth(q)/2, 48); } fEndHard();
+  verifyHoldIcon(0);
+  HoldBar hb; holdBarBegin(hb, "KEEP HOLDING", C_EB_BRASS); uiHoldFooter(hb.action, "", 0, hb.col);
+  dispPush(); holdBarDrawn(hb);
+  const unsigned long from = millis(); int step = 0; bool full = false;
+  while(btn2.stable == LOW && btn4.stable == LOW){
+    const float p = (float)(millis() - from) / VERIFY_HOLD_MS;
+    if(p >= 1.0f){ holdBarTick(hb, 1.0f, "", ""); full = true; break; }
+    holdBarTick(hb, p, "", "");
+    if((int)(p * 12) != step){ step = (int)(p * 12); verifyHoldIcon(p); dispPushRegion(100, 104, 40, 40); }
+    btn2.poll(); btn4.poll(); esp_task_wdt_reset(); delay(4);
+  }
+  clearButtonPending();                             // still held: neither counts again until it is let go
+  if(full){
+    verifyHoldIcon(1.0f); dispPushRegion(100, 104, 40, 40);
+    LOG_BOOT("[PIN] verify-device chord -> attestation flow\n");
+    runAttestFlow();
+  }
+  clearButtonPending();
+  drainButtonsAfterTransition();
+  return true;                                      // the caller draws its PIN screen again
+}
 static void uiBrandLabel(const char* s, int cx, int y, uint16_t col){
   fSet(F_BRAND_B14); spr.setTextColor(col);
   int w = 0;

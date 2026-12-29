@@ -100,6 +100,11 @@ int main(int argc, char** argv){
   run("DEE", setupPages); CHECK(s_choice == 0, "as new is first"); run("DEDE", setupPages); CHECK(s_choice == 1, "restore is second"); run("DEB", setupPages); CHECK(has("Is it genuine?"), "BACK goes to the question before");
   run("", []{ obFinishPage("ALL SET", "KEY ready", "Set up, backed up and checked.", nullptr, "ENTER TO START"); }); save("setup-ready");
 
+  puts("ENTER and BACK held on a PIN screen");
+  g_script.clear(); g_polls = 0; CHECK(!holdBoth(100) && g_opened.empty(), "a fumble shows nothing");
+  g_polls = 0; CHECK(holdBoth(600) && g_opened.empty() && has("VERIFY") && has("Is it genuine?") && has("KEEP"), "let go early: the page was up, no check"); save("verify-hold");
+  g_polls = 0; CHECK(holdBoth(3000) && g_opened == "check;", "a full hold opens the check"); save("verify-hold-full");
+
   puts("Every other page");
   btcDoorDraw(1); CHECK(has("1 single-sig, 1 multisig"), "door counts it"); save("door-one");
   run("", btcReceiveMenu); save("receive"); run("DDE\"", btcReceiveMenu, MS_KAT_ADDR_0_0); CHECK(has("It matches") && has("KAT 2of3"), "a multisig address, found by itself");

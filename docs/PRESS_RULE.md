@@ -1,7 +1,7 @@
 # No touch, no signature
 
 STM32U375 signer only (`g0/src/press_glue.inc`, built with `FAV_PRESS`). Checked against the code on 29 December 2026
-(drop 11jc, signer v34). Tested on a computer. **It has not run on a board yet.** The STM32G0 has no wire from ENTER and does
+(drop 11jd, signer v34). Tested on a computer. **It has not run on a board yet.** The STM32G0 has no wire from ENTER and does
 not have this rule. A KEY is not sold without it.
 
 ## The rule

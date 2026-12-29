@@ -353,32 +353,11 @@ void drainButtonsAfterTransition(unsigned long stableMs = 80,
 // Wired into: the NOSTR unlock/PIN-setup screen (ST_PIN_ENTRY) and the three
 // BTC PIN loops. It signs nothing of the user's: the attestation key is the
 // device identity, challenges are domain-separated, and no PIN or seed is read.
-bool runAttestFlow(bool firstRun = false);   // attest_flow.inc (included far below). true = the reply was shown
-static unsigned long g_vChordT0 = 0;
+bool runAttestFlow();   // attest_flow.inc (included far below). true = the reply was shown
 // Call once per pass of a PIN-entry loop BEFORE the normal button handling.
 // true = the chord ran and returned; the caller redraws its screen and skips
 // the rest of this pass.
-static bool pinVerifyChord(){
-  const unsigned long HOLD_MS = 250;     // deliberate, not a fumbled double press
-  if(btn2.stable == LOW && btn4.stable == LOW){
-    btn2.pending = false; btn4.pending = false;       // neither press is a digit action
-    if(!g_vChordT0) g_vChordT0 = millis();
-    if(millis() - g_vChordT0 < HOLD_MS) return false;
-    g_vChordT0 = 0;
-    unsigned long w = millis();          // wait for release so the lifting fingers can't act as ENTER/BACK
-    while((btn2.stable == LOW || btn4.stable == LOW) && millis() - w < 3000){
-      btn2.poll(); btn4.poll(); esp_task_wdt_reset(); delay(10);
-    }
-    clearButtonPending();
-    LOG_BOOT("[PIN] verify-device chord -> attestation flow\n");
-    runAttestFlow();
-    clearButtonPending();
-    drainButtonsAfterTransition();
-    return true;
-  }
-  g_vChordT0 = 0;
-  return false;
-}
+static bool pinVerifyChord();            // brand.inc, with the hold bar it draws
 // A lone ENTER/BACK press is held back for 70 ms so a slightly-early finger of
 // the chord cannot trigger a digit action first. true = defer this pass.
 static bool pinChordDefer(){
