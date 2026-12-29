@@ -357,7 +357,7 @@ static void dispAirgapPreviewFrame(camera_fb_t* fb, int urGot, int urTotal){
     hdrSpr.createSprite(240,HDR_H); ftrSpr.createSprite(240,22);
     spritesInit=true;
   }
-  // 11jc (Josh): brass, as everywhere else. It was green offline and amber online, which no page explained.
+  // 11jc: brass, as everywhere else. It was green offline and amber online, which no page explained.
   uint16_t accentCol = C_EB_BRASS;
   // Header — plain black frame (no accent line, no divider, no text).
   hdrSpr.fillSprite(TFT_BLACK);
