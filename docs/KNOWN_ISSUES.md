@@ -6,6 +6,36 @@ For developers and auditors. Each entry says what the gap is, why it is there,
 how it is bounded, and what would close it. Drop names (11an etc.) are the
 `[BUILD]` line the KEY prints at boot. Started 12 Nov 2026.
 
+## Limits of the design
+
+What the design does not cover, so a reviewer does not have to work it out.
+
+- **The main chip draws the screen and the signer signs a hash.** Hacked main chip firmware could show one
+  Bitcoin payment and have another signed during a signing the owner approves. Secure Boot (KEYs for sale) is
+  there to stop such firmware running, the radios are off in the Bitcoin door, and multisig means one device
+  cannot spend alone.
+- **The main chip reads the buttons.** Only updates to the STM32U375 signer check a press on their own wire.
+- **What a hacked main chip can read while it is in control:** messages, a PIN as it is typed, and passwords in
+  use. With no open limit set, assume every saved password while the Vault is unlocked. Not the seed, the Nostr
+  key or the passkeys.
+- **Setup and restore.** The words and the keys made from them pass through the main chip, radio off, and are
+  wiped afterwards.
+- **Reading out both the secure element and the signer leaves only the PIN,** which could then be guessed on a
+  computer. A BIP-39 passphrase asked for each session is not stored on the KEY.
+- **A passkey tied to one KEY rests on the secure element alone.**
+- **No tamper switch.** The PIN travels between the chips inside the KEY unencrypted, so added hardware could
+  record it.
+- **An unlocked KEY is open** until it sleeps (five minutes by default) or is locked. The motion lock is off by
+  default. A paired app can ask for signatures and read messages, within the signing mode and the reading limit.
+- **Rollback.** The main chip accepts any image we signed, older ones included. Closing this is required before sale.
+- **The first browser connection is trust on first use.**
+- **The Nostr door's radio is on before the KEY is unlocked,** so a locked KEY can be seen on the network. The
+  hotspot password only lets a phone reach the KEY: pairing and encryption do the protecting.
+- **The entropy health check catches a dead source, not a weak one.** Our camera measurements come from one unit,
+  at one temperature, with our own tools. Neither source is relied on alone.
+- **STM32U375:** whether its AES leaks through timing has not been measured, and its instruction cache is off for now.
+- **EAL 6+ is the secure element's rating,** not the KEY's.
+
 ## Signing
 
 ### Hash-only signing: the KEY cannot read what it signs
