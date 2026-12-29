@@ -93,7 +93,25 @@ cd g0
 
 ## E. The main chip, and both together
 
-14. **MUST PASS. Flash the main chip** (commands below). If the PC does not find it, hold S1 while plugging the USB in.
+In a second PowerShell window on the PC. The light-sleep build, as on the other KEYs. Never the release or `favilla_key_pm` build: those are for Secure Boot.
+
+```
+$env:PLATFORMIO_CORE_DIR="C:\pio-fido-pm"
+```
+
+```
+cd C:\dev\favilla-key-firmware
+```
+
+```
+C:\pio-fido\penv\Scripts\pio.exe run -e favilla_key_fido_pm
+```
+
+```
+C:\pio-fido\penv\Scripts\pio.exe run -e favilla_key_fido_pm -t upload
+```
+
+14. **MUST PASS. Flash the main chip,** with the last line above. If the PC does not find it, hold S1 while plugging the USB in.
 15. **MUST PASS. The start-up log, and every chip answers.** Open the serial monitor (first line) and restart the KEY. Then
     type the second line: 6 of 6, PASS.
     ```
@@ -145,31 +163,12 @@ cd g0
     answer at every start, and the wrong-PIN count never goes down by itself.
 32. **CAN WAIT. Speed,** the table in issue #112 (22 Dec 2026): U375 against G0, at 100 kHz and then 400 kHz.
 33. **CAN WAIT. How low 3V3 can be pulled** with every load on and a flat battery (#158).
-34. **CAN WAIT, but before any of the 100 is set up. The locked bootloader with the test key,** on ONE board, never the only
-    good one: steps 1 to 8 of `PROVISIONING.md`. The report must be right for what is set, and a changed image must not start.
-35. **CAN WAIT, with the test before it. A signer update** from the KEY: PIN, fingerprint, ENTER, restart. Then once with the power cut halfway.
+34. **CAN WAIT. The locked bootloader with the test key.** Needed before any of the 100 is set up, not before the order.
+    On ONE board, never the only good one: steps 1 to 8 of `PROVISIONING.md`. The report must be right for what is set,
+    and a changed image must not start.
+35. **CAN WAIT. A signer update,** with the bootloader in place, from the KEY: PIN, fingerprint, ENTER, restart. Then once with the power cut halfway.
 36. **CAN WAIT. The readout lock's register** after a write and before a power cycle. Only on a board that is to be given up.
 37. **CAN WAIT. Bootloader steps 9 to 11** (the permanent locks). Not on the test boards.
 38. **CAN WAIT. Charging in the cold and the heat:** it stops outside the battery's range.
 
 Not covered by a test here: a short circuit across a real battery, and radio emissions (the lab's job).
-
-## Commands for test 14 (a second PowerShell window on the PC)
-
-The light-sleep build, as on the other KEYs. Never the release or `favilla_key_pm` build: those are for Secure Boot.
-
-```
-$env:PLATFORMIO_CORE_DIR="C:\pio-fido-pm"
-```
-
-```
-cd C:\dev\favilla-key-firmware
-```
-
-```
-C:\pio-fido\penv\Scripts\pio.exe run -e favilla_key_fido_pm
-```
-
-```
-C:\pio-fido\penv\Scripts\pio.exe run -e favilla_key_fido_pm -t upload
-```
