@@ -1,26 +1,26 @@
 # Known issues and accepted gaps
 
+Checked against the code on 29 December 2026 (drop 11iv).
+
 For developers and auditors. Each entry says what the gap is, why it is there,
 how it is bounded, and what would close it. Drop names (11an etc.) are the
 `[BUILD]` line the KEY prints at boot. Started 12 Nov 2026.
 
 ## Signing
 
-### Hash-only signing trusts the client's description of the event
+### Hash-only signing: the KEY cannot read what it signs
 `/api/sign-hash` (PWA; the code comments call it /api/sig) and `sign_event_hash` (NIP-46) hand the KEY a 32-byte id and
-the kind, tag count and a preview as the client states them. The KEY signs
-the hash; it cannot check the claims. Since 11an the approval screen says so
-("Hash only", "The phone sent only the hash of this event, so the KEY cannot
-read what it says") instead of presenting the claims as the event, and the
-screen no longer shows the previous event's body. The remaining gap: the
-auto-approve decision uses the claimed kind, so a client allowed to auto-sign
-kind 1 can present a kind 3 hash as kind 1. Bounded by: only a paired,
-authenticated client can reach either path; the user chose the auto-approve
-kinds. Would close it: parse large events on the KEY (needs more than the
-16 KB `/api/sign` staging; kind 3 lists run to 170 KB) or refuse auto-approve
-on hash-only requests. Full-event signing (`/api/sign`, `sign_event`) is not
-affected: since 11an the KEY computes the id itself and refuses a `pre_id`
-that does not match (`src/nostr_canon.h`, `tests/event_id_test.cpp`).
+the kind, tag count and a preview as the client states them. The KEY signs the hash; it cannot check the claims.
+- **Auto mode** signs it without a screen. Auto approves every kind anyway, so a false kind gains nothing.
+- **Selective and Manual** (Manual is the default) never auto-approve it, whatever kind the client names
+  (`signingModeAutoApproveHash`, since 11ev, 26 Nov 2026). The PWA's request goes to a screen that says "Hash only"
+  and that the KEY cannot read the event. The NIP-46 request is refused.
+- Only a paired, authenticated client can reach either path.
+
+What is left: in Auto mode the owner has no way to know what a hash was. Would close it: parse large events on the KEY
+(kind 3 lists run to 170 KB, the `/api/sign` staging is 16 KB). Full-event signing (`/api/sign`, `sign_event`) is not
+affected: the KEY computes the id itself and refuses a `pre_id` that does not match (`src/nostr_canon.h`,
+`tests/event_id_test.cpp`).
 
 ### Events the KEY will not sign
 `/api/sign` answers 400 for an event whose id cannot be computed the way
@@ -31,15 +31,17 @@ UTF-16 surrogate. No client is known to produce any of these.
 ## Signer (G0)
 - Signing takes about 1.4 s: two round trips to the isolated signer (init and
   finish, about 550 ms each) plus the host's check and verify. libsecp256k1 is
-  pinned at ECMULT_WINDOW_SIZE 2, COMB_BLOCKS 2, COMB_TEETH 5 to fit the 120 KB
-  image (118 KB used). Faster tables are parked until after the audit.
+  pinned at ECMULT_WINDOW_SIZE 2, COMB_BLOCKS 2, COMB_TEETH 5 to fit the G0's
+  image (117,508 bytes used of 118,784, 29 Dec 2026). Faster tables are parked until after the audit.
 - Passkey signatures (P-256) are weaker in two ways than Nostr and Bitcoin ones. The
   main chip adds nothing to the nonce, so it could not notice a signer that leaked the key
   through its signatures. And the signer does not check the signature against the public key
   before it leaves, so a fault during signing could release a bad one. The nonce mixes the key,
   the message and fresh randomness, so two signatures never share one. Found again while writing
-  `AUDIT_GUIDE.md` on 25 Dec 2026. Would close them: a check before release (one P-256 verify),
-  and the two-step commands for passkeys.
+  `AUDIT_GUIDE.md` on 25 Dec 2026. Would close them: a check before release, and the two-step
+  commands for passkeys. Measured 29 Dec 2026: working out the public key and verifying costs 728
+  bytes on the G0, which fit, and about 2.8 times the signature's own maths, so it is a job for the
+  faster U375.
 - Conversation keys (ECDH) are cached per session (11al, up to 16 peers plus
   the bunker allow list) and cleared on PIN forget, sleep, wipe and bunker
   stop. The first message to a peer still pays the signer round trip.
@@ -64,6 +66,12 @@ UTF-16 surrogate. No client is known to produce any of these.
   more room. Watch `[ALLOC] FAILED` in the log.
 
 ## Secure element
+### A KEY set up before 11iv keeps its older outer keys
+Until 11iv (29 Dec 2026) the outer AES keys in the secure element (Nostr, seed and passkey master)
+were made with the main chip's generator alone, during setup with the radios off, when Espressif does
+not promise it is truly random. They now come from the secure element's generator and the main chip's
+hashed together (`favillaRandom`, checked in CI by `tools/check_key_random.py`). An update does not
+change keys already made: wipe the KEY and set it up again from the words. No KEY had been sold.
 ### A KEY can be set up at most 63 times
 Every new wallet, made or restored from words, goes into a fresh set of
 secure element objects (an object generation, 1 to 63, `SE_GEN_MAX` in
@@ -98,4 +106,7 @@ of the old set; its empty objects stay and guard nothing.
 
 ## Build
 - `favilla_key_fido_release` (the ship environment, everything on, bench
-  console off) is in CI but has not yet been built on a bench.
+  console off) builds in CI on every run but has not yet run on a KEY.
+- The STM32U375 signer and its bootloader build and pass their host tests. They have not run on a
+  board yet. Every KEY working today has the STM32G0B1.
+- The ESP32-S3 bootloader has not been checked for reproducibility (`REPRODUCE.md`).

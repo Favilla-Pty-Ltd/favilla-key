@@ -1,4 +1,7 @@
-# One door, one PIN (spec, 13 Nov 2026; built in drop 11bd with G0 v19)
+# One door, one PIN
+
+How it is today comes first. The numbered sections are the design and its history, in the order it was built: section 1
+describes a hole that was closed on 13 November 2026.
 
 **Rule.** Every major key opens only with its own door's PIN, checked by the
 secure element, never only by firmware. A full read of the G0's flash on a
@@ -14,17 +17,30 @@ Exception by design: Emberwill release. It needs no PIN because the owner may
 be dead. What it releases is transactions already signed at the ceremony (BTC
 door, spend PIN), never a key.
 
-## 1. What a G0 flash read gives today
+## Today (checked 29 December 2026, drop 11iv, signer v33)
+
+| Key | Outer layer, in the secure element | Inner layer, in the signer | From a full read of the signer's flash |
+|---|---|---|---|
+| Nostr key | NOSTR PIN | made from K_G0 and the NOSTR PIN | nothing opens |
+| Seed | BTC PIN | made from K_G0 and the BTC PIN | nothing opens |
+| Passkey master, and through it every vault record | VAULT PIN | made from K_G0 and the VAULT PIN | nothing opens |
+
+The secure element never holds a PIN, only a stand-in the signer makes from it. Each chip counts wrong tries by itself and
+stops at 10. Both chips read out together leave a 6-digit PIN to guess (section 9).
+
+## 1. Why the rule exists: what a signer flash read gave before 13 November 2026
+
+**Closed.** Kept so the reason for the rule is not lost.
 
 The G0's flash holds K_SE (its identity to the secure element), K_G0 (the inner
 layer of every key), S (the door secret) and the Emberwill plan. On a locked
-KEY:
+KEY of that time:
 
-| Secret | Path from a G0 flash read | Today |
+| Secret | Path from a G0 flash read | Then |
 |---|---|---|
 | Nostr key | needs Door 1, unlocked only by a secret the daily PIN alone reads | safe |
 | Seed | the seed key decrypts only in a spend-PIN session at BTC | safe |
-| Passkey master | K_SE resets the mode latch, S mints V_3, K_PK decrypts for the G0 identity at V_3, PK_MASTER_P is readable by the G0 identity, K_G0 strips the inner layer | **exposed, no PIN** |
+| Passkey master | K_SE resets the mode latch, S mints V_3, K_PK decrypts for the G0 identity at V_3, PK_MASTER_P is readable by the G0 identity, K_G0 strips the inner layer | exposed, no PIN (closed by section 2) |
 | Passkey master (NOSTR copy) | opens with Door 1 unlocked, which is the daily PIN | wrong door's PIN |
 | Site index key (NOSTR copy, K_IXN) | daily PIN | wrong door's PIN |
 | Vault backup publishing key | under K_PKN, Door 1 | daily PIN (allowed then; moved to the VAULT door by issue #131, see 4) |
@@ -35,6 +51,8 @@ it. The seed had the same hole until 19 Oct 2026 and was fixed by giving the
 decrypt right to the spend PIN alone; this spec does the same for passkeys.
 
 ## 2. Passkey master: the passkey PIN decrypts, the G0 strips
+
+Since 13 December 2026 the inner layer is keyed by the VAULT PIN as well as K_G0 (section 9).
 
 - **PKMASTER (G0)** returns 64 bytes: `inner || tag`, where `inner` =
   AES-256-CBC(K_G0, master IV, S_pk) as now and `tag` = HMAC-SHA256(K_G0,
@@ -112,16 +130,16 @@ build where they mention VPUB, "vseal" or `se_vpub_write`.
 ## 5. Lock state on the KEY
 
 SELFTEST v19 byte 26 = the G0's RDP level (0xAA none, 0xBB level 1, 0xCC level
-2). Anything but 0xCC shows a red DEV UNIT line on the boot screen and in
-Settings > Device: "DEV UNIT: G0 UNLOCKED" at level 0, "DEV UNIT: G0 LEVEL 1"
-at level 1 (drop 11eu).
+2). Anything but 0xCC shows DEV UNIT in red on Settings > Device > About, with "The signer chip is
+not read-locked." at level 0 or "The signer chip is locked at level 1." (it was on the boot screen
+until 16 Dec 2026).
 
 From G0 v25 (drop 11eu) the owner of a dev unit can raise the level from
 VAULT > Settings > Readout lock, one way only. See g0/src/rdp_glue.inc and
 "Readout lock" in KEY_SCREEN_RULES.md's status list. Byte 26 is the level this
 power-on loaded; a level written now takes hold at the next power-on.
 
-## 6. Units and order
+## 6. Units and order (November 2026)
 
 - A new secure element generation: every unit is set up again (restore from
   the words). Policies are fixed at creation.
@@ -129,7 +147,7 @@ power-on loaded; a level written now takes hold at the next power-on.
 - WIPEALL list: K_PK, PK_MASTER_P, VPUB, then the latch; K_PKN, PK_MASTER and
   K_IXN are gone from new generations and are still deleted if found.
 
-## 7. Tests
+## 7. Tests (November 2026)
 
 - G0 host: PKM_IN refused outside PASSKEY, with a bad tag, or with the latch
   not at V_3; accepted at V_3; the master equals the PKMASTER input; PKSIGN and
@@ -140,7 +158,7 @@ power-on loaded; a level written now takes hold at the next power-on.
   (since issue #131: in VAULT mode, and refused in NOSTR mode; G0 host S12
   and `run_vault_test.sh` section 11).
 
-## 8. As built (drop 11bd, G0 v19)
+## 8. As built in November 2026 (drop 11bd, G0 v19): history
 
 - **G0:** `pk_glue.inc` (PKM_IN, the tag, the V_3 check), `main.c` (register
   0x25, PKSIGN and VAULT in a PASSKEY life only, SELFTEST v19 of 27 bytes),

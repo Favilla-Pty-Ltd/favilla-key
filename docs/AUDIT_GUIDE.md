@@ -1,7 +1,10 @@
 # Reading this firmware as a reviewer
 
 Start here. This page says what the KEY protects, which code protects it, what order to read it in, and what we
-would most like checked. Known gaps are in `KNOWN_ISSUES.md`. Findings from our own reviews are in `AUDIT_STATUS.md`.
+would most like checked. Known gaps are in `KNOWN_ISSUES.md`. The register of findings from our own reviews is not in
+the public copy: ask at security@favillakey.io.
+
+Checked against the code on 29 December 2026 (drop 11iv, signer v33).
 
 No independent audit has been done yet.
 

@@ -117,6 +117,8 @@ jobs:
         run: g++ -std=c++17 -fsanitize=address,undefined -DARDUINO_USB_CDC_ON_BOOT=1 -DFAVILLA_PK_RESTORABLE=1 -Ihost/inc -Isrc -Ihost -Ilib/ArduinoJson/src tests/dup_scan_test.cpp host/rk_host.cpp -lcrypto -o /tmp/ds && /tmp/ds
       - name: KEY secrets wiped with fav_wipe, never memset (11ev, audit #77)
         run: sh tools/check_wipes.sh
+      - name: The reviewer's documents match the code
+        run: python3 tools/check_docs.py
       - name: No key from the main chip's generator alone (issue 169)
         run: python3 tools/check_key_random.py --selftest
       - name: G0 RAM and flash dump scanner finds every needle (tools/g0_ramscan.py, 11fn, #77)
