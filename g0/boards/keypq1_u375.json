@@ -1,0 +1,14 @@
+{
+  "build": {
+    "cpu": "cortex-m33",
+    "extra_flags": "-DSTM32U375xx",
+    "f_cpu": "96000000L",
+    "mcu": "stm32u375kgu6"
+  },
+  "debug": { "default_tools": ["stlink"], "jlink_device": "STM32U375KG" },
+  "frameworks": ["stm32cube"],
+  "name": "Favilla KEY signer (KEYPQ1, STM32U375KGU6)",
+  "upload": { "maximum_ram_size": 262144, "maximum_size": 458752, "protocol": "custom", "protocols": ["custom"] },
+  "url": "https://favillakey.io",
+  "vendor": "Favilla"
+}

@@ -25,6 +25,21 @@ static uint8_t s_spk[32] = { 0x51,0x52,0x53,0x54,0x55,0x56,0x57,0x58,0x59,0x5a,0
 static void hm(const uint8_t* k, const uint8_t* m, size_t n, uint8_t o[32]){ unsigned int l=32; HMAC(EVP_sha256(), k, 32, m, n, o, &l); }
 static void sub(const uint8_t kv[32], const char* lab, const uint8_t* x, size_t xn, uint8_t o[32]){ uint8_t m[300]; size_t l=strlen(lab); memcpy(m,lab,l); if(xn) memcpy(m+l,x,xn); hm(kv,m,l+xn,o); }
 bool g0_vault_present(){ return g_vaultPresent; }
+// 29 Dec 2026 (#171): the STM32U375's rule, no touch no signature. g_pressOn = false is an STM32G0 (no such rule).
+// g_press is what was named; hostPress() is the finger; hostPressUse() is the signer letting one thing go, once.
+bool g_pressOn = false; static std::vector<G0PressItem> g_press; static bool g_pressed = false;
+bool g0_press_present(){ return g_pressOn; }
+bool g0_press_arm(const G0PressItem* it, int n){ g_press.assign(it, it + n); g_pressed = false; return g_pressOn; }
+bool g0_press_arm1(uint8_t kind, const uint8_t item[32]){ G0PressItem i; i.kind = kind; memcpy(i.item, item, 32); return g0_press_arm(&i, 1); }
+void g0_press_cancel(){ g_press.clear(); g_pressed = false; }
+bool g0_press_wait(uint32_t){ return g_pressed && !g_press.empty(); }
+void hostPress(){ if(!g_press.empty()) g_pressed = true; }
+bool hostPressed(){ return g_pressed && !g_press.empty(); }
+bool hostPressUse(uint8_t kind, const uint8_t item[32]){
+  if(!g_pressOn) return true;
+  if(g_pressed) for(size_t i = 0; i < g_press.size(); i++) if(g_press[i].kind == kind && !memcmp(g_press[i].item, item, 32)){ g_press.erase(g_press.begin() + i); return true; }
+  return false;
+}
 // 22 Dec 2026 (#142): the breach check's ops with the signer's own matching code (g0/src/hchk.h).
 // g_hcVer 0 = a signer without them (as before), 30 = HASH and MATCH, 32 = MATCH5 too.
 int g_hcVer = 0, g_hcParts = 0;

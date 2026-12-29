@@ -18,6 +18,7 @@ bool signingModeAutoApprove(int);
 static void pressArmApproval();              // key/press.inc: names what the approval screen shows, so one press does for both chips (U375)
 static void pressArmEvent(const char* json);
 static void pressModeTick();
+static void pressBenchSerial(const String& s);
 static bool pressAsk(const G0PressItem* it, int n);
 static void pressArmSlots(int a, int b);     // the login on the screen and its linked code (-1: none)
 static void pressArmFolder(const uint8_t* req, size_t n);

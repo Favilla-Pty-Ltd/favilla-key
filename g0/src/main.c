@@ -108,6 +108,10 @@ static uint8_t g_rdp_boot = 0xAA;
 
 #include "signer/i2c.inc"
 #include "signer/dispatch.inc"
+#ifndef FAV_LED   /* the G0 board has no light on the signer (U375: u3/u3_plat.h) */
+#define FAV_LED(on)      do { } while (0)
+#define FAV_LED_INIT()   do { } while (0)
+#endif
 int main(void) {
     g_boot_rcc_csr = RCC->CSR;          /* reset-cause flags, before HAL touches anything */
     g_rdp_boot = (uint8_t)(FLASH->OPTR & 0xFFu);   /* v25: the level this power-on loaded (a lock written later shows only at the next) */
@@ -119,6 +123,7 @@ int main(void) {
 #ifdef FAV_PRESS
     press_init();                       /* v34: ENTER, on this chip's own pin */
 #endif
+    FAV_LED_INIT();
     se_ena_init();                      /* 13 Oct 2026: take over SE051 ENA (PB2) from the pull-up, driven HIGH (SE on) */
 
     /* 16 Sep 2026: open the I2C port BEFORE the ~4.8 s self-test and answer
@@ -175,6 +180,7 @@ int main(void) {
      * (and the key load) are done. */
     if (selftest_ok == 0) ctx_reblind();   /* 19 Oct 2026 (C2): never sign with an unblinded context */
     if (selftest_ok == 0) em_glue_boot();  /* Emberwill: plan + state from flash, header clock from the newest settled anchor */
+    FAV_LED(0);
     g_status = (selftest_ok == 0) ? G0_ST_IDLE : G0_ST_ERROR;
 
     for (;;) {
@@ -187,7 +193,7 @@ int main(void) {
         if (ae_expired()) ae_wipe();        /* anti-exfil: an INIT with no FINISH inside AE_TIMEOUT_MS is forgotten (SysTick wakes this loop every ms) */
         em_glue_tick();                     /* Emberwill: the ceremony's account key is forgotten after EM_CER_TIMEOUT_MS idle */
         uint8_t cmd = g_cmd_pending;
-        if (cmd == 0) { __WFI(); continue; }
+        if (cmd == 0) { FAV_LED(0); __WFI(); continue; }
         g_cmd_pending = 0;
         if (cmd == G0_CMD_SLEEP)     { press_drop(); ae_wipe(); em_glue_abort(); enter_stop_mode(0); continue; }   /* PIN mods, 15 Dec 2026: the door secrets stay. The ESP32 sends SLEEP on every screen dim inside an unlocked life and keeps its PIN, so forgetting here left a dimmed PASSKEY life with no P_3 (0xE3 on the next site). A lock sends PINFORGET; deep sleep sends PINFORGET first (ESP32) and SLEEPDEEP forgets too */  /* returns on wake; no result to send. Stop entry forgets a pending INIT (and a ceremony). */
         if (cmd == G0_CMD_SLEEPDEEP) { press_drop(); ae_wipe(); em_glue_abort(); psec_forget(); enter_stop_mode(1); continue; }  /* same, with the SE cut until the wake */
@@ -217,6 +223,7 @@ int main(void) {
 #endif
         if (cmd != G0_CMD_VAULT) secure_wipe(g_vlt_out, sizeof(g_vlt_out));   /* review 2 Nov 2026: an opened record never outlives its command, even if the ESP32's RESET was lost */
         door_autocommit(cmd);   /* 19 Oct 2026, finding 4: see door_autocommit() */
+        if (is_key_op(cmd)) FAV_LED(1);
         if (is_key_op(cmd)) sca_jitter();   /* 19 Oct 2026 (C2): see ctx_reblind() */
 
         int rc;

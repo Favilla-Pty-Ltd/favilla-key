@@ -73,6 +73,8 @@ jobs:
           key: pio-g0-${{ runner.os }}-${{ hashFiles('g0/platformio.ini') }}
       - name: Install PlatformIO
         run: pip install "platformio==6.1.18"
+      - name: Build the U375 signer the way the bench PC does (PlatformIO, env u375)
+        run: pio run -d g0 -e u375
       - name: Build the G0 signer
         run: pio run -d g0 -e g0 && pio run -d g0 -e g0_pqv   # g0_pqv: the vault TEST image (Emberwill out)
       - name: Size report (biggest symbols and sections)

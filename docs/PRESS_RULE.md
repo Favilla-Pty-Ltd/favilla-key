@@ -1,7 +1,7 @@
 # No touch, no signature
 
 STM32U375 signer only (`g0/src/press_glue.inc`, built with `FAV_PRESS`). Checked against the code on 29 December 2026
-(drop 11ix, signer v34). Tested on a computer. **It has not run on a board yet.** The STM32G0 has no wire from ENTER and does
+(drop 11iy, signer v34). Tested on a computer. **It has not run on a board yet.** The STM32G0 has no wire from ENTER and does
 not have this rule. A KEY is not sold without it.
 
 ## The rule
@@ -56,3 +56,5 @@ TIDY asks once for every 8 entries. A new one-time code is a press; codes do not
   a random attacker who may send any command but cannot press ENTER.
 - `g0/tests/run_pk_test.sh`, `g0/tests/run_vault_test.sh`: passkeys and vault records with the rule on.
 - `harness/screens/run.sh`: the page that asks.
+- `fuzz/fuzz_ctap.cpp`, `fuzz/fuzz_ctaphid.cpp`: random passkey requests with the rule on. A press the owner made that the signer
+  then refuses stops the run.

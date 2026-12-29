@@ -4,7 +4,7 @@ Moved out of the source on 25 December 2026, so the code describes what it does 
 
 ## Protocol versions (byte 4 of the self-test report)
 
-- v34 (29 Dec 2026, KEY 11ix, STM32U375 only; the STM32G0 stays v33): no touch, no signature. PRESS 0x2F, PRESS_IN 0x2F, SELFTEST byte 27 bit 2, refusals 0xDA (Bitcoin), 0xED (passkeys), 0xF0 (VAULT). `docs/PRESS_RULE.md`
+- v34 (29 Dec 2026, KEY 11ix and 11iy, STM32U375 only; the STM32G0 stays v33): no touch, no signature. PRESS 0x2F, PRESS_IN 0x2F, SELFTEST byte 27 bit 2, refusals 0xDA (Bitcoin), 0xED (passkeys), 0xF0 (VAULT). `docs/PRESS_RULE.md`
 - v33 (22 Dec 2026, issue #147): VAULT op TOTP takes any time, the 20 minute window is gone, no new bytes
 - v32 (22 Dec 2026, issue #142): VAULT op 15 MATCH5, the breach check's lists by the first 5 bytes of each suffix, no new bytes
 - v31 (19 Dec 2026, issue #131): vault backups are signed in the PASSKEY life - VAULT op 14 VSIGN (k_pub from K_vault), VSIGN_INIT 0x29 retired, PUBSEAL seals nothing, SE_OBJ_VPUB never read, no new bytes

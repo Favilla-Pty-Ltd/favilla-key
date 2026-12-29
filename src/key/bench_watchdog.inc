@@ -505,6 +505,18 @@ void handleSerialInput(){
                       gone ? "SUCCEEDED - PIN RESET POSSIBLE, v5.1 policy NOT in effect" : "REFUSED (v5.1 policy holds)");
         serialBuf=""; continue;
       }
+#ifdef FAVILLA_BENCH_PROBES
+      if(serialBuf.startsWith("i2c scan")){   // first boards (g0/u3/FIRST_BOARD.md): every chip on the shared bus, by name
+        static const struct { uint8_t a; const char* n; } CH[] = { {0x18,"LIS2DW12 motion"}, {0x20,"TCA9554 expander"}, {0x40,"INA232 battery meter"}, {0x42,"signer"}, {0x48,"SE051"}, {0x5A,"DRV2605 motor"} };
+        int ok = 0;
+        I2C_LOCK();
+        for(const auto& c : CH){ Wire.beginTransmission(c.a); const bool y = Wire.endTransmission() == 0; ok += y; Serial.printf("[I2C] 0x%02X %s: %s\n", c.a, c.n, y ? "answers" : "NO ANSWER"); }
+        I2C_UNLOCK();
+        Serial.printf("[I2C] scan: %d of 6, %s\n", ok, ok == 6 ? "PASS" : "FAIL");
+        serialBuf=""; continue;
+      }
+#endif
+      if(serialBuf.startsWith("press ")){ pressBenchSerial(serialBuf); serialBuf=""; continue; }   // U375 first board: press pins, press test
       if(serialBuf.startsWith("g0 sessiontest")){
         I2C_LOCK();
         bool ok = g0_session_test();

@@ -4,7 +4,20 @@ Issue #112. The same signer firmware as the G0B1 (`g0/src`, `g0/lib`), built for
 STM32U375KGU6 with `-DFAV_U3`. The I2C protocol is unchanged (address 0x42, every
 register and command), so the ESP32 firmware talks to either chip.
 
-## Build
+## Build and flash with PlatformIO (Windows, no make)
+
+In the `g0` folder. It makes the bench image, which runs from 0x08000000 with no locked bootloader. The board's boot
+pin has to be set first (`g0/boot/PROVISIONING.md`, step 0), and `FIRST_BOARD.md` has the whole order for a new board.
+
+```
+pio run -e u375
+```
+
+```
+pio run -e u375 -t upload
+```
+
+## Build with make
 
 ```
 sh g0/u3/vendor.sh
@@ -113,17 +126,7 @@ them.
 
 ## To check on the first board (nothing here has run on silicon yet)
 
-1. Pins against the schematic: PB6 and PB7 are I2C1 (AF4); SE051 ENA is set to PB0
-   in `u3_plat.h`.
-2. The ESP32 finds 0x42 and the boot self-test passes (SELFTEST bytes 5 to 7).
-3. Onboard, power off, power on: the keys load (key store erase and program on bank 2).
-4. Sleep: the KEY's sleep puts the signer in Stop 1 and the next I2C address wakes it.
-5. Life token: a battery pull gives a fresh life, a reset does not (BORRSTF).
-6. Readout lock: FLASH->OPTR shows the new level after the write, before the power
-   cycle.
-7. ENTER on PA8: PRESS op 2 STATE, SIG_OUT byte 42 is 1 while ENTER is held and 0 when it is not.
-8. The press rule: sign in each mode with one press, then try each with the ESP32 told to skip its own wait. Nothing
-   may be signed or opened without a press.
+`FIRST_BOARD.md`: one numbered list, power and battery protection first, each test marked MUST PASS or CAN WAIT.
 
 ## Done since the first step
 

@@ -692,6 +692,7 @@ bool g0_press_arm1(uint8_t kind, const uint8_t item[32]);
 int  g0_press_state();                           // 0 nothing, 1 waiting for the press, 2 pressed, -1 no answer
 bool g0_press_wait(uint32_t ms);                 // the ESP32 saw the press: give the signer a moment to have seen it too
 void g0_press_cancel();
+int  g0_press_enter();                           // 1 the signer sees ENTER down now, 0 up, -1 no answer
 bool g0_press_free();                            // Nostr signs without a press (Auto or Selective)
 int  g0_press_set_free(bool on);                 // 0 done, 0xE2 not approved (arm G0_PR_MODE first), else an error
 void g0_press_mode_item(uint8_t item[32]);

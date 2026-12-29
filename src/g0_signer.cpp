@@ -248,6 +248,7 @@ static bool g0_cmd(uint8_t cmd) {
 // fwd decl — defined below
 bool g0_ecdh(const uint8_t peer_xonly32[32], uint8_t shared_out[G0_ECDH_LEN]);
 
+static bool g0_rdp_cmd(uint8_t op, uint8_t d[64]);   // below
 bool g0_init() {
   s_present = false;
   s_asleep = false;        // the boot probe below is itself the wake after a deep sleep
@@ -376,6 +377,16 @@ bool g0_init() {
   // Ephemeral session/pairing ECDH is unaffected and stays local.
   g_nostr_ecdh_hook = g0_ecdh;
 
+  if (g0_is_u375()) {   // the option bytes, so a board that was not set up shows it at every start (g0/boot/PROVISIONING.md)
+    uint8_t d[64] = {0};
+    if (g0_rdp_cmd(0, d)) {
+      const uint32_t o = (uint32_t)d[44] | ((uint32_t)d[45] << 8) | ((uint32_t)d[46] << 16) | ((uint32_t)d[47] << 24);
+      const bool pinIgnored = !(o & (1u << 26)) && (o & (1u << 27));   // nSWBOOT0 = 0 and nBOOT0 = 1
+      Serial.printf("[SIGNER] STM32U375 option bytes %08lX: boot pin %s | brown-out level %u%s | read protection %02X | press rule %s\n", (unsigned long)o,
+                    pinIgnored ? "ignored (right)" : "STILL READ - set nSWBOOT0=0 nBOOT0=1", (unsigned)((o >> 8) & 7), d[48] ? "" : " (MUST BE 0 or 1)", (unsigned)(o & 0xFF),
+                    g0_press_present() ? "on" : "MISSING");
+    } else Serial.println("[SIGNER] STM32U375: the option bytes could not be read");
+  }
   Serial.println("[G0] isolated Nostr signer present (sign + ecdh)");
   return true;
 }
@@ -2546,6 +2557,7 @@ bool g0_press_arm(const G0PressItem* it, int n) {
 }
 bool g0_press_arm1(uint8_t kind, const uint8_t item[32]) { G0PressItem i; i.kind = kind; memcpy(i.item, item, 32); return g0_press_arm(&i, 1); }
 int g0_press_state() { uint8_t o[64] = {0}; return press_cmd(2, nullptr, 0, o) && o[5] == 0 ? o[6] : -1; }
+int g0_press_enter() { uint8_t o[64] = {0}; return press_cmd(2, nullptr, 0, o) ? o[42] : -1; }   // is ENTER down now, on the signer's own pin
 bool g0_press_wait(uint32_t ms) {
   const uint32_t t0 = millis();
   for (;;) { if (g0_press_state() == 2) return true; if (millis() - t0 >= ms) return false; delay(10); }

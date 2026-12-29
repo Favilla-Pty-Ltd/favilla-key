@@ -52,10 +52,10 @@ INC  += -I$(G0)/parked
 endif
 # Reproducible: no paths or dates in the image.
 REPRO := -ffile-prefix-map=$(abspath $(G0))=g0 -ffile-prefix-map=$(abspath .)=u3
-CFLAGS := $(CPU) $(DEFS) $(INC) $(REPRO) -Os -Wall -ffunction-sections -fdata-sections -fno-common
+CFLAGS := $(CPU) $(DEFS) -DFAV_HCHK $(INC) $(REPRO) -Os -Wall -ffunction-sections -fdata-sections -fno-common
+# FAV_HCHK: the breach check's hashes on the signer (g0/src/hchk.h)
 ifeq ($(BOOTED),1)
 CFLAGS += -DU3_BOOTED
-CFLAGS += -DFAV_HCHK   # 15 Dec 2026: the breach check's hashes on the signer (g0/src/hchk.h)
 endif
 LIBFLAGS := $(CFLAGS) -Wno-unused-function -Wno-unused-parameter
 
@@ -84,6 +84,8 @@ OUTS += $(B)/favilla_u375.slot
 endif
 
 all: $(OUTS) $(B)/SHA256SUMS
+	@# every handler this chip relies on must be ours, not the startup file's endless loop
+	@for h in NMI_Handler SysTick_Handler I2C1_EV_IRQHandler I2C1_ER_IRQHandler; do $(T)nm $(ELF) | grep -q " T $$h$$" || { echo "$$h is missing"; exit 1; }; done
 	@$(T)size $(ELF)
 
 # The app's linker script: favilla_u375.ld, with FLASH moved behind the

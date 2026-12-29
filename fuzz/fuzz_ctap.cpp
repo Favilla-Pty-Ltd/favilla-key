@@ -14,14 +14,19 @@ S Serial; std::map<std::string,std::vector<uint8_t>> g_nvs;
 static unsigned long g_ms = 0; unsigned long millis(){ return g_ms += 5; }
 static uint8_t g_answer = 0;
 QueueHandle_t xQueueCreate(int,int){ return (void*)1; } BaseType_t xQueueSend(QueueHandle_t,const void*,TickType_t){ return 1; }
-BaseType_t xQueueReceive(QueueHandle_t,void*,TickType_t){ if(fido::g_up.state == 1){ if(fido::g_up.kind == 3) fido::g_pick.sel = g_answer % 10; fido::g_up.state = (uint8_t)(2 + (g_answer & 1) + ((g_answer & 6) == 6 ? 2 : 0)); } return 0; }
+void hostPress();
+BaseType_t xQueueReceive(QueueHandle_t,void*,TickType_t){ if(fido::g_up.state == 1){ if(fido::g_up.kind == 3) fido::g_pick.sel = g_answer % 10; fido::g_up.state = (uint8_t)(2 + (g_answer & 1) + ((g_answer & 6) == 6 ? 2 : 0)); if(fido::g_up.state == 2) hostPress(); } return 0; }
 int xTaskCreatePinnedToCore(void(*)(void*),const char*,int,void*,int,void*,int){ return 1; }
+extern bool g_pressOn; void hostPress(); bool hostPressed(); bool hostPressUse(uint8_t, const uint8_t*);
 extern bool g_vaultPresent; extern int g_vaultOpenLeft, g_vaultFailNext, g_nvsPutFail;
 static bool kg(uint32_t, uint8_t pub[65], uint16_t* sw){ memset(pub, 0x04, 65); *sw = 0x9000; return true; }
 static bool sg(uint32_t, const uint8_t*, uint8_t* der, size_t* n, uint16_t* sw){ memset(der, 0x30, 70); *n = 70; *sw = 0x9000; return true; }
 static void dl(uint32_t){} static int fr(){ return 10000; }
-static int preg(const uint8_t*, uint8_t id[34], uint8_t pub[65]){ memset(id, 0, 34); id[0] = 1; id[1] = 1; for(int i = 2; i < 34; i++) id[i] = (uint8_t)(g_ms + i); memset(pub, 0x04, 65); return 0; }
-static int psig(const uint8_t*, const uint8_t* id, const uint8_t*, uint8_t* der, size_t* n){ if(id[2] & 1) return 0xE4; memset(der, 0x30, 70); *n = 70; return 0; }
+// #171: with the U375's rule on (bit 0x10 of byte 0), a key is made and a signature given only for what was named
+// before the press. Pressed, and then refused: the KEY named the wrong thing, which would be a sign-in that always fails.
+static uint8_t g_fresh[34];   // a key just made signs its own registration once, as on the signer
+static int preg(const uint8_t* rp, uint8_t id[34], uint8_t pub[65]){ if(!hostPressUse(G0_PR_PKNEW, rp)){ if(hostPressed()) abort(); return G0_RES_PRESS_PK; } memset(id, 0, 34); id[0] = 1; id[1] = 1; for(int i = 2; i < 34; i++) id[i] = (uint8_t)(g_ms + i); memset(pub, 0x04, 65); memcpy(g_fresh, id, 34); return 0; }
+static int psig(const uint8_t*, const uint8_t* id, const uint8_t* h, uint8_t* der, size_t* n){ if(id[2] & 1) return 0xE4; const bool own = !memcmp(id, g_fresh, 34); if(own) g_fresh[0] = 0; if(!own && !hostPressUse(G0_PR_PKSIGN, h)){ if(hostPressed()) abort(); return G0_RES_PRESS_PK; } memset(der, 0x30, 70); *n = 70; return 0; }
 static bool g_ack = false; static int s_depth = 0;
 extern "C" int LLVMFuzzerInitialize(int*, char***){
   fido::Backend b = { kg, sg, dl, fr, []{ return true; }, []() -> uint8_t { return 1; } };
@@ -40,7 +45,7 @@ extern "C" int LLVMFuzzerInitialize(int*, char***){
 }
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* d, size_t n){
   if(n < 2 || n - 1 > fido::MAX_MSG) return 0;
-  g_answer = d[0];
+  g_answer = d[0]; g_pressOn = (d[0] & 0x10) != 0; g0_press_cancel();
   static long runs = 0;
   fido::handle(1, fido::CMD_CBOR, d + 1, n - 1);
   if(s_depth != 0) abort();   // every batch window must be closed when a message is done

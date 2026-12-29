@@ -105,6 +105,20 @@ static inline void u3_bkp_enable(void) {
     __HAL_RCC_RTCAPB_CLK_ENABLE();      /* TAMP sits behind the RTC APB clock */
 }
 
+/* D8, the signer's own light (KEYPQ1, 24 Dec 2026): PA5, lit by a high, so it is dark while the chip
+ * resets. On while a key is being used (dispatch) and through the start-up self-test, which shows it works.
+ * Only this chip can drive it. */
+static inline void u3_led(int on) { HAL_GPIO_WritePin(GPIOA, GPIO_PIN_5, on ? GPIO_PIN_SET : GPIO_PIN_RESET); }
+static inline void u3_led_init(void) {
+    __HAL_RCC_GPIOA_CLK_ENABLE();
+    u3_led(1);
+    GPIO_InitTypeDef g = {0};
+    g.Pin = GPIO_PIN_5; g.Mode = GPIO_MODE_OUTPUT_PP; g.Pull = GPIO_NOPULL; g.Speed = GPIO_SPEED_FREQ_LOW;
+    HAL_GPIO_Init(GPIOA, &g);
+}
+#define FAV_LED(on)      u3_led(on)
+#define FAV_LED_INIT()   u3_led_init()
+
 /* SE051 ENA: the same sequence as the G0 (main.c se_ena_init): output level
  * first, then the mode, so the pin goes from hi-Z (pull-up holding ENA high)
  * straight to driven high with no low glitch. */

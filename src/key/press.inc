@@ -96,3 +96,44 @@ static void pressModeTick(){
   G0PressItem it; it.kind = G0_PR_MODE; g0_press_mode_item(it.item);
   if(pressAsk(&it, 1)) g0_press_set_free(true);
 }
+#ifdef FAVILLA_BENCH_PROBES
+// First U375 boards (g0/u3/FIRST_BOARD.md), serial, bench builds only.
+//   press pins   20 s: counts the presses of ENTER each chip feels on its own wire. The two must agree.
+//   press test   NOSTR, unlocked, signing mode Manual: this chip tries to get a signature with no press (as malware
+//                would), then with one, then the same again on the spent press. Signs random bytes, nothing is sent.
+static void pressBenchSerial(const String& s){
+  if(!g0_press_present()){ Serial.println("[PRESS] this signer has no press rule (STM32G0, or not answering)"); return; }
+  if(s.startsWith("press pins")){
+    Serial.println("[PRESS] pins: press ENTER as often as you like for 20 s, a quarter second each");
+    int mine = 0, its = 0, bad = 0; bool m0 = false, i0 = false; const uint32_t t0 = millis();
+    while(millis() - t0 < 20000UL){
+      const bool m = digitalRead(BTN1_GPIO) == LOW; const int e = g0_press_enter(); if(e < 0) bad++;
+      if(m && !m0) mine++;
+      if(e == 1 && !i0) its++;
+      m0 = m; if(e >= 0) i0 = e == 1;
+      esp_task_wdt_reset(); lastActivity = millis(); delay(5);
+    }
+    clearButtonPending();
+    Serial.printf("[PRESS] pins: main chip %d, signer %d, no answer %d: %s\n", mine, its, bad, mine > 0 && mine == its && !bad ? "PASS" : mine ? "FAIL" : "no press seen, try again");
+    return;
+  }
+  if(!s.startsWith("press test")) { Serial.println("[PRESS] press pins | press test"); return; }
+  if(!wallet.unlocked || g0_press_free()){ Serial.println("[PRESS] test: open NOSTR, enter the PIN, and set Settings > Signing to Manual first"); return; }
+  uint8_t h[32], sig[64]; esp_fill_random(h, 32); bool ok = true;
+  auto step = [&](const char* what, bool want){ const bool got = g0_schnorr_sign(h, sig); const bool good = got == want; ok = ok && good;
+    Serial.printf("[PRESS] test: %s: %s - %s\n", what, got ? "signed" : "refused", good ? "right" : "WRONG"); };
+  g0_set_press_ask_hook(nullptr);          // no page: the bare signer is what is tested
+  g0_press_cancel();                 step("no press, not named", false);
+  g0_press_arm1(G0_PR_NOSTR, h);     step("named, no press", false);
+  Serial.println("[PRESS] test: now press ENTER once (15 s)");
+  g0_press_arm1(G0_PR_NOSTR, h);
+  const uint32_t t0 = millis(); bool felt = false;
+  while(!felt && millis() - t0 < 15000UL){ felt = g0_press_state() == 2; esp_task_wdt_reset(); lastActivity = millis(); delay(20); }
+  if(!felt){ ok = false; Serial.println("[PRESS] test: the signer felt no press - WRONG"); }
+  else { step("named and pressed", true); step("the same again, press already spent", false); }
+  g0_press_cancel(); g0_set_press_ask_hook(pressAsk); clearButtonPending();
+  Serial.printf("[PRESS] test: %s\n", ok ? "PASS" : "FAIL");
+}
+#else
+static void pressBenchSerial(const String&){}
+#endif
