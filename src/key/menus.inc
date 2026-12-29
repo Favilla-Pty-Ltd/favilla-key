@@ -2916,13 +2916,11 @@ static void runFlashModePage();   // 11ci: defined after work_page.inc, which it
 #endif
 
 // ── 11gc (27 Nov 2026): the electronic label. ACMA lets a product with a
-// built-in display show the RCM mark on it, and the FCC allows e-labelling of
-// the FCC ID; the printed instructions must say where it is (Settings >
-// Device > Regulatory, three presses from the home grid). Page 1: the RCM
-// mark, product, model and supplier, and the module's FCC ID (reusing the
-// ESP32-S3-WROOM-1U grant). Page 2: the Part 15 statement. Mocked first.
-// The mark is Favilla's SVG of the RCM (docs/rcm-mark.svg), 43 px tall, about
-// 4.8 mm on this panel; ACMA's minimum is 3 mm.
+// built-in display show the RCM mark on it; the printed instructions must say
+// where it is: Settings > Device > Regulatory in NOSTR mode, three presses from
+// the home grid. That path is printed on the info card: never move or rename it.
+// The mark is Favilla's SVG of the RCM (docs/rcm-mark.svg), 64 px tall, about
+// 7 mm on this panel; ACMA's minimum is 3 mm.
 // 11gd: the RCM mark as Favilla's SVG (docs/rcm-mark.svg, viewBox 200 x 130):
 // a rounded triangle, an open circle (gap at the upper right) and a tick.
 // Drawn here from the same coordinates, scaled; wide lines with round ends
@@ -2952,42 +2950,15 @@ static void regTracked(const char* t, int x, int y, uint16_t col){   // tracked 
   spr.setTextColor(col);
   for(const char* q = t; *q; q++){ if(*q == ' '){ x += 5; continue; } char c[2] = {*q, 0}; spr.drawString(c, x, y); x += spr.textWidth(c) + 1; }
 }
-static void regDots(int page){
-  for(int i = 0; i < 2; i++) spr.fillSmoothCircle(114 + i * 12, 221, 3, i == page ? C_EB_BRASS : C_EB_LINE, C_BG);
-}
-static void regDraw(int page){
+// One page (29 Dec 2026, the owner): no FCC ID and no Part 15 statement until the KEY has its own FCC approval. The
+// module's FCC ID was shown here until 11iy; an approval of the KEY brings its own.
+static void regDraw(){
   spr.fillSprite(C_BG); uiHeader("REGULATORY", C_EB_BRASS);
-  if(page == 0){
-    drawRcmMark(18, 48, 0.33f, C_EB_INK);   // 66 x 43 px (about 4.8 mm tall)
-    fSet(F_BRAND_B14); regTracked("FAVILLA KEY", 96, 44, C_EB_INK); fEnd();
-    fSet(F_BODY); spr.setTextColor(C_MUTED);
-    spr.drawString("Model FK V4 2026-09", 96, 66);
-    spr.drawString("Favilla Pty Ltd", 96, 84);
-    fEnd();
-    spr.drawFastHLine(22, 110, 196, C_EB_LINE);
-    fSet(F_BRAND_B12); regTracked("FCC", 24, 122, C_EB_BRASS); fEnd();
-    fSet(F_BODY); spr.setTextColor(C_MUTED); spr.drawString("Contains FCC ID:", 24, 140); fEnd();
-    fSet(F_MONO); spr.setTextColor(C_EB_INK); spr.drawString("2AC7Z-ESPS3WROOM1U", 24, 160); fEnd();
-  } else {
-    fSet(F_BRAND_B12); regTracked("FCC PART 15", 24, 40, C_EB_BRASS); fEnd();
-    static const char* txt = "This device complies with part 15 of the FCC Rules. Operation is subject to "
-      "the following two conditions: (1) this device may not cause harmful interference, and (2) this "
-      "device must accept any interference received, including interference that may cause undesired operation.";
-    fSet(F_BODY); spr.setTextColor(C_EB_INK);
-    char line[64]; int ll = 0, y = 58; const char* p = txt;
-    while(*p){
-      const char* e = p; while(*e && *e != ' ') e++;               // next word
-      char trial[64]; int wl = (int)(e - p);
-      snprintf(trial, sizeof trial, "%.*s%s%.*s", ll, line, ll ? " " : "", wl, p);
-      if(ll && spr.textWidth(trial) > 196){ line[ll] = 0; spr.drawString(line, 24, y); y += 15; snprintf(line, sizeof line, "%.*s", wl, p); ll = wl; }
-      else { strlcpy(line, trial, sizeof line); ll = strlen(line); }
-      p = *e ? e + 1 : e;
-    }
-    if(ll){ line[ll] = 0; spr.drawString(line, 24, y); }
-    fEnd();
-  }
-  regDots(page);
-  uiCornerAnswers("BACK", "MORE");
+  drawRcmMark(71, 48, 0.49f, C_EB_INK);   // 98 x 64 px, about 7 mm tall
+  auto mid = [&](const char* s, int y){ spr.drawString(s, 120 - spr.textWidth(s) / 2, y); };
+  fSet(F_BRAND_B14); { int w = -1; for(const char* q = "FAVILLA KEY"; *q; q++){ char c[2] = {*q, 0}; w += *q == ' ' ? 5 : spr.textWidth(c) + 1; } regTracked("FAVILLA KEY", 120 - w / 2, 132, C_EB_INK); } fEnd();
+  fSet(F_BODY); spr.setTextColor(C_MUTED); mid("Model FK V4 2026-09", 156); mid("Favilla Pty Ltd", 174); fEnd();
+  uiCornerAnswers("BACK", "");
   dispPush();
 }
 // ── About (16 Dec 2026, Josh): what used to sit on the splash ──────────────
@@ -3030,14 +3001,12 @@ void runAbout(){
   }
 }
 void runRegulatory(){
-  int page = 0;
-  regDraw(page);
+  regDraw();
   clearButtonPending();
   while(true){
     btn1.poll(); btn2.poll(); btn3.poll(); btn4.poll();
     esp_task_wdt_reset(); delay(10);
-    if(btn4.isPressed()) return;
-    if(btn1.isPressed() || btn2.isPressed() || btn3.isPressed()){ page ^= 1; regDraw(page); }
+    if(btn4.isPressed() || btn2.isPressed()) return;
   }
 }
 
@@ -3145,7 +3114,7 @@ bool runDeviceMenu(){
     const unsigned mins = (unsigned)(AUTO_SLEEP_MS / 60000UL);
     if(mins) snprintf(slp, sizeof slp, "After %u minute%s", mins, mins == 1 ? "" : "s");
     if(battPercent >= 0) snprintf(bat, sizeof bat, "%d%%", battPercent > 100 ? 100 : battPercent);
-    const char* const descs[] = {"Brightness, colours", "Beeps, clicks", slp, bat, "Firmware and unit", "RCM and FCC labels", "You rarely need these"};
+    const char* const descs[] = {"Brightness, colours", "Beeps, clicks", slp, bat, "Firmware and unit", "RCM mark and model", "You rarely need these"};
     const int k = menuPick("Device", MI_DEVICE, names, descs, icons, 7, idx);
     if(k < 0) return k == PICK_AWAY;
     bool away = false;

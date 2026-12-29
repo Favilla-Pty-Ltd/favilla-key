@@ -26,4 +26,7 @@ PAGE(runLockChordMenu) PAGE(runCoverModeMenu) PAGE(runReconnectConfirmMenu) PAGE
 enum { PICK_BACK = -1, PICK_AWAY = -2 };
 static int menuPick(const char* title, uint8_t titleIcon, const char* const* names, const char* const* descs, const uint8_t* icons, int n, int& sel, int dangerIdx = -1);
 bool runNetworkMenu(); bool runSecurityMenu(); bool runDeviceMenu();
+#ifndef DEG_TO_RAD
+#define DEG_TO_RAD 0.017453292519943295
+#endif
 #include "nostr.h"

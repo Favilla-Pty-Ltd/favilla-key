@@ -176,13 +176,15 @@ int main(int argc, char** argv){
   run("DDE", set); CHECK(g_opened == "runSigningSettings;" && has("SIGNING"), "Signing, and back to the list");
   { const char* w[] = {"runSecuritySettings;", "runLockChordMenu;", "runCoverModeMenu;", "runReconnectConfirmMenu;", "runReadLimitMenu;", "runDeleteKeyPage;"}; std::string k = "DE"; for (auto x : w) { run(k.c_str(), set); tidy(x); if (x[3] == 'S') save("security"); if (x[3] == 'D') { save("security-down"); CHECK(has("DELETEKEY") && has("Erase the key for good"), "delete last"); } run((k + "E").c_str(), set); CHECK(g_opened == x, x); k += "D"; } }
   run("UE", set); CHECK(has("SCREEN") && has("SOUNDANDTOUCH") && has("SLEEP") && has("After 5 minutes"), "Device"); tidy("device"); save("device");
-  run("UEDDD", set); CHECK(has("BATTERY") && has("82%"), "the charge"); run("UEDDDDD", set); CHECK(has("REGULATORY") && has("RCM and FCC labels"), "Regulatory on the first page of Device: three presses from home"); tidy("device"); save("device-middle"); run("UEU", set); CHECK(has("ADVANCED"), "Advanced last"); tidy("device"); save("device-down");
+  run("UEDDD", set); CHECK(has("BATTERY") && has("82%"), "the charge"); run("UEDDDDD", set); CHECK(has("REGULATORY") && has("RCM mark and model"), "Regulatory on the first page of Device: three presses from home"); tidy("device"); save("device-middle"); run("UEU", set); CHECK(has("ADVANCED"), "Advanced last"); tidy("device"); save("device-down");
   AUTO_SLEEP_MS = 60000; run("UE", set); CHECK(has("After 1 minute") && !has("minutes"), "one minute"); AUTO_SLEEP_MS = 0; run("UE", set); CHECK(has("Auto sleep is off"), "never"); AUTO_SLEEP_MS = 300000; battPercent = -1; run("UEDDD", set); CHECK(!has("%"), "no gauge, no number"); battPercent = 82;
   { struct { const char* keys; const char* opens; const char* pic; } w[] = {
       {"UEEE", "runBrightnessMenu;", "screen"}, {"UEEDE", "runQrBrightnessMenu;", nullptr}, {"UEEDDE", "runUiColourMenu;", nullptr}, {"UEDEE", "runFeedbackMenu;", "sound"}, {"UEDEDE", "runKeyClickMenu;", nullptr},
       {"UEDDEE", "goSleep;", "sleep"}, {"UEDDEDE", "runAutoSleepMenu;", nullptr}, {"UEDDDE", "runBatteryPage;", nullptr}, {"UEDDDDE", "runAbout;", nullptr}, {"UEDDDDDE", "runRegulatory;", nullptr},
       {"UEUEE", "flash;", "advanced"}, {"UEUEDE", "runHapticCalPage;", nullptr}, {"UEUEDDE", "runHapticTestPage;", nullptr}, {"UEUEDDDE", "runPasskeysNostr;", "advanced-down"}, {"UEUEDDDDE", "runHotspotIdleMenu;", nullptr}, {"UEUEDDDDDE", "runWifiPowerMenu;", "advanced-end"} };
     for (auto& x : w) { std::string k = x.keys; run(k.substr(0, k.size() - 1).c_str(), set); tidy(x.opens); if (x.pic) save(x.pic); run(x.keys, set); CHECK(g_opened == x.opens, x.opens); } }
+
+  spr.right = 0; regDraw(); CHECK(has("FAVILLAKEY") && has("Model FK V4 2026-09") && has("Favilla Pty Ltd") && has("BACK"), "the regulatory page"); CHECK(!has("FCC") && !has("2AC7Z") && !has("art 15"), "and no FCC claim on it"); save("regulatory");
 
   puts("The same over Bluetooth");
   g_nostrBtLife = true; effectiveMode = MODE_OFFLINE; v_on = true; v_apps = v_bonds = 1;
