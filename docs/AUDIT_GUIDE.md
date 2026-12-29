@@ -4,7 +4,7 @@ Start here. This page says what the KEY protects, which code protects it, what o
 would most like checked. Known gaps are in `KNOWN_ISSUES.md`. The register of findings from our own reviews is not in
 the public copy: ask at security@favillakey.io.
 
-Checked against the code on 29 December 2026 (drop 11jb, signer v33 on the STM32G0, v34 on the STM32U375).
+Checked against the code on 29 December 2026 (drop 11jc, signer v33 on the STM32G0, v34 on the STM32U375).
 
 No independent audit has been done yet.
 

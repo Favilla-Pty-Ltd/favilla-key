@@ -53,7 +53,7 @@ bool enterOneWord(int word_num, int total_words, char* word_out){
 
     // ── Draw ─────────────────────────────────────────────────────
     spr.fillSprite(C_BG);
-    uiHeader("RESTORE SEED",C_GREEN);
+    uiHeader("RESTORE SEED",C_EB_BRASS);
     char wc[16]; snprintf(wc,16,"Word %d / %d",word_num,total_words);
     fSet(F_BODY); spr.setTextColor(C_DIM); fDrawCentre(wc,120,34); fEnd();
     uiRule(48,C_VDIM);
@@ -141,7 +141,7 @@ bool enterOneWord(int word_num, int total_words, char* word_out){
     auto confirmWordFlash=[&](const char* w){
       buzzerOK();
       spr.fillSprite(C_BG);
-      uiHeader("RESTORE SEED",C_GREEN);
+      uiHeader("RESTORE SEED",C_EB_BRASS);
       char wcf[16]; snprintf(wcf,16,"Word %d / %d",word_num,total_words);
       fSet(F_BODY); spr.setTextColor(C_DIM); fDrawCentre(wcf,120,34); fEnd();
       uiRule(48,C_VDIM);
@@ -773,33 +773,61 @@ static void obButtons(){
   }
 }
 
+// 11jc: is this KEY genuine, asked before anything else. A fake would want the PINs and,
+// worse, the recovery words of somebody restoring, so the check comes before both.
+// The attestation key is made in the factory: no PIN, no words and no radio are needed.
+static void obIconCheck(int x, int y, uint16_t c, uint16_t bg){ blitA4(MENU_ICON_32_VERIFY, 32, 32, 16, x + 16, y + 16, c, bg); }
+static void obIconArrow(int x, int y, uint16_t c, uint16_t){
+  spr.drawWideLine(x + 7, y + 16, x + 25, y + 16, 2, c);
+  spr.drawWideLine(x + 16, y + 7, x + 25, y + 16, 2, c); spr.drawWideLine(x + 16, y + 25, x + 25, y + 16, 2, c);
+}
+// One question, two cards. Returns 0 or 1, or -1 for BACK.
+static int obTwoCards(const char* label, const char* ask, const char* t0, const char* d0, void (*i0)(int,int,uint16_t,uint16_t),
+                      const char* t1, const char* d1, void (*i1)(int,int,uint16_t,uint16_t)){
+  int sel = 0;
+  clearButtonPending();
+  while(true){
+    spr.fillSprite(C_BG);
+    uiTrackLabel(label, 120, 14, C_EB_GREY);
+    fEndHard(); spr.loadFont(FONT_Archivo_Bold_28_full); spr.setTextColor(C_EB_INK);
+    spr.drawString(ask, 120 - spr.textWidth(ask)/2, 38);
+    fEndHard();
+    ppCard32(88,  64, t0, d0, sel == 0, C_EB_BRASS, i0);
+    ppCard32(160, 64, t1, d1, sel == 1, C_EB_BRASS, i1);
+    dispPush();
+    while(true){
+      btn1.poll(); btn2.poll(); btn3.poll(); btn4.poll();
+      if(btn1.isPressed() || btn3.isPressed()){ sel ^= 1; break; }
+      if(btn2.isPressed()){ delay(200); return sel; }
+      if(btn4.isPressed()){ delay(200); return -1; }
+      esp_task_wdt_reset(); delay(10);
+    }
+    delay(200);
+  }
+}
+// Leaves when the KEY has shown its reply (the phone says the result) or on SKIP.
+static void obGenuine(){
+  while(true){
+    int c = obTwoCards("BEFORE YOU START", "Is it genuine?", "CHECK IT", "With your phone", obIconCheck, "SKIP", "Straight to set up", obIconArrow);
+    if(c == 1) return;
+    if(c == 0 && runAttestFlow(true)) return;
+  }
+}
+// "Set up as new", not "new wallet": the words are behind Nostr and the vault as well as Bitcoin.
+static int obNewOrRestore(){
+  while(true){
+    int c = obTwoCards("SET UP", "New or restore?", "SET UP AS NEW", "New recovery words", ppIconNewWallet32, "RESTORE", "Words, QR or nsec", ppIconRestore32);
+    if(c >= 0) return c;
+    obGenuine();   // BACK: the page before
+  }
+}
+
 void runOnboarding(){
   obWelcome();
   obButtons();
+  obGenuine();
   while(true){
-    // Same card language as every other choice in the flow. uiPillSelect is
-    // still used elsewhere in the product; this screen no longer needs it.
-    int choice = 0;
-    { bool done=false;
-      while(!done){
-        // 29 Oct 2026 (board N1): label, one question, two cards.
-        spr.fillSprite(C_BG);
-        uiTrackLabel("SET UP", 120, 14, C_EB_GREY);
-        fEndHard(); spr.loadFont(FONT_Archivo_Bold_28_full); spr.setTextColor(C_EB_INK);
-        spr.drawString("New or restore?", 120 - spr.textWidth("New or restore?")/2, 38);
-        fEndHard();
-        ppCard32(88, 64, "NEW WALLET", "Fresh recovery words",   choice==0, C_EB_BRASS, ppIconNewWallet32);
-        ppCard32(160,64, "RESTORE",    "Words, QR or nsec", choice==1, C_EB_BRASS, ppIconRestore32);
-        dispPush();
-        while(true){
-          btn1.poll(); btn2.poll(); btn3.poll(); btn4.poll();
-          if(btn1.isPressed()||btn3.isPressed()){ choice = choice ? 0 : 1; break; }
-          if(btn2.isPressed()){ done=true; break; }
-          esp_task_wdt_reset(); delay(10);
-        }
-        delay(200);
-      }
-    }
+    int choice = obNewOrRestore();
 
     if(choice==0){
       // Create new wallet → fresh BIP-39 seed. Routes through ST_PIN_ENTRY with

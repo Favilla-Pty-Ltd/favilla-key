@@ -207,11 +207,11 @@ void dispPreview(bool airgap=false){
       spr.fillSprite(C_BG);
       bool _ta = airgap && (effectiveMode==MODE_OFFLINE);
       uiHeader(airgap ? (_ta?"Airgap Sign":"Sign") : "Scan QR",
-               _ta ? C_GREEN : C_EB_BRASS);
+               C_EB_BRASS);
       // Rounded viewfinder placeholder
       spr.drawRoundRect(14,52,212,156,8,C_BORDER);
       // Corner guides
-      int vlen=18; uint16_t vc=airgap?C_GREEN:C_AMBER;
+      int vlen=18; uint16_t vc=C_EB_BRASS;
       spr.drawFastHLine(22,60,vlen,vc); spr.drawFastVLine(22,60,vlen,vc);
       spr.drawFastHLine(218-vlen,60,vlen,vc); spr.drawFastVLine(218,60,vlen,vc);
       spr.drawFastHLine(22,200,vlen,vc); spr.drawFastVLine(22,200-vlen,vlen,vc);
@@ -250,7 +250,7 @@ void dispPreview(bool airgap=false){
     spritesInit=true;
   }
 
-  uint16_t accentCol=(airgap && effectiveMode==MODE_OFFLINE)?C_GREEN:C_AMBER;
+  uint16_t accentCol=C_EB_BRASS;   // 11jc: one colour for every scan, online or not
   hdrSpr.fillSprite(C_PANEL);
   hdrSpr.fillRect(0,0,3,HDR_H,accentCol);
   hdrSpr.drawFastHLine(0,HDR_H-1,240,C_VDIM);
@@ -357,10 +357,8 @@ static void dispAirgapPreviewFrame(camera_fb_t* fb, int urGot, int urTotal){
     hdrSpr.createSprite(240,HDR_H); ftrSpr.createSprite(240,22);
     spritesInit=true;
   }
-  // Honest label kept for accent colour only (green offline / amber online),
-  // but no text is drawn — clean black frame top.
-  bool _trueAirgap = (effectiveMode==MODE_OFFLINE);
-  uint16_t accentCol = _trueAirgap ? C_GREEN : C_AMBER;
+  // 11jc (Josh): brass, as everywhere else. It was green offline and amber online, which no page explained.
+  uint16_t accentCol = C_EB_BRASS;
   // Header — plain black frame (no accent line, no divider, no text).
   hdrSpr.fillSprite(TFT_BLACK);
   // Footer — plain black frame with ONLY the progress bar (no divider line, no
@@ -450,8 +448,7 @@ static void dispAirgapPreviewFrameRaw(const uint8_t* rawBuf, int rawW, int rawH,
     hdrSpr.createSprite(240,HDR_H); ftrSpr.createSprite(240,22);
     spritesInit=true;
   }
-  bool _trueAirgap = (effectiveMode==MODE_OFFLINE);
-  uint16_t accentCol = _trueAirgap ? C_GREEN : C_AMBER;
+  uint16_t accentCol = C_EB_BRASS;
   hdrSpr.fillSprite(TFT_BLACK);
   ftrSpr.fillSprite(TFT_BLACK);
   if(urTotal>0){

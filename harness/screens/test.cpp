@@ -37,6 +37,7 @@ static bool g_usb = false; static bool btcUsbSwitchable(){ return true; } static
 #include "test_vault.h"
 #include "test_nostr.h"
 #include "test_press.h"
+#include "test_setup.h"
 
 static int g_fail = 0, g_checks = 0; static const char* g_out = "."; static std::string g_page; static int g_n = 0;
 #define CHECK(c, what) do { g_checks++; if (!(c)) { g_fail++; printf("  FAIL %s (page \"%s\", said \"%s\", opened \"%s\")\n", what, g_page.c_str(), g_said.c_str(), g_opened.c_str()); } } while (0)
@@ -88,6 +89,16 @@ int main(int argc, char** argv){
   { std::string other = "bc1qwqdg6squsna38e46795at95yu9atm8azzmyvckulcc7kytlcckxswvvzej"; run("DDE\"", btcSetupMultisig, other.c_str()); CHECK(has("Not this wallet") && has("Do not send to it."), "another wallet's address is refused"); save("no-match"); }
   { uint8_t fp[4]; memcpy(fp, g_btc_master_fp, 4); g_btc_master_fp[0] ^= 1; ms_wallet_t keep = st.w[0]; st.w[0].valid = 0; run("DE\"", btcSetupMultisig, MS_KAT_CONFIG);
     CHECK(btcMsCount() == 0 && has("not one of its keys"), "a wallet this KEY is not in is refused"); save("not-in-wallet"); st.w[0] = keep; memcpy(g_btc_master_fp, fp, 4); }
+
+  puts("First setup");
+  run("", setupPages); CHECK(has("Is it genuine?") && has("SKIP") && has("With your phone") && !has("RESTORE"), "genuine comes first"); save("setup-genuine");
+  run("D", setupPages); save("setup-genuine-skip"); CHECK(s_choice == -9 && g_opened.empty(), "moving opens nothing");
+  s_replied = true; run("E", setupPages); CHECK(g_opened == "check;asked;" && has("New or restore?"), "CHECK IT, then on to setup"); save("setup-new-or-restore");
+  s_replied = false; run("E", setupPages); CHECK(g_opened == "check;" && has("Is it genuine?"), "a check that was cancelled asks again"); s_replied = true;
+  run("DE", setupPages); CHECK(g_opened == "asked;" && has("New or restore?"), "SKIP goes on with no check");
+  run("B", setupPages); CHECK(has("Is it genuine?") && g_opened.empty(), "BACK does not skip it");
+  run("DEE", setupPages); CHECK(s_choice == 0, "as new is first"); run("DEDE", setupPages); CHECK(s_choice == 1, "restore is second"); run("DEB", setupPages); CHECK(has("Is it genuine?"), "BACK goes to the question before");
+  run("", []{ obFinishPage("ALL SET", "KEY ready", "Set up, backed up and checked.", nullptr, "ENTER TO START"); }); save("setup-ready");
 
   puts("Every other page");
   btcDoorDraw(1); CHECK(has("1 single-sig, 1 multisig"), "door counts it"); save("door-one");

@@ -57,5 +57,10 @@ for size in (24, 20):
             lines.append("    " + ",".join("0x%02X" % b for b in m[i:i + 24]) + ",")
         lines.append("  },")
     lines.append("};")
+m = mask("verify", 32)   # the big cards of first setup
+lines.append("static const uint8_t MENU_ICON_32_VERIFY[%d] PROGMEM = {" % len(m))
+for i in range(0, len(m), 24):
+    lines.append("    " + ",".join("0x%02X" % b for b in m[i:i + 24]) + ",")
+lines.append("};")
 open(os.path.join(here, "..", "src", "menu_icons.h"), "w").write("\n".join(lines) + "\n")
 print("src/menu_icons.h:", len(NAMES), "icons,", sum(len(NAMES) * s * s // 2 for s in (24, 20)), "bytes")

@@ -811,7 +811,7 @@ void runStateMachine(){
                 if(obOk && !favilla::se_g0_deliver_keys()){
                   LOG_BOOT("[onboard] WARN: G0 keys not delivered\n"); obOk=false;
                 }
-                if(!obOk) restoreWhy = favilla::se_space_full() ? "The secure chip is full." : favilla::se_generations_full() ? "All 63 setup slots are used." : "An old wallet is still on it.";
+                if(!obOk) restoreWhy = favilla::se_space_full() ? "The secure chip is full." : favilla::se_generations_full() ? "All 63 setup slots are used." : "An old setup is still on it.";
                 if(obOk && !favilla::se_pin_provision_obj(favilla::SE_OBJ_PIN_DAILY,(const uint8_t*)dailyPinBuf,PIN_NEW_LEN)){
                   LOG_BOOT("[onboard] WARN: SE daily PIN provision failed\n"); obOk=false;
                 } else if(obOk && !favilla::se_pin_provision_obj(favilla::SE_OBJ_PIN_SPEND,(const uint8_t*)spendPinBuf,PIN_NEW_LEN)){
@@ -963,7 +963,7 @@ void runStateMachine(){
                 // No key shown: the full npub exports via QR/PWA, and a hex
                 // fragment isn't the npub a client displays, so it'd only
                 // mislead. Just confirm the wallet is back.
-                obFinishPage("ALL SET", "Wallet restored", "Your wallet is back on this KEY.",
+                obFinishPage("ALL SET", "KEY ready", "Restored from your words.",
                              nullptr, "ENTER TO START");
               }
               offerWifiSetup();   // optional WiFi step (reboots if accepted)
@@ -1552,7 +1552,7 @@ void runStateMachine(){
             if(ppMode==PP_MODE_SESSION) memcpy(seed, seedWords, 64);
             mbedtls_platform_zeroize(seedWords,64);
 
-            dispEmberWorking("Securing","SEALING WALLET",nullptr);
+            dispEmberWorking("Securing","SEALING YOUR KEYS",nullptr);
             {
               // Live spinner through NIP-06 + the SE/G0 provisioning below.
               // break on any failure unwinds this scope (stopping the
@@ -1598,7 +1598,7 @@ void runStateMachine(){
               // v5.1: a fresh SE object generation for this wallet (no PIN or
               // auth object is ever deleted, so the old ids are never reused).
               if(!favilla::se_begin_new_generation()){
-                OB_FAIL(favilla::se_space_full() ? "The secure chip is full. Wiping does not free it." : favilla::se_generations_full() ? "All 63 setup slots are used. Wiping does not free one." : "An old wallet is still on it."); break;
+                OB_FAIL(favilla::se_space_full() ? "The secure chip is full. Wiping does not free it." : favilla::se_generations_full() ? "All 63 setup slots are used. Wiping does not free one." : "An old setup is still on it."); break;
               }
               forgetLinkedDevicesForNewWallet();   // 11fs/11ft: the new wallet knows no phone (only once its generation is taken)
               if(!favilla::se_provision_recovery_auth()){
@@ -1866,7 +1866,7 @@ void runStateMachine(){
             // and backed up at this point. No key shown: a full hex pubkey is
             // useless to read off-device (nobody transcribes it), and the npub
             // is exported via the QR / PWA pairing, not by hand. Keep it clean.
-            obFinishPage("ALL SET", "Wallet ready", "Set up, backed up and checked.",
+            obFinishPage("ALL SET", "KEY ready", "Set up, backed up and checked.",
                          nullptr, "ENTER TO START");
             offerWifiSetup();   // optional WiFi step (reboots if accepted)
             nextState=ST_MENU;

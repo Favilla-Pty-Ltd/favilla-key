@@ -61,7 +61,7 @@ bool attestHandleScanned(const char* scanned){
     attestMsg("Not provisioned", "No attestation key", C_RED);
     delay(1600); return true;
   }
-  attestMsg("Signing...", nullptr, C_GREEN);
+  attestMsg("Signing...", nullptr, C_EB_BRASS);
   String answer = attest_build_answer(ch);
   if(answer.length()==0){
     attestMsg("Sign failed", "SE error", C_RED);
@@ -79,13 +79,15 @@ bool attestHandleScanned(const char* scanned){
   return true;
 }
 
-// The attestation flow. Returns to caller (which sets nextState=ST_MENU).
-void runAttestFlow(){
+// The attestation flow. True once the KEY has shown its reply, false when it was
+// cancelled or could not finish. firstRun: opened from "Is it genuine?" at first
+// setup (11jc), where the question has just been asked, so the page says what to get.
+bool runAttestFlow(bool firstRun){
   // ── 0. precondition: key must exist ─────────────────────────────────────
   if(!favilla::se_attest_exists()){
     attestMsg("Not provisioned", "No attestation key", C_RED);
     delay(1600);
-    return;
+    return false;
   }
 
   // ── 1. consent — attestation is NOT a spend/sign-of-your-keys ────────────
@@ -98,14 +100,18 @@ void runAttestFlow(){
     spr.fillSprite(C_BG);
     uiTrackLabel("VERIFY DEVICE", 120, 14, C_EB_BRASS);
     spr.loadFont(FONT_Archivo_Bold_28_full); spr.setTextColor(C_EB_INK);
-    const char* h1 = "Is this KEY"; const char* h2 = "genuine?";
-    spr.drawString(h1, 120 - spr.textWidth(h1)/2, 40);
-    spr.drawString(h2, 120 - spr.textWidth(h2)/2, 72);
+    if(firstRun){
+      const char* h = "Get your phone"; spr.drawString(h, 120 - spr.textWidth(h)/2, 52);
+    } else {
+      const char* h1 = "Is this KEY"; const char* h2 = "genuine?";
+      spr.drawString(h1, 120 - spr.textWidth(h1)/2, 40);
+      spr.drawString(h2, 120 - spr.textWidth(h2)/2, 72);
+    }
     fEndHard();
     const char* stepT[2] = { "Scan the next QR", "Press ENTER" };
     const char* stepS[2] = { "with your phone", "when the page is open" };
     for(int i = 0; i < 2; i++){
-      const int y = 122 + i * 34;
+      const int y = firstRun ? 108 + i * 46 : 122 + i * 34;
       spr.drawCircle(39, y + 11, 11, C_EB_BRASS); spr.drawCircle(39, y + 11, 10, C_EB_BRASS);
       // 11cc: centre the digit on its INK, from the font's own glyph metrics
       // (TFT_eSPI draws a glyph's top at y + ascent - dY and its left at
@@ -128,7 +134,7 @@ void runAttestFlow(){
     const unsigned long t0 = millis();
     while(millis() - t0 < 4000){
       btn2.poll(); btn4.poll(); esp_task_wdt_reset();
-      if(btn4.isPressed()){ clearButtonPending(); return; }
+      if(btn4.isPressed()){ clearButtonPending(); return false; }
       if(btn2.isPressed()) break;
       delay(10);
     }
@@ -143,20 +149,20 @@ void runAttestFlow(){
   showQR("https://favillakey.io/verify");   // full screen, no labels (QRTFT::show draws none)
   while(true){
     btn2.poll(); btn4.poll(); esp_task_wdt_reset();
-    if(btn4.isPressed()){ clearButtonPending(); return; }
+    if(btn4.isPressed()){ clearButtonPending(); return false; }
     if(btn2.isPressed()) break;
     delay(10);
   }
   clearButtonPending();
 
   // ── 2. camera up + scan for FAVC1: (mirror restore-flow entry exactly) ───
-  attestMsg("Point at the", "verify QR", C_GREEN);
+  attestMsg("Point at the", "verify QR", C_EB_BRASS);
   delay(400);
   pwrBoost();          // grab+decode+preview MUST run at 240MHz
   camHoldWake();       // 11bj: the scan's own hold (10q/11b); cameraStop() releases it
   g_airgapLivePreview=true;
   cameraStart(); qrFound=false;
-  if(!cameraRunning){ g_airgapLivePreview=false; return; }  // error screen already shown
+  if(!cameraRunning){ g_airgapLivePreview=false; return false; }  // error screen already shown
   // stale-frame flush (matches restore/scan)
   for(int _f=0; _f<4; _f++){ camera_fb_t* _sf=esp_camera_fb_get(); if(_sf) esp_camera_fb_return(_sf); vTaskDelay(pdMS_TO_TICKS(25)); }
   qrResultBuf[0]=0; qrDiagReset(); qrDumpReset();
@@ -167,7 +173,7 @@ void runAttestFlow(){
   while(millis()-start < 45000){          // 45s scan window
     btn4.poll();
     if(btn4.isPressed()){                  // BACK = cancel
-      g_airgapLivePreview=false; cameraStop(); clearButtonPending(); return;
+      g_airgapLivePreview=false; cameraStop(); clearButtonPending(); return false;
     }
     if(!qrFound && (millis()-lastQR > QR_AIRGAP_SCAN_INTERVAL_MS)){
       qrScanOnce();                        // draws live preview, decodes, sets qrFound
@@ -191,15 +197,15 @@ void runAttestFlow(){
 
   if(!haveChallenge){
     attestMsg("No code found", "Try again", C_AMBER);
-    delay(1500); return;
+    delay(1500); return false;
   }
 
   // ── 3. sign the challenge in the SE ──────────────────────────────────────
-  attestMsg("Signing...", nullptr, C_GREEN);
+  attestMsg("Signing...", nullptr, C_EB_BRASS);
   String answer = attest_build_answer(ch);   // SE-native sign; "" on failure
   if(answer.length()==0){
     attestMsg("Sign failed", "SE error", C_RED);
-    delay(1600); return;
+    delay(1600); return false;
   }
 
   // ── 4. show the FAVR1: answer QR until BACK ──────────────────────────────
@@ -207,9 +213,10 @@ void runAttestFlow(){
   // hold the QR up; poll for BACK
   clearButtonPending();
   while(true){
-    btn4.poll();
-    if(btn4.isPressed()) break;
+    btn2.poll(); btn4.poll(); esp_task_wdt_reset();
+    if(btn4.isPressed() || (firstRun && btn2.isPressed())) break;   // first setup: ENTER goes on too
     delay(20);
   }
   clearButtonPending();
+  return true;
 }

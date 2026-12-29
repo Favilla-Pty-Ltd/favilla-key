@@ -353,7 +353,7 @@ void drainButtonsAfterTransition(unsigned long stableMs = 80,
 // Wired into: the NOSTR unlock/PIN-setup screen (ST_PIN_ENTRY) and the three
 // BTC PIN loops. It signs nothing of the user's: the attestation key is the
 // device identity, challenges are domain-separated, and no PIN or seed is read.
-void runAttestFlow();                    // defined in attest_flow.inc (included far below)
+bool runAttestFlow(bool firstRun = false);   // attest_flow.inc (included far below). true = the reply was shown
 static unsigned long g_vChordT0 = 0;
 // Call once per pass of a PIN-entry loop BEFORE the normal button handling.
 // true = the chord ran and returned; the caller redraws its screen and skips

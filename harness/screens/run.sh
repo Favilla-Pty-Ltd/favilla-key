@@ -8,6 +8,7 @@ python3 "$R/harness/screens/extract.py" "$R/src" > "$W/drawing.h"
 python3 "$R/harness/screens/extract.py" "$R/src" vault > "$W/vault.h"
 python3 "$R/harness/screens/extract.py" "$R/src" nostr > "$W/nostr.h"
 python3 "$R/harness/screens/extract.py" "$R/src" press > "$W/press.h"
+python3 "$R/harness/screens/extract.py" "$R/src" setup > "$W/setup.h"
 ${CC:-gcc} -O1 -c "$R/src/qrcode.c" -o "$W/qrcode.o"
 ${CXX:-g++} -std=c++17 -O1 -g -fsanitize=address,undefined -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Wno-unused-variable \
   -Wno-deprecated-declarations -Wno-misleading-indentation -Wno-format-truncation -Wno-dangling-pointer ${MBED_INC:+-I$MBED_INC} \

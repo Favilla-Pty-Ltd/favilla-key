@@ -17,10 +17,13 @@ VAULT = [("passkey_life.inc", ["pkPage", "pkAsk", "pkIconRows", "btYesNo", "btAp
                                "btPairAfterRestart", "btPairAtNostrUnlock", "btModeNow", "runPhonesPage", "pkRegulatory", "pkDeviceMenu", "pkSettings", "pkMenu"])]
 # The page of the "no touch, no signature" rule (test_press.h has the pretend signer around it).
 PRESS = [("key/press.inc", ["pressAsk"])]
+# First setup's two questions and the start of the genuine check (test_setup.h has what is around them).
+SETUP = [("passphrase.h", ["=static const uint8_t PP_ICON_NEWWALLET_A4[", "=static const uint8_t PP_ICON_RESTORE_A4[", "ppIconNewWallet32", "ppIconRestore32", "ppCard32"]),
+         ("key/restore.inc", ["obIconCheck", "obIconArrow", "obTwoCards", "obGenuine", "obNewOrRestore", "obFinishPage"])]
 # The NOSTR page and Settings (test_nostr.h has what is around them). "=" is a table or a struct, copied to its closing };
 NOSTR = [("key/menus.inc", ["menuPick", "nostrApps", "runNostrMenu", "networkChangeMode", "runNetworkMenu", "runScreenMenu", "runSoundMenu", "runSleepMenu",
                             "=struct AdvRow", "=static const AdvRow kAdvRows[]", "drawRcmMark", "regTracked", "regDraw", "runAdvancedMenu", "runDeviceMenu", "runSecurityMenu", "runSettingsMenu"])]
-for path, names in (PRESS if "press" in sys.argv[2:] else VAULT if "vault" in sys.argv[2:] else NOSTR if "nostr" in sys.argv[2:] else WANT):
+for path, names in (SETUP if "setup" in sys.argv[2:] else PRESS if "press" in sys.argv[2:] else VAULT if "vault" in sys.argv[2:] else NOSTR if "nostr" in sys.argv[2:] else WANT):
     text = open(os.path.join(src, path), encoding="utf-8").read()
     for n in names:
         if n[0] == "=":
