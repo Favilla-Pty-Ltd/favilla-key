@@ -2987,7 +2987,7 @@ int airgapPsbtConfirmAndSign(const uint8_t *psbt_bytes, size_t psbt_len,
 // are in multisig_ui.inc (included below) because they call its statics.
 void btcReceiveMenu();     // multisig_ui.inc: Single-sig / each multisig wallet / Check an address
 void btcWalletsMenu();     // multisig_ui.inc: Single-sig / each multisig wallet / Connect the app / Set up multisig
-void btcSettingsMenu();    // multisig_ui.inc: USB data / Forget history
+void btcSettingsMenu();    // multisig_ui.inc: USB data / Forget history / Device
 void btcExportSingleSig(); // multisig_ui.inc: 3-page single-sig key export (replaces btc_show_export)
 
 // Number of registered multisig wallets (0 when the store is unavailable).
@@ -3008,12 +3008,12 @@ static void btcDoorDraw(int sel) {
   // 27 Dec 2026 (the owner's mock-up): Settings, so that WALLETS holds only wallets.
 #ifdef FAVILLA_EMBERWILL
   const char* title[5] = { "Sign", "Receive", "Wallets", "Emberwill", "Settings" };
-  const char* desc[5]  = { "Transaction or message", "Show or check an address", dWal, "Inheritance plan, BETA", btcUsbSwitchable() ? "USB data, history" : "History" };
+  const char* desc[5]  = { "Transaction or message", "Show or check an address", dWal, "Inheritance plan, BETA", btcUsbSwitchable() ? "USB, history, device" : "History, device" };
   static const uint8_t icon[5] = { MI_SIGN, MI_RECEIVE, MI_WALLETS, MI_EMBER, MI_GEAR };
   const int n = 5;
 #else
   const char* title[4] = { "Sign", "Receive", "Wallets", "Settings" };
-  const char* desc[4]  = { "Transaction or message", "Show or check an address", dWal, btcUsbSwitchable() ? "USB data, history" : "History" };
+  const char* desc[4]  = { "Transaction or message", "Show or check an address", dWal, btcUsbSwitchable() ? "USB, history, device" : "History, device" };
   static const uint8_t icon[4] = { MI_SIGN, MI_RECEIVE, MI_WALLETS, MI_GEAR };
   const int n = 4;
 #endif

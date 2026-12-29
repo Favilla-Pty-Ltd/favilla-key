@@ -68,7 +68,7 @@ int main(int argc, char** argv){
 
   puts("The door");
   for (int i = 0; i < 3; i++) { btcDoorDraw(i); CHECK(has("SIGN") && has("RECEIVE") && has("WALLETS") && has("SLEEP") && has("Show or check an address"), "door rows"); CHECK(barClear(), "clear of the scroll bar"); }
-  btcDoorDraw(3); CHECK(has("SETTINGS") && has("USB data, history") && !has("SIGN"), "the fourth row"); save("door-down"); btcDoorDraw(0); save("door");
+  btcDoorDraw(3); CHECK(has("SETTINGS") && has("USB, history, device") && !has("SIGN"), "the fourth row"); save("door-down"); btcDoorDraw(0); save("door");
 
   puts("Setting up a multisig on a KEY with none");
   run("", btcWalletsMenu); CHECK(has("SETUPMULTISIG") || has("SET") , "one row for multisig"); save("wallets-empty");
@@ -99,7 +99,11 @@ int main(int argc, char** argv){
   run("DDE", btcWalletsMenu); CHECK(has("ADDRESSESONLY") && has("WATCH-ONLYKEY"), "row 3 connects the app"); save("connect-app");
   run("DDEE", btcWalletsMenu); CHECK(has("0to99") || has("0 to 99") || has("0TO99"), "the batches"); save("addresses-only");
   g_shownQrs = 0; run("DDEDE", btcWalletsMenu); CHECK(g_shownQrs >= 1, "the watch-only key is shown");
-  run("", btcSettingsMenu); CHECK(has("USBDATA") && has("FORGETHISTORY"), "BITCOIN settings"); save("btc-settings");
+  run("", btcSettingsMenu); CHECK(has("USBDATA") && has("FORGETHISTORY"), "BITCOIN settings"); save("btc-settings"); CHECK(barClear(), "clear of the scroll bar");
+  run("DD", btcSettingsMenu); CHECK(has("DEVICE") && has("Regulatory"), "Device last, as in NOSTR"); save("btc-settings-down");
+  run("DDE", btcSettingsMenu); CHECK(has("REGULATORY") && has("RCM mark and model"), "BITCOIN Settings > Device > Regulatory"); save("btc-device");
+  run("DDEE", btcSettingsMenu); CHECK(has("FAVILLAKEY") && has("Model FK V4 2026-09") && has("Favilla Pty Ltd") && !has("FCC"), "the page, in BITCOIN"); save("btc-regulatory");
+  run("DDEEB", btcSettingsMenu); CHECK(has("RCM mark and model"), "BACK to Device"); run("DDEEBB", btcSettingsMenu); CHECK(has("FORGETHISTORY"), "and to Settings");
   run("E", btcSettingsMenu); CHECK(g_usb, "USB data turns on"); run("DEH", btcSettingsMenu); CHECK(g_opened == "forgot", "forget, on a hold"); run("DE", btcSettingsMenu); CHECK(g_opened.empty(), "not on a tap"); save("forget");
 
   puts("Check an address: the everyday wallet (the BIP-84 test words; addresses made with embit)");
@@ -140,6 +144,10 @@ int main(int argc, char** argv){
   run("DDDD", menu); CHECK(has("SETTINGS"), "the last row"); save("vault-down"); run("U", menu); CHECK(has("SETTINGS"), "UP wraps");
   run("DDDDE", menu); CHECK(has("PHONES") && has("1 paired") && has("BROWSERS"), "Settings: Phones first"); save("vault-settings"); CHECK(barClear(), "clear of the scroll bar");
   { const char* w[] = {"browsers;", "usernames;", "limit;", "flash;", "readout;", "signer;"}; std::string k = "DDDD" "ED"; for (auto x : w) { run((k + "E").c_str(), menu); CHECK(g_opened == x, x); if (x[0] == 's') save("vault-settings-down"); k += "D"; } }
+  run("DDDDEU", menu); CHECK(has("DEVICE") && has("Regulatory"), "Device last, as in NOSTR"); save("vault-settings-end"); CHECK(barClear(), "clear of the scroll bar");
+  run("DDDDEUE", menu); CHECK(has("REGULATORY") && has("RCM mark and model"), "VAULT Settings > Device > Regulatory"); save("vault-device"); run("DDDDEUEDU", menu); CHECK(has("REGULATORY"), "one row: UP and DOWN stay");
+  run("DDDDEUEE", menu); CHECK(has("FAVILLAKEY") && has("Model FK V4 2026-09") && has("Favilla Pty Ltd") && !has("FCC"), "the page, in VAULT"); save("vault-regulatory");
+  run("DDDDEUEEB", menu); CHECK(has("RCM mark and model"), "BACK to Device"); run("DDDDEUEEBB", menu); CHECK(has("BROWSERS") || has("SIGNER"), "and to Settings");
   run("DDDDEE", menu); CHECK(has("PAIRAPHONE") && has("FORGETPHONES") && has("BLUETOOTH") && has("App only"), "Phones"); save("phones");
   run("DDDDEEE", menu); CHECK(g_opened == "pairing;", "pair another"); run("DDDDEEDE", menu); CHECK(g_opened == "forget;", "forget"); run("DDDDEEDDE", menu); CHECK(g_opened == "bluetooth;", "Bluetooth itself");
 

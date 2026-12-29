@@ -3060,11 +3060,39 @@ static void pkIconRows(const char* title, uint8_t titleIcon, const char* const* 
   uiRows(title, nm, vl, n, sel, off, "LEAVE", -1, -1, true, ic);
   dispPush();
 }
+// Settings > Device > Regulatory (29 Dec 2026, 11ja, the owner: the same path in every mode). The page is NOSTR mode's own
+// (regDraw, key/menus.inc); the loops are VAULT's, so a site or a phone that asks takes the screen and a minute unused leaves.
+static void pkRegulatory(uint32_t& lp){
+  regDraw(); clearButtonPending();
+  for(;;){
+    pumpInputs(); btn3.poll(); btn4.poll(); pkSerialTick(); pkTripwire();
+    if(tickSleepGesture() || pkMenuLeave(lp) || btn4.isPressed() || btn2.isPressed()) return;
+    delay(10);
+  }
+}
+static void pkDeviceMenu(uint32_t& lp){
+  static const char* const nm[] = {"Regulatory"};
+  static const char* const vl[] = {"RCM mark and model"};
+  static const uint8_t ic[] = {MI_LABEL};
+  int off = 0;
+  while(!pkLeaveNow()){
+    pkIconRows("DEVICE", MI_DEVICE, nm, vl, ic, 1, 0, off); clearButtonPending();
+    for(;;){
+      pumpInputs(); btn3.poll(); btn4.poll(); pkSerialTick(); pkTripwire();
+      if(tickSleepGesture() || pkMenuLeave(lp) || btn4.isPressed()) return;
+      btn1.isPressed(); btn3.isPressed();   // one row: nowhere to scroll
+      if(btn2.isPressed()) break;
+      delay(10);
+    }
+    pkRegulatory(lp);
+    lp = millis();
+  }
+}
 static void pkSettings(uint32_t& lp){
   // 4 Nov 2026 (phase 6): rows built per build; three on screen, the list
   // scrolls (same cards and type as before, a thumb when there are more).
-  enum { R_USERS, R_LIMIT, R_BROWSERS, R_PHONES, R_BATT, R_FLASH, R_RDP, R_SIGNER };   // Dec 2026: R_SIGNER, the U375 signer's updates   // v19: the "In NOSTR mode" row is gone (one door, one PIN); 11ct: R_BATT; 11ep: R_LIMIT; 11eu: R_RDP
-  int rows[8], nr = 0;
+  enum { R_USERS, R_LIMIT, R_BROWSERS, R_PHONES, R_BATT, R_FLASH, R_RDP, R_SIGNER, R_DEVICE };   // Dec 2026: R_SIGNER, the U375 signer's updates   // v19: the "In NOSTR mode" row is gone (one door, one PIN); 11ct: R_BATT; 11ep: R_LIMIT; 11eu: R_RDP
+  int rows[9], nr = 0;
 #ifdef FAVILLA_BLE_KBD
   rows[nr++] = R_PHONES;   // 27 Dec 2026 (the owner: pairing was too deep): first, and by the same name as in NOSTR mode
 #endif
@@ -3078,7 +3106,8 @@ static void pkSettings(uint32_t& lp){
 #endif
   rows[nr++] = R_FLASH;   // 11u: the flashing port from this life too (the channel builds have no serial port for esptool)
   if(g0_rdp_present()) rows[nr++] = R_RDP;   // 11eu: the readout lock (G0 v25)
-  if(g0_update_present() && nr < 8) rows[nr++] = R_SIGNER;   // Dec 2026: the U375 signer behind its locked bootloader (never on a G0)
+  if(g0_update_present()) rows[nr++] = R_SIGNER;   // Dec 2026: the U375 signer behind its locked bootloader (never on a G0)
+  rows[nr++] = R_DEVICE;   // 11ja: last, as in NOSTR mode
   int sel = 0;
   for(;;){
     if(pkLeaveNow()) return;   // 6c: no flash of this menu on the way out
@@ -3090,7 +3119,7 @@ static void pkSettings(uint32_t& lp){
     const int VIS = 3;
     auto draw = [&](){   // 11cy: plain rows
       static int off = 0;
-      const char* nm[8]; const char* vl[8]; static char dv[8][32]; uint8_t ic[8] = {0};
+      const char* nm[9]; const char* vl[9]; static char dv[9][32]; uint8_t ic[9] = {0};
       for(int r = 0; r < nr; r++){
         char* d = dv[r]; d[0] = 0;
         switch(rows[r]){
@@ -3114,6 +3143,7 @@ static void pkSettings(uint32_t& lp){
             else if(b > a) snprintf(d, 32, "Level %d after restart", b);
             else snprintf(d, 32, a == 0 ? "None (dev unit)" : "Level %d", a); } break;
           case R_SIGNER: nm[r] = "Signer"; ic[r] = MI_CHIP; snprintf(d, 32, "%s", SIGNER_IMAGE_LEN ? "Update" : "Version"); break;
+          case R_DEVICE: nm[r] = "Device"; ic[r] = MI_DEVICE; snprintf(d, 32, "%s", "Regulatory"); break;
         }
         vl[r] = d;
       }
@@ -3143,6 +3173,7 @@ static void pkSettings(uint32_t& lp){
     else if(choice == R_FLASH) runFlashModePage();
     else if(choice == R_RDP) runReadoutLockPage(lp);
     else if(choice == R_SIGNER) runSignerUpdatePage(lp);
+    else if(choice == R_DEVICE) pkDeviceMenu(lp);
     lp = millis();
   }
 }

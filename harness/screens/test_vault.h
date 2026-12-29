@@ -35,4 +35,5 @@ static void passkeyLock(const char*){ v_locks++; } struct Restarted {}; static v
 static void runPasskeysPage(){ g_opened += "passkeys;"; } static void runPasswordsPage(uint32_t&){ g_opened += "passwords;"; } static void runCodesPage(uint32_t&){ g_opened += "codes;"; } static void runVaultBackupPage(uint32_t&){ g_opened += "backup;"; }
 static void runUsernamesPage(uint32_t&){ g_opened += "usernames;"; } static void runOpenLimitPage(uint32_t&){ g_opened += "limit;"; } static void runBrowsersPage(uint32_t&){ g_opened += "browsers;"; }
 static void runFlashModePage(){ g_opened += "flash;"; } static void runReadoutLockPage(uint32_t&){ g_opened += "readout;"; } static void runSignerUpdatePage(uint32_t&){ g_opened += "signer;"; }
+static void regDraw();   // key/menus.inc, copied into nostr.h
 #include "vault.h"

@@ -14,7 +14,7 @@ WANT = [("key/battery_dim.inc", ["blend565"]),
         ("bitcoin_menu.inc", ["btcMsCount", "btcDoorDraw", "psbtDrawAddrWrapped"])]
 # VAULT mode's menus and the pairing questions (test_vault.h has what is around them).
 VAULT = [("passkey_life.inc", ["pkPage", "pkAsk", "pkIconRows", "btYesNo", "btAppPaired", "btPhonesLine", "btPairFlag", "btPairFlagSet", "btPairFromMenu",
-                               "btPairAfterRestart", "btPairAtNostrUnlock", "btModeNow", "runPhonesPage", "pkSettings", "pkMenu"])]
+                               "btPairAfterRestart", "btPairAtNostrUnlock", "btModeNow", "runPhonesPage", "pkRegulatory", "pkDeviceMenu", "pkSettings", "pkMenu"])]
 # The page of the "no touch, no signature" rule (test_press.h has the pretend signer around it).
 PRESS = [("key/press.inc", ["pressAsk"])]
 # The NOSTR page and Settings (test_nostr.h has what is around them). "=" is a table or a struct, copied to its closing };

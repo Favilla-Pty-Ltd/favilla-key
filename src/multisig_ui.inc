@@ -1326,16 +1326,30 @@ static void btcConnectApp() {
     if (pick == 0) btcSendAddresses(); else btcExportSingleSig();
   }
 }
+// Settings > Device > Regulatory (29 Dec 2026, 11ja, the owner: the same path in every mode). The page is NOSTR mode's own.
+static void regDraw();   // key/menus.inc
+static void btcDeviceMenu() {
+  const char* items[] = {"Regulatory"}; const char* descs[] = {"RCM mark and model"}; const uint8_t icons[] = {MI_LABEL};
+  while (msPickFrom("Device", items, 1, descs, icons, MI_DEVICE) == 0) {
+    regDraw(); drainButtonsAfterTransition();
+    while (true) {
+      esp_task_wdt_reset(); delay(5);
+      if (tickSleepGesture()) continue;
+      if (btn4.isPressed() || btn2.isPressed()) { g_ceremonyStart = millis(); break; }
+    }
+  }
+}
 // BITCOIN's own settings (27 Dec 2026): these two sat among the wallets.
 void btcSettingsMenu() {
   while (true) {
-    const char* items[2]; const char* descs[2]; uint8_t icons[2]; int n = 0;
+    const char* items[3]; const char* descs[3]; uint8_t icons[3]; int n = 0;
     const bool usb = btcUsbSwitchable();
     if (usb) { items[n] = "USB data"; descs[n] = btcUsbOn() ? "On. Select to turn off" : "Off: charging only"; icons[n] = MI_USB; n++; }   // 14 Dec 2026
     items[n] = "Forget history"; descs[n] = "Clear remembered amounts"; icons[n] = MI_FORGET; n++;   // 23 Nov 2026 (#57)
+    items[n] = "Device"; descs[n] = "Regulatory"; icons[n] = MI_DEVICE; n++;   // last, as in NOSTR mode
     const int pick = msPickFrom("Settings", items, n, descs, icons, MI_GEAR);
     if (pick < 0) return;
-    if (usb && pick == 0) btcUsbToggle(); else btcForgetCoinHistory();
+    if (pick == n - 1) btcDeviceMenu(); else if (usb && pick == 0) btcUsbToggle(); else btcForgetCoinHistory();
   }
 }
 void btcWalletsMenu() {
