@@ -74,6 +74,12 @@ All of them need the VAULT door. The first byte of VAULT_IN chooses one.
 | 14 | VSIGN |
 | 15 | MATCH5 |
 
+## Only on the STM32U375
+
+0x2F PRESS, any door, input PRESS_IN: no touch, no signature (`press_glue.inc`, rules in `docs/PRESS_RULE.md`).
+The main chip names what a screen is about; the chip samples ENTER on its own pin and then lets each named thing go once.
+BTCSIGN_INIT, MSGSIGN_INIT, SIGN_INIT, PKSIGN and the VAULT operations OPEN, TOTP and FOLDER ask it first.
+
 ## Retired ids
 
 Not accepted, no handler, never used again.

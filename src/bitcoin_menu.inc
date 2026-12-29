@@ -1789,6 +1789,7 @@ static char             g_psbt_id[33]    = {0};     // 32-hex random
 static int              g_psbt_recipient_page = 0;
 static unsigned long    g_psbt_start_ms  = 0;
 static bool             g_psbt_drawn     = false;
+static void psbtPressArm();   // U375: names the payment's inputs to the signer (below, with psbtGatedSign)
 static unsigned long    g_psbt_drawn_ms  = 0;   // 29 Oct 2026: when the confirm screen appeared (hold-to-sign must start after it)
 static psbt_partial_sig_t g_psbt_sigs[PSBT_MAX_SIGNABLE_INPUTS];
 static int              g_psbt_n_sigs    = 0;
@@ -1834,6 +1835,7 @@ void psbtTickDraw() {
     psbtDrawConfirm(&g_pending_summary, g_psbt_scroll);
     g_psbt_drawn = true;
     g_psbt_drawn_ms = millis();
+    psbtPressArm();
     // Drain any in-flight button presses from before the screen appeared
     btn1.resetHold(); btn2.resetHold();
   }
@@ -2051,6 +2053,29 @@ static bool psbtG0SignInput(const uint8_t req[416], uint8_t pub33_out[33],
 
 static bool psbt_derive_pub_adapter(uint32_t change, uint32_t index, uint8_t pub33_out[33]);   // defined below (declaration-order rule)
 
+static int psbtSignRun(psbt_partial_sig_t* sigs) {   // the one place both engines are called from
+  return g_psbt_ms_wallet >= 0 ? ms_sign_all(&g_ms->w[g_psbt_ms_wallet], &g_pending_psbt, psbtG0SignInput, true, sigs, PSBT_MAX_SIGNABLE_INPUTS)
+                               : psbt_sign_all(&g_pending_psbt, psbtG0SignInput, psbt_derive_pub_adapter, g_btc_master_fp, true, sigs, PSBT_MAX_SIGNABLE_INPUTS);
+}
+// U375: no touch, no signature. The payment's sighashes are named to the signer while it is on
+// the screen; the owner's hold of ENTER is the press it feels. Ready asks again if that press was
+// too long ago (a wrong PIN and its wait) or was missed.
+static G0PressItem g_psbtPress[G0_PRESS_MAX]; static int g_psbtPressN = 0;
+static void psbtPressAdd(const uint8_t sh[32]) { if (g_psbtPressN < G0_PRESS_MAX) { g_psbtPress[g_psbtPressN].kind = G0_PR_BTC; memcpy(g_psbtPress[g_psbtPressN].item, sh, 32); } g_psbtPressN++; }
+static void psbtPressArm() {
+  g_psbtPressN = 0;
+  if (!g0_press_present() || !g_btc_xpub_valid) return;
+  static psbt_partial_sig_t none[PSBT_MAX_SIGNABLE_INPUTS];
+  g_psbtListOnly = psbtPressAdd; const int n = psbtSignRun(none); g_psbtListOnly = nullptr;
+  if (n > 0 && g_psbtPressN == n && n <= G0_PRESS_MAX) g0_press_arm(g_psbtPress, n);
+  LOG_BOOT("[press] payment: %d input(s) named to the signer\n", n);
+}
+static bool psbtPressReady() {
+  if (!g0_press_present()) return true;
+  if (g_psbtPressN < 1 || g_psbtPressN > G0_PRESS_MAX) return false;
+  return g0_press_wait(100) || g0_press_ask(g_psbtPress, g_psbtPressN);
+}
+
 static int psbtGatedSign() {
   // ── CEREMONY ENFORCEMENT (fail-closed core, V23) ────────────────────────
   // A PSBT signature can be produced ONLY in a ceremony boot — a boot in
@@ -2073,17 +2098,16 @@ static int psbtGatedSign() {
   if (!g_btc_xpub_valid) { psbtClearSpendPin(); LOG_BOOT("[psbt] no account xpub for this BTC life - door not opened\n"); return -1; }
   int result;
   g_psbt_last_witness = 1;
+  if (!psbtPressReady()) { psbtClearSpendPin(); LOG_BOOT("[psbt] ENTER was not pressed for this payment: nothing signed\n"); return -1; }
   if (g_psbt_ms_wallet >= 0) {
     // Multisig: sign with the m/48'/0'/0'/2' leaf key for the registered
     // wallet. ms_sign_all re-verifies every input against the REGISTERED
     // xpubs (never the PSBT's claims) and refuses the G0's signature unless
     // its leaf pubkey equals the registered cosigner key, so a wallet
     // belonging to a different seed cannot be signed for.
-    result = ms_sign_all(&g_ms->w[g_psbt_ms_wallet], &g_pending_psbt, psbtG0SignInput,
-                         true, g_psbt_sigs, PSBT_MAX_SIGNABLE_INPUTS);
+    result = psbtSignRun(g_psbt_sigs);
   } else {
-    result = psbt_sign_all(&g_pending_psbt, psbtG0SignInput, psbt_derive_pub_adapter,
-                           g_btc_master_fp, true, g_psbt_sigs, PSBT_MAX_SIGNABLE_INPUTS);
+    result = psbtSignRun(g_psbt_sigs);
   }
   psbtClearSpendPin();
   if (result < 0 && g_psbt_last_witness == 0) { LOG_BOOT("[psbt] spend session open FAILED (wrong PIN or lockout)\n"); return 0; }   // same contract as before: 0 = retry PIN
@@ -2739,6 +2763,7 @@ int airgapPsbtConfirmAndSign(const uint8_t *psbt_bytes, size_t psbt_len,
   // BTN3 = scroll up, BTN2 = approve, BTN4 = cancel) but runs synchronously.
   g_psbt_scroll = 0;
   psbtDrawConfirm(&g_pending_summary, g_psbt_scroll);
+  psbtPressArm();
   btn1.resetHold(); btn2.resetHold(); btn4.resetHold();
   bool approved = false, decided = false;
   unsigned long start = millis();
@@ -3339,6 +3364,8 @@ static void btcSignMessageCore(uint32_t change, uint32_t index, const char* msg)
   }
   g_approval_scroll = 0;
   dispApprovalScroll(g_approval_scroll);
+  G0PressItem mpi; mpi.kind = G0_PR_MSG; btcMsgDigest(msg, mlen, mpi.item);   // U375: the signer waits for this very message
+  if (g0_press_present()) g0_press_arm(&mpi, 1);
   const unsigned long shownAt = millis();
   drainButtonsAfterTransition();
   bool go = false;
@@ -3357,6 +3384,7 @@ static void btcSignMessageCore(uint32_t change, uint32_t index, const char* msg)
 
   // Spend PIN -> SE strips its layer in the spend session -> the G0 checks
   // the latch, burns it, strips its layer, signs. One PIN per message.
+  if (g0_press_present() && !g0_press_wait(300) && !g0_press_ask(&mpi, 1)) { dispError("Not signed"); delay(800); return; }
   uint8_t pkt[G0_SEED_IN_LEN] = {0}; uint8_t kind = 0;
   while (true) {
     if (!btcCollectSpendPin()) { mbedtls_platform_zeroize(pkt, sizeof pkt); return; }

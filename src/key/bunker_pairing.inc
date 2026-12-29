@@ -699,7 +699,9 @@ bool nostrEventVerify(JsonVariantConst ev, size_t srcLen){
   return nostrverify::eventOk(ev, srcLen, vbh_schnorr_verify, nvPsAlloc);
 }
 
+static const char* g_canonText = nullptr; static size_t g_canonLen = 0;   // what the last id was made from (U375: a relay sign-in is handed to the signer whole)
 bool computeEventId(const char* json_str,uint8_t* out32){
+  g_canonLen = 0;
   JsonDocument doc(&g_psramJson); if(deserializeJson(doc,json_str)) return false;
   // The pubkey is part of the canonical id preimage. Some clients (e.g.
   // nostr.com) send sign_event WITHOUT a pubkey in the inner event, expecting
@@ -740,6 +742,7 @@ bool computeEventId(const char* json_str,uint8_t* out32){
   mbedtls_sha256_starts(&ctx,0);
   mbedtls_sha256_update(&ctx,(const uint8_t*)canonBuf,written);
   mbedtls_sha256_finish(&ctx,out32); mbedtls_sha256_free(&ctx);
+  g_canonText = canonBuf; g_canonLen = written;
   return true;
 }
 // ── Approval line builder ─────────────────────────────────────────────────
@@ -1095,6 +1098,9 @@ bool signNostrEvent(const char* unsigned_json,char* out,size_t out_max){
       return false;
     }
   }
+  // U375: a relay sign-in (kind 22242) goes to the signer whole. It checks the kind itself and
+  // signs that one without a press; anything else is refused there and asked for on the screen.
+  if(g_canonLen && g_canonLen < 512 && g0_press_present() && strstr(g_canonText, ",22242,[[")) g0_press_relay_signin((const uint8_t*)g_canonText, g_canonLen);
   // SE051: unwrap scalar on SE, BIP-340 Schnorr on ESP32, scalar zeroed inside.
   // Fail-closed if no PIN session is open (replaces the old zero-key guard).
   uint8_t sig[64]; if(!favilla::se_schnorr_sign(msg,sig)){ return false; }

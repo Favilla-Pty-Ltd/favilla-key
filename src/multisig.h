@@ -732,6 +732,8 @@ static int ms_sign_all(const ms_wallet_t *w, const psbt_t *psbt, psbt_g0_sign_fn
                                  in->witness_utxo_value, scriptCode, scl,
                                  hashPrevouts, hashSequence, hashOutputs, BIP143_SIGHASH_ALL, sighash)) return -1;
 
+    if (g_psbtListOnly) { g_psbtListOnly(sighash); n_sigs++; continue; }   // as psbt_sign.h
+
     // v3: the G0 derives m/48'/0'/0'/2'/change/index from the seed IT holds,
     // rebuilds the scriptCode from the witnessScript we pass, recomputes the
     // sighash and signs. The registered xpub says our leaf pubkey is our_pub;

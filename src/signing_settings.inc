@@ -178,6 +178,7 @@ void runSigningSettings() {
     }
     if (btn2.isPressed()) {            // SELECT — set active mode, stay in menu
       saveSigningMode(modes[sel]);     // updates signingMode → checkmark follows
+      pressModeTick();                 // U375: the signer's own press for signing without asking
       dispSigningSettings(sel);        // repaint so the ✓ moves to this card
     }
 

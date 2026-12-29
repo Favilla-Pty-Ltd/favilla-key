@@ -158,7 +158,8 @@ static void vaDrawAskFull(){
   const char* hdr = also ? (del ? "REMOVE WEBSITE" : "ADD WEBSITE") : join ? "SAME ACCOUNT?" : tidy ? "TIDY DUPLICATES" : many ? "DELETE ENTRIES" : del ? "DELETE ENTRY" : rc ? "RECOVERY CODES" : g_vj.edit ? "CHANGE ENTRY" : "NEW ENTRY";
   const char* act = also ? (del ? "HOLD ENTER TO REMOVE" : "HOLD ENTER TO ADD") : join ? "HOLD ENTER TO JOIN" : del ? "HOLD ENTER TO DELETE" : "HOLD ENTER TO SAVE";
   const uint16_t col = del ? C_RED : C_EB_BRASS;
-  if(g_vaHoldFor != g_vj.at){ holdBarBegin(g_vaHold, act, col); g_vaHoldFor = g_vj.at; }
+  if(g_vaHoldFor != g_vj.at){ holdBarBegin(g_vaHold, act, col); g_vaHoldFor = g_vj.at;
+    if(join) pressArmSlots(g_vj.slot, g_vj.slot2); else if(also || (g_vj.kind == VJ_SAVE && g_vj.edit)) pressArmSlots(g_vj.slot, -1); }   // U375: the hold is also the press for the entries this job opens (once a job, never on a redraw)
   char u[150];
   if(many) strlcpy(u, "and their passwords", sizeof u);
   else if(rc) snprintf(u, sizeof u, g_vj.rcN == 1 ? "1 recovery code, sealed here" : "%d recovery codes, sealed here", g_vj.rcN);
@@ -313,13 +314,24 @@ static void vaDoTidy(){
   favilla::RkPass* o = (favilla::RkPass*)vbAlloc(sizeof(favilla::RkPass) * 3);   // the kept one, an older copy, the old copy written
   if(!delSlots || !delIds || !o){ free(delSlots); free(delIds); free(o); vaJobEnd(favilla::RK_E_NVS, "nvs"); return; }
   favilla::RkPass& K = o[0]; favilla::RkPass& M = o[1]; favilla::RkPass& C = o[2];
-  int nDel = 0, renamed = 0, merged = 0, copies = 0, codes = 0, stopRes = 0;
+  int nDel = 0, renamed = 0, merged = 0, copies = 0, codes = 0, stopRes = 0, asked = -1;
   for(int g = 0; g < P.nGroups && !stopRes; g++){
     int mem[16], k = 0;
     for(int i = 0; i < n && k < 16; i++) if(P.group[i] == g) mem[k++] = i;   // newest first
     if(k < 2) continue;
     const int idx = favilla::rk_pw_index_of(d.rows[mem[0]].slot, d.rows[mem[0]].id8);
     if(idx < 0){ LOG_BOOT("[VAULT] tidy: login %d left alone (its newest entry changed meanwhile)\n", g); continue; }
+    if(g > asked && g0_press_present()){   // U375: one press for as many logins as the signer takes at a time (8 entries), not one an entry
+      G0PressItem it[G0_PRESS_MAX]; int ni = 0, q = g;
+      for(; q < P.nGroups; q++){
+        int sl[4], c = 0; for(int i = 0; i < n && c < 4; i++) if(P.group[i] == q) sl[c++] = d.rows[i].slot;   // the newest and up to 3 older copies: all this loop opens
+        if(c < 2) continue;
+        if(ni + c > G0_PRESS_MAX) break;
+        for(int i = 0; i < c; i++) if(favilla::rk_press_item_slot(sl[i], it[ni].item)) it[ni++].kind = G0_PR_OPEN;
+      }
+      asked = q - 1;
+      if(ni && !g0_press_ask(it, ni)){ stopRes = favilla::RK_E_PRESS; break; }
+    }
     int r = RK_PIN(favilla::rk_pw_open(idx, &K));
     if(r){ stopRes = r; break; }
     bool change = false;

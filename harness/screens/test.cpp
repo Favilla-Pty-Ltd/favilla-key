@@ -36,6 +36,7 @@ static bool g_usb = false; static bool btcUsbSwitchable(){ return true; } static
 #include "multisig_ui.inc"
 #include "test_vault.h"
 #include "test_nostr.h"
+#include "test_press.h"
 
 static int g_fail = 0, g_checks = 0; static const char* g_out = "."; static std::string g_page; static int g_n = 0;
 #define CHECK(c, what) do { g_checks++; if (!(c)) { g_fail++; printf("  FAIL %s (page \"%s\", said \"%s\", opened \"%s\")\n", what, g_page.c_str(), g_said.c_str(), g_opened.c_str()); } } while (0)
@@ -196,5 +197,16 @@ int main(int argc, char** argv){
   for (const char* k : {"E", "UE", "UEE", "UEUE", "DE", "UEDDE"}) { g_script.clear(); for (const char* q = k; *q; q++) g_script.push_back({*q, ""}); g_polls = 0; nextState = ST_RELAYS; n_away = 0; bool out = false; try { runSettingsMenu(); out = true; } catch (ScriptOver&) {} n_away = -1; CHECK(out && nextState == ST_MENU, k); }
   for (const char* k : {"", "E", "DE"}) { g_script.clear(); for (const char* q = k; *q; q++) g_script.push_back({*q, ""}); g_polls = 0; nextState = ST_RELAYS; n_away = 0; bool out = false; try { runNostrMenu(); out = true; } catch (ScriptOver&) {} n_away = -1; CHECK(out && nextState == ST_MENU, "nostr"); }
   pendingApproval = true; run("", set); CHECK(nextState == ST_APPROVAL && g_opened == "approval;", "an approval is shown"); pendingApproval = false;
+
+  puts("No touch, no signature: the page that asks (U375 signer)");
+  { const char* nm[] = {"", "press-bitcoin", "press-message", "press-nostr", "press-signin", "press-passkey", "press-vault", "press-folder", "press-mode"};
+    G0PressItem it[8] = {}; bool yes = false; int n = 1; auto ask = [&](){ yes = pressAsk(it, n); };
+    for (int k = 1; k <= 8; k++) { it[0].kind = (uint8_t)k; yes = true; run("B", ask); CHECK(!yes && r_armed == 0, "BACK is no, and the signer forgets it"); CHECK(has("Press ENTER") && has("BACK") && has("APPROVE"), nm[k]); save(nm[k]);
+      yes = false; run("E", ask); CHECK(yes && r_armed == 1, "ENTER is yes"); }
+    it[0].kind = G0_PR_OPEN; n = 8; run("E", ask); CHECK(yes && has("the next logins"), "several logins on one press"); save("press-logins"); n = 1;
+    r_feels = false; yes = true; run("EEB", ask); CHECK(!yes && r_armed == 0, "ENTER on this chip alone is not enough: the signer has to feel it"); r_feels = true;
+    r_arm = false; yes = true; run("", ask); CHECK(!yes, "a signer that will not take the list: no"); r_arm = true;
+    r_otherTask = true; yes = true; run("", ask); CHECK(!yes, "only the screen's own task may ask"); r_otherTask = false;
+    n = 0; yes = true; run("", ask); CHECK(!yes, "nothing to approve is a no"); }
   printf("%d checks, %d failed, %d pages in %s\n", g_checks, g_fail, g_n, g_out); return g_fail ? 1 : 0;
 }

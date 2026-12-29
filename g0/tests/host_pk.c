@@ -15,6 +15,8 @@
 #include <string.h>
 #include <stdlib.h>
 #include "sha256.h"
+#include "press_stub.h"
+static uint32_t h_ms = 5000; static uint32_t HAL_GetTick(void) { return h_ms; }
 #include "aes.h"
 #include "scp03.h"
 #include "mbedtls/ecdsa.h"
@@ -399,6 +401,24 @@ int main(void) {
       g_keys_valid = 0; UVIN(pin); do_uvset(); CHECK(g_sig_out[5] == 0xE3 && !g_uv_set, "no keys: UVSET refused"); g_keys_valid = 1;
       #undef UVIN
     }
+
+    {   /* v34: no touch, no passkey. Asked after the ID is known to be ours, before the key is worked out */
+        uint8_t h[32]; memset(h, 0x6B, 32); g_pk_sign_left = PK_PER_SITTING;
+        ps_yes = 0; reset_counts(); put_in(PK_OP_SIGN, nonce, tag, rp, h); do_pksign();
+        CHECK(g_btc_out[5] == PK_E_PRESS && allzero(g_btc_out + 12, BTC_OUT_LEN - 12) && g_pk_sign_left == PK_PER_SITTING && sessions_live == 0, "v34: sign-in with no press: refused, not a byte out, no budget used");
+        CHECK(ps_kind == PR_PKSIGN && !memcmp(ps_item, h, 32), "v34: and what it asked about is the hash that would be signed");
+        { uint8_t t2[16]; memcpy(t2, tag, 16); t2[0] ^= 1; ps_uses = 0; put_in(PK_OP_SIGN, nonce, t2, rp, h); do_pksign(); CHECK(g_btc_out[5] == PK_E_TAG && ps_uses == 0, "v34: another KEY's passkey is told apart without spending a press"); }
+        put_in(PK_OP_REGISTER, NULL, NULL, rp, NULL); do_pksign();
+        CHECK(g_btc_out[5] == PK_E_PRESS && allzero(g_btc_out + 12, BTC_OUT_LEN - 12) && ps_kind == PR_PKNEW && !memcmp(ps_item, rp, 32), "v34: a new passkey with no press: refused; it asked about this site");
+        ps_yes = 1; ps_uses = 0; put_in(PK_OP_SIGN, nonce, tag, rp, h); do_pksign(); CHECK(g_btc_out[5] == 0 && ps_uses == 1, "v34: with the press it signs, and one press is spent");
+        uint8_t n1[16], t1[16]; put_in(PK_OP_REGISTER, NULL, NULL, rp, NULL); do_pksign(); memcpy(n1, g_btc_out + 12, 16); memcpy(t1, g_btc_out + 28, 16); ps_yes = 0;
+        put_in(PK_OP_SIGN, nonce, tag, rp, h); do_pksign(); CHECK(g_btc_out[5] == PK_E_PRESS, "v34: a new passkey's press does not sign with another passkey");
+        put_in(PK_OP_SIGN, n1, t1, rp, h); do_pksign(); CHECK(g_btc_out[5] == PK_E_PRESS, "v34: and asking for that ended the allowance");
+        ps_yes = 1; put_in(PK_OP_REGISTER, NULL, NULL, rp, NULL); do_pksign(); memcpy(n1, g_btc_out + 12, 16); memcpy(t1, g_btc_out + 28, 16); ps_yes = 0;
+        put_in(PK_OP_SIGN, n1, t1, rp, h); do_pksign(); CHECK(g_btc_out[5] == 0, "v34: the new passkey signs its own registration on the press that made it");
+        put_in(PK_OP_SIGN, n1, t1, rp, h); do_pksign(); CHECK(g_btc_out[5] == PK_E_PRESS, "v34: once");
+        ps_yes = 1; put_in(PK_OP_REGISTER, NULL, NULL, rp, NULL); do_pksign(); memcpy(n1, g_btc_out + 12, 16); memcpy(t1, g_btc_out + 28, 16); ps_yes = 0; h_ms += 10001;
+        put_in(PK_OP_SIGN, n1, t1, rp, h); do_pksign(); CHECK(g_btc_out[5] == PK_E_PRESS, "v34: and not ten seconds later"); ps_yes = 1; }
 
     CHECK(master_obj_touched == 0, "v19: over the whole run the G0 never touched K_PK, PK_MASTER_P, K_PKN or PK_MASTER");
     printf("\npk glue: %d/%d passed\n", pass, pass + fail);

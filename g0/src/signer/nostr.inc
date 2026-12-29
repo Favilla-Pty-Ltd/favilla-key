@@ -44,6 +44,7 @@ static int do_sign_init(void) {
     uint8_t scalar[32], aux[32]; int rc = -1;
     if (!g_ae_in_valid) return -1;
     if (g_ae.kind != AE_KIND_NONE) return -1;        /* one at a time; the pending one is NOT cleared */
+    if (!press_ok(PR_NOSTR, g_ae_in)) return -1;     /* v34: no touch, no signature */
     if (fetch_scalar(scalar) != 0) return -1;
     /* Invariant 2: the nonce comes from BIP-340's own derivation.
      * 19 Oct 2026 (fault hardening): aux_rand = SHA256(K_G0 || msg || fresh
@@ -93,7 +94,7 @@ static int ae_vault_verify(const uint8_t sig[64]) {
  *   Nostr:   SIG_OUT = sig64, verified against the TRUE x-only pubkey cached
  *            once per life (19 Oct 2026 fault check) before release.
  *   Bitcoin: BTC_OUT "BSIG" v3: 5 rc (0 | 0xD3 sign/verify | 0xD4 DER | 0xD7
- *            nothing pending / expired | 0xD8 t does not open h | 0xE2 no t)
+ *            nothing pending / expired | 0xD8 t does not open h | 0xDA no press | 0xE2 no t)
  *            6 kind  7 der_len  8..40 pub33  41..112 DER  113..144 sighash
  *            152..184 R0 echo  150..151 ms
  *   Message: BTC_OUT "MSIG" v2: 5 rc (as above)  8..40 pub33  41..105 sig65
@@ -116,13 +117,15 @@ static int do_ae_finish(void) {
         uint8_t sig[64];
         if (ae_schnorr_finish(g_ctx, g_ae.key, g_ae.msg, g_ae.k0, g_ae.r0, g_ae_t, sig) == 0 &&
             (g_ae.vault ? ae_vault_verify(sig)      /* v14: a vault signature verifies against k_pub */
-                        : (g_true_pk_ok && secp256k1_schnorrsig_verify(g_ctx, sig, g_ae.msg, 32, &g_true_pk)))) {
+                        : (g_true_pk_ok && secp256k1_schnorrsig_verify(g_ctx, sig, g_ae.msg, 32, &g_true_pk))) &&
+            (g_ae.vault || press_use(PR_NOSTR, g_ae.msg))) {      /* v34: checked again at the release, and spent */
             memcpy(g_sig_out, sig, 64); rc = 0;
         }
         secure_wipe(sig, 64);
         break; }
     case AE_KIND_ECDSA: {
         secp256k1_ecdsa_signature sig; uint8_t dl = 0;
+        if (!press_use(PR_BTC, g_ae.msg)) { code = 0xDA; break; }   /* v34 */
         if (ae_ecdsa_finish(g_ctx, kind, g_ae.key, g_ae.msg, g_ae.k0, g_ae.r0, g_ae_t, &sig, NULL) != 0) { code = 0xD3; break; }
         int r = btc_sign_release(g_ctx, g_ae.key, g_ae.msg, g_ae.pub33, &sig, g_btc_out + 41, &dl);
         secure_wipe(&sig, sizeof(sig));
@@ -132,6 +135,7 @@ static int do_ae_finish(void) {
         break; }
     case AE_KIND_ECDSA_RC: {
         secp256k1_ecdsa_recoverable_signature rs;
+        if (!press_use(PR_MSG, g_ae.msg)) { code = 0xDA; break; }   /* v34 */
         if (ae_ecdsa_finish(g_ctx, kind, g_ae.key, g_ae.msg, g_ae.k0, g_ae.r0, g_ae_t, NULL, &rs) != 0) { code = 0xD3; break; }
         int r = btc_msg_release(g_ctx, g_ae.msg, g_ae.pub33, &rs, g_btc_out + 41);
         secure_wipe(&rs, sizeof(rs));

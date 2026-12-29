@@ -648,6 +648,7 @@ static bool folderTick(uint32_t& lp){
   uint8_t ch[64]; lock(); const uint8_t n = g_foldN; memcpy(ch, g_foldCh, sizeof ch); g_foldOn = 2; unlock();
   if(!g_pkPinHeld){ lock(); foldWipeLocked(chan::FOLD_REFUSED); unlock(); mbedtls_platform_zeroize(ch, sizeof ch); return false; }
   if(dimActive) idleDimWake();
+  { uint8_t rq[65]; rq[0] = n; memcpy(rq + 1, ch, 32u * n); pressArmFolder(rq, 1u + 32u * n); }   // U375
   pkAsk("SEALED FOLDER", "Open it?", "Your phone asks to open", "its sealed folder.", "DECLINE", "OPEN");
   clearButtonPending();
   bool yes = false, timedOut = false; const uint32_t t0 = millis();
@@ -1446,6 +1447,7 @@ static bool listTick(uint32_t& lp){
 // for the app's time, which also sets the KEY's clock if it does not know it.
 static void otpAnswer(int ci, uint32_t ctr, uint8_t st){ answer(ci, chan::R_OTP, ctr, &st, 1, true); }
 static void otpDraw(const favilla::RkTotp* T, const int* idx, int n, int sel, const char* asked, bool all, const char* foot = "SEND"){   // 11z: the browser's ask types instead
+  pressArmSlots(T[idx[sel]].slot, -1);   // U375: the signer waits for this code
   const int VIS = 3, CH = 42, PITCH = 46, Y0 = 52;
   int off = 0; if(n > VIS){ off = sel - 1; if(off < 0) off = 0; if(off > n - VIS) off = n - VIS; }
   fEnd(); spr.fillSprite(C_BG);

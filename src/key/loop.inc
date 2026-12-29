@@ -140,6 +140,7 @@ void loop(){
     if (lastPass && t - lastPass > 250) LOG_BOOT("[STALL] loop pass took %lu ms (state %d)\n", (unsigned long)(t - lastPass), (int)currentState);
     lastPass = t; }
   if (!g_loopTaskHandle) g_loopTaskHandle = xTaskGetCurrentTaskHandle();
+  pressModeTick();   // U375: Auto or Selective needs the signer's own press once
 #ifdef FAVILLA_FIDO_PROBE
   fidoUiTick();   // passkey step 3a: prompt overlay when the FIDO task asks for a press (non-blocking)
 #ifdef FAVILLA_PK_RESTORABLE

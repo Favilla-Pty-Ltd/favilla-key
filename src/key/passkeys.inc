@@ -972,6 +972,10 @@ static int vaultLimitPin(const char* why, char* keepPin = nullptr){   // keepPin
 template<typename F> static int rkWithPin(F op, const char* why){
   int r = op();
   if(r == favilla::RK_E_BUDGET && vaultLimitPin(why) == 1) r = op();
+  for(int i = 0; i < 4 && r == favilla::RK_E_PRESS; i++){   // U375: no touch, no password. Asked here only when the screen before could not name the record
+    G0PressItem it; if(!favilla::rk_press_item(&it.kind, it.item) || !g0_press_ask(&it, 1)) break;
+    r = op();
+  }
   return r;
 }
 // one vault call inside a window batch, asked again after a PIN if the limit stopped it

@@ -108,7 +108,11 @@
 #define KG0_LEN 32
 #define KMODE_LEN 32                                /* S — the BTC-door secret (16 Sep 2026) */
 #define KEYS_LEN (KSE_LEN + KG0_LEN + KMODE_LEN + 1)   /* v5.1: 81 = K_SE || K_G0 || S || gen over REG 0x12 */
+#ifndef FAV_PRESS
 #define SELFTEST_VER 33   /* what each version changed: g0/HISTORY.md */
+#else
+#define SELFTEST_VER 34   /* the U375 only: a press for everything it releases (press_glue.inc). The G0's image is unchanged */
+#endif
 #define SESSIONTEST_VER 1
 #define RELAY_MAX 512
 #define SEED_IN_LEN 96                 /* v5: inner CT(64) || "FVI5" || zero(28). (v3 was the SE blob IV_lo|CT_lo|IV_hi|CT_hi.) */

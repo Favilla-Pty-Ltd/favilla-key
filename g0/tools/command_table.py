@@ -11,7 +11,7 @@ main = read()
 inc = lambda n: open(os.path.join(R, 'g0', 'src', n), encoding='utf-8').read()
 glue = {n: inc(n) for n in ('pk_glue.inc', 'rdp_glue.inc', 'vault_glue.inc', 'vpub_glue.inc')}
 parked_off = inc('signer/parked_off.inc')
-every = main + ''.join(glue.values()) + parked_off
+every = main + ''.join(glue.values()) + parked_off + inc('press_glue.inc')
 
 WHAT = {  # one line each. A command that is accepted and not listed here stops the script.
  'PROVISION': ('HASH_IN', 'Setup: puts this chip\'s layer on the Nostr key it is given'),
@@ -58,7 +58,7 @@ def body(t, a, b='\n}\n'):
     i = t.index(a); return t[i:t.index(b, i) + len(b)]
 ids = {n: int(v, 16) for n, v in re.findall(r'#define G0_CMD_(\w+)\s+(0x[0-9A-Fa-f]+)', every)}
 cw = body(main, 'static void commit_write(size_t n) {')
-cw = re.sub(r'#ifdef (FAV_PQV|U3_UPDATE)\n.*?#endif\n', '', cw, flags=re.S)
+cw = re.sub(r'#ifdef (FAV_PQV|U3_UPDATE|FAV_PRESS)\n.*?#endif\n', '', cw, flags=re.S)
 accepted = [c for c in dict.fromkeys(re.findall(r'case G0_CMD_(\w+):', cw)) if not c.startswith('EM_')]
 missing = [c for c in accepted if c not in WHAT]
 extra = [c for c in WHAT if c not in accepted]
@@ -98,6 +98,11 @@ for n in sorted(accepted, key=lambda n: ids[n]):
 o += ['', '\\* AE_FINISH is allowed under the door of the signature it finishes.', '', '## VAULT operations', '',
       'All of them need the VAULT door. The first byte of VAULT_IN chooses one.', '', '| Op | Name |', '|---|---|']
 o += ['| %s | %s |' % (v, n) for n, v in re.findall(r'#define VLT_OP_(\w+)\s+(\d+)', glue['vault_glue.inc'])]
+press = inc('press_glue.inc')
+o += ['', '## Only on the STM32U375', '',
+      '0x%02X PRESS, any door, input PRESS_IN: no touch, no signature (`press_glue.inc`, rules in `docs/PRESS_RULE.md`).' % ids['PRESS'],
+      'The main chip names what a screen is about; the chip samples ENTER on its own pin and then lets each named thing go once.',
+      'BTCSIGN_INIT, MSGSIGN_INIT, SIGN_INIT, PKSIGN and the VAULT operations OPEN, TOTP and FOLDER ask it first.']
 ret = re.findall(r'#define G0_CMD_(\w+)\s+(0x[0-9A-Fa-f]+)\s+/\* RETIRED ([^*]*?)[:(]', main)
 o += ['', '## Retired ids', '', 'Not accepted, no handler, never used again.', '', '| Id | Name |', '|---|---|'] + ['| %s | %s |' % (v, n) for n, v, _ in ret]
 t = '\n'.join(o) + '\n'

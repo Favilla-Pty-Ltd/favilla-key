@@ -66,6 +66,7 @@
 #define PK_E_DERIVE  0xE9   /* no valid scalar in 256 tries (never happens) */
 #define PK_E_SCRATCH 0xEA   /* the object at the scratch id is not deletable by this chip (not ours), or could not be created */
 #define PK_E_BUDGET  0xEB   /* v16: this sitting's PKSIGN budget is spent - enter the PIN on the KEY (C+ refill rule) */
+#define PK_E_PRESS   0xED   /* v34: ours, and no press approved it (press_glue.inc). SIGN: the ID is this KEY's for this site */
 #define PK_E_KAT     0xEC   /* v16: the G0's P-256 known-answer test failed this life: nothing is signed */
 
 /* v16 (7 Nov 2026): the site key never leaves this chip. Until v15 the G0
@@ -101,6 +102,9 @@ static int pk_kat(void) {
 static uint8_t g_pk_in[PK_IN_LEN]; static volatile uint8_t g_pk_in_valid = 0;
 static uint8_t g_pk_scratch_own = 0;   /* this power-on life: the G0 created the scratch object itself */
 static uint8_t g_pk_dirty = 0;         /* a site key may be in the scratch object */
+#ifdef FAV_PRESS
+static uint8_t g_pk_fresh[16], g_pk_fresh_on = 0; static uint32_t g_pk_fresh_t = 0;   /* v34: the passkey just made */
+#endif
 static uint8_t g_pk_master_done = 0;   /* PKMASTER already used in this seal window */
 static uint8_t g_pkm_in[PKM_IN_LEN]; static volatile uint8_t g_pkm_valid = 0;   /* v19: inner || tag from the passkey session */
 
@@ -372,6 +376,14 @@ static int do_pksign(void) {
         pk_tag(spk, nonce, rp, tag);
     }
     nx = s.nxfer; sw = s.last_sw;
+#ifdef FAV_PRESS
+    {   /* v34: spent here, before the key is worked out. A new passkey signs its own registration right after it is
+         * made, over a hash nobody knows before: the press that made it covers that one signature, and no other key's. */
+        const int fresh = op == PK_OP_SIGN && g_pk_fresh_on && pk_ct_eq16(nonce, g_pk_fresh) && (uint32_t)(HAL_GetTick() - g_pk_fresh_t) <= 10000u;
+        g_pk_fresh_on = 0;
+        if (!fresh && !press_use(op == PK_OP_SIGN ? PR_PKSIGN : PR_PKNEW, op == PK_OP_SIGN ? hin : rp)) { res = PK_E_PRESS; scp03_close(&s); goto out; }
+    }
+#endif
     scp03_close(&s);   /* v16: the SE is done (the master is read); the slow part runs with no session open */
     if (pk_derive(spk, nonce, rp, k) != 0) { res = PK_E_DERIVE; goto out; }
     secure_wipe(spk, 32);
@@ -391,6 +403,9 @@ static int do_pksign(void) {
     if (res == 0) {
         g_btc_out[44] = (uint8_t)l1; g_btc_out[117] = (uint8_t)l2;
         if (op == PK_OP_REGISTER) { memcpy(g_btc_out + 12, nonce, 16); memcpy(g_btc_out + 28, tag, 16); }
+#ifdef FAV_PRESS
+        if (op == PK_OP_REGISTER) { memcpy(g_pk_fresh, nonce, 16); g_pk_fresh_t = HAL_GetTick(); g_pk_fresh_on = 1; }
+#endif
     }
 out:
     pk_diag(res, op, rc, sw, nx);

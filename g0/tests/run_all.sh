@@ -15,6 +15,7 @@ for t in tests/run_*.sh; do
     one bash "$t"
 done
 one env S8ONLY=1 ITERS8=${ITERS8:-60} bash tests/run_host_g0.sh   # the raw attacker
+one env PRESS=-DFAV_PRESS bash tests/run_host_g0.sh               # the U375 rule: no touch, no signature
 if [ -n "$FUZZ" ]; then for t in tests/run_fuzz_*.sh; do case $t in *ember*) one bash "$t";; *) one bash "$t" "$FUZZ";; esac; done; fi
 echo "$n signer tests, $bad failed"
 [ $bad = 0 ]

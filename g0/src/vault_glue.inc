@@ -73,6 +73,7 @@
 #define VLT_OP_IMPORT 5    /* v15 (3 Nov 2026): open the import window (pk_glue.inc). Out: SEALs left (2) || TAGs left (2) */
 #define VLT_OP_LABEL  6    /* v15 (3 Nov 2026): site and username of a password entry, own budget */
 #define VLT_KIND_PASSWORD 2
+#define VLT_KIND_PASSKEY 1   /* a passkey's account names: no secret in it */
 #define VLT_OP_TOTP   7    /* v17 (7 Nov 2026): a TOTP code from a kind 3 record; the secret never leaves */
 #define VLT_KIND_TOTP 3
 #define VLT_OP_LIMIT  8    /* v24 (25 Nov 2026): read the vault limit. data empty. Out: limit now ||
@@ -115,6 +116,7 @@
 #define VLT_E_LABEL  0xEB   /* LABEL: this life's 800 are used (power cycle) */
 /* 0xEC was VLT_E_TIME, the TOTP time window of v17 to v32 (issue #147): not used again */
 #define VLT_E_LIMIT  0xED   /* SETLIM: not a valid limit, not right after a right UVCHECK, not a PASSKEY life, or the flash write failed */
+#define VLT_E_PRESS  0xF0   /* v34: no press approved this record, code or folder answer (press_glue.inc) */
 #define VLT_E_RDP    0xEE   /* RDPLOCK: not level 1 or 2, not right after a right UVCHECK, or not a PASSKEY life */
 static int vlt_pubseal(const uint8_t kv[32], uint8_t out72[72]);   /* vpub_glue.inc (v14) */
 static int vlt_vsign(const uint8_t kv[32], const uint8_t in64[64], uint8_t r0[33]);   /* vpub_glue.inc (v31) */
@@ -206,6 +208,10 @@ static int do_vault(void) {
     } else if (op == VLT_OP_FOLDER) {   /* v28: the master read above proves the VAULT PIN window is open */
         static const uint8_t flab[] = "FAVILLA-FOLDER-ANSWER-v1";   /* sizeof includes the 0 byte: the label ends in \0 */
         uint8_t kf[32], m[sizeof(flab) + 32];
+#ifdef FAV_PRESS
+        sha256(in, n, h);
+        if (!press_use(PR_FOLDER, h)) { res = VLT_E_PRESS; goto out; }   /* v34 */
+#endif
         vlt_sub(kv, "FLDR", NULL, 0, kf);
         for (uint8_t i = 0; i < in[0]; i++) {
             memcpy(m, flab, sizeof(flab)); memcpy(m + sizeof(flab), in + 1 + 32u * i, 32);
@@ -245,6 +251,7 @@ static int do_vault(void) {
         hmac_sha256(km, 32, in, n - 32, h);
         uint8_t d = 0; for (int i = 0; i < 32; i++) d |= (uint8_t)(h[i] ^ in[n - 32 + i]);
         if (d) { res = VLT_E_AUTH; goto out; }
+        if ((op == VLT_OP_TOTP || (op == VLT_OP_OPEN && in[12] != VLT_KIND_PASSKEY)) && !press_use(PR_OPEN, in + n - 32)) { res = VLT_E_PRESS; goto out; }   /* v34: spent before anything is decrypted */
         uint8_t *p = o + VLT_HDR;
         memcpy(o, in, VLT_HDR); memcpy(p, in + VLT_HDR + 24, ct);
         {   struct AES_ctx a; AES_init_ctx_iv(&a, ke, in + VLT_HDR + 8);

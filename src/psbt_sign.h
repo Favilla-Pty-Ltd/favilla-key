@@ -473,6 +473,9 @@ static bool psbt_verify_input_ownership_pub(const psbt_input_t *in,
 // approval upstream.
 //
 // v3: no seed, no private key on this processor at any point.
+// U375 (29 Dec 2026): when set, the signing loops only name the sighash of each input they would
+// sign. Nothing is signed. The signer is armed with that list while the payment is on the screen.
+static void (*g_psbtListOnly)(const uint8_t sighash[32]) = nullptr;
 static int psbt_sign_all(const psbt_t *psbt, psbt_g0_sign_fn g0_sign,
                           psbt_derive_pubkey_fn derive_pub,
                           const uint8_t our_fp[4], bool approved,
@@ -530,6 +533,8 @@ static int psbt_sign_all(const psbt_t *psbt, psbt_g0_sign_fn g0_sign,
     bip143_input_sighash(psbt->tx.version, psbt->tx.locktime, bi,
                          hashPrevouts, hashSequence, hashOutputs,
                          BIP143_SIGHASH_ALL, sighash);
+
+    if (g_psbtListOnly) { g_psbtListOnly(sighash); n_sigs++; continue; }   // U375: naming what the press will approve, nothing is signed
 
     // Fixed-length request to the G0. It derives m/84'/0'/0'/change/index
     // itself, rebuilds the scriptCode from ITS pubkey, recomputes the sighash

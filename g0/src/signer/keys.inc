@@ -99,6 +99,10 @@ static void wipe_keys(void) {
     uv_clear();   /* user verification ref (31 Oct 2026) */
     ks_erase();   /* STEP 5: a wallet wipe must not leave keys in flash */
     psec_forget(); (void)pl_erase();   /* PIN mods */
+    press_drop();                      /* v34 */
+#ifdef FAV_PRESS
+    g_pr_free = 0;                     /* its log went with the key page */
+#endif
     gen_set(0xFF);
     ss_erase();   /* v5.1: nor the seed blob (useless without the SE objects, but a wipe is a wipe) */
     secure_wipe(g_pend_ihash, 32); g_pend_valid = 0;

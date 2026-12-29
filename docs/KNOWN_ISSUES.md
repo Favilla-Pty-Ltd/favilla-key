@@ -1,6 +1,6 @@
 # Known issues and accepted gaps
 
-Checked against the code on 29 December 2026 (drop 11iw).
+Checked against the code on 29 December 2026 (drop 11ix).
 
 For developers and auditors. Each entry says what the gap is, why it is there,
 how it is bounded, and what would close it. Drop names (11an etc.) are the
@@ -14,7 +14,8 @@ What the design does not cover, so a reviewer does not have to work it out.
   Bitcoin payment and have another signed during a signing the owner approves. Secure Boot (KEYs for sale) is
   there to stop such firmware running, the radios are off in the Bitcoin door, and multisig means one device
   cannot spend alone.
-- **The main chip reads the buttons.** Only updates to the STM32U375 signer check a press on their own wire.
+- **On the STM32G0 the main chip reads the buttons,** and the signer takes its word for a press. The STM32U375 feels
+  ENTER on its own wire and signs or opens nothing without it (`PRESS_RULE.md`; built, not run on a board yet).
 - **What a hacked main chip can read while it is in control:** messages, a PIN as it is typed, and passwords in
   use. With no open limit set, assume every saved password while the Vault is unlocked. Not the seed, the Nostr
   key or the passkeys.
@@ -22,7 +23,7 @@ What the design does not cover, so a reviewer does not have to work it out.
   wiped afterwards.
 - **Reading out both the secure element and the signer leaves only the PIN,** which could then be guessed on a
   computer. A BIP-39 passphrase asked for each session is not stored on the KEY.
-- **A passkey tied to one KEY rests on the secure element alone.**
+- **A passkey tied to one KEY rests on the secure element alone,** and the signer's press rule does not reach it.
 - **No tamper switch.** The PIN travels between the chips inside the KEY unencrypted, so added hardware could
   record it.
 - **An unlocked KEY is open** until it sleeps (five minutes by default) or is locked. The motion lock is off by

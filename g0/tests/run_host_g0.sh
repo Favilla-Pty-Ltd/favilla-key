@@ -5,6 +5,7 @@
 # attacker searches. Run from g0/.
 #   bash tests/run_host_g0.sh                       all scenarios
 #   ITERS=2000 SEED=7 bash tests/run_host_g0.sh     longer door-rule searches
+#   PRESS=-DFAV_PRESS bash tests/run_host_g0.sh     the U375's rule: no touch, no signature (S17)
 #   S8ONLY=1 ITERS8=2000 bash tests/run_host_g0.sh  the raw attacker only (every command byte, every register)
 set -eo pipefail
 H=tests/host_g0; OUT=/tmp/host_g0; mkdir -p $OUT
@@ -19,5 +20,5 @@ SRCS="src/antiexfil.c src/btc.c src/bip39_words.c parked/ember.c parked/ember_hd
       parked/ember_store.c parked/ember_tx.c parked/ember_walk.c src/key_store.c src/p256_det.c src/totp.c
       lib/g0crypto/sha256.c lib/g0crypto/sha512.c lib/g0crypto/ripemd160.c lib/g0crypto/pbkdf2.c lib/tinyaes/aes.c
       lib/p256m/p256-m.c lib/secp256k1/src/secp256k1.c lib/secp256k1/src/precomputed_ecmult.c lib/secp256k1/src/precomputed_ecmult_gen.c"
-gcc -g -O1 -w $FIX $CF -no-pie -fsanitize=address,undefined -fno-sanitize-recover=undefined $OUT/g0_main_host.c $H/fakese.c $SRCS -o $OUT/g0host
+gcc -g -O1 -w $FIX $PRESS $CF -no-pie -fsanitize=address,undefined -fno-sanitize-recover=undefined $OUT/g0_main_host.c $H/fakese.c $SRCS -o $OUT/g0host
 $OUT/g0host

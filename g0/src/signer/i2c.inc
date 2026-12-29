@@ -76,6 +76,9 @@ static void commit_write(size_t n) {
 #ifdef FAV_PQV
         case G0_CMD_PQV:                                                 /* vault TEST image */
 #endif
+#ifdef FAV_PRESS
+        case G0_CMD_PRESS:                                               /* v34, U375 */
+#endif
 #ifdef U3_UPDATE
         case G0_CMD_UPD_BEGIN: case G0_CMD_UPD_WRITE: case G0_CMD_UPD_PREPARE: case G0_CMD_UPD_COMMIT:   /* u3: signer updates */
         case G0_CMD_UPD_RESTART: case G0_CMD_BOOT_REPORT:
@@ -94,6 +97,11 @@ static void commit_write(size_t n) {
     case G0_REG_HASH_IN:
         if (plen == 32 && accepting()) { memcpy(g_hash_in, s_rx + 1, 32); g_hash_in_valid = 1; }
         break;
+#ifdef FAV_PRESS
+    case G0_REG_PRESS_IN:  /* v34: what the next press approves, exactly 514 or dropped */
+        if (plen == PRESS_IN_LEN && accepting()) { memcpy(g_press_in, s_rx + 1, PRESS_IN_LEN); g_press_in_valid = 1; }
+        break;
+#endif
 #ifdef U3_UPDATE
     case G0_REG_UPD_IN:    /* u3: signer update block, exactly 260 or dropped */
         if (plen == UPD_IN_LEN && accepting()) { memcpy(g_upd_in, s_rx + 1, UPD_IN_LEN); g_upd_in_valid = 1; }
@@ -213,6 +221,9 @@ static void tx_next(I2C_HandleTypeDef *h) {
         g_selftest[27] = 0x01                          /* u3: bit 0 = STM32U375 signer */
 #ifdef U3_UPDATE
                        | 0x02                          /*     bit 1 = behind the locked bootloader: UPD_* and BOOT_REPORT */
+#endif
+#ifdef FAV_PRESS
+                       | 0x04                          /*     bit 2 = nothing is released without a press felt here (press_glue.inc) */
 #endif
                        ;
 #endif

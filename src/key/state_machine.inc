@@ -2301,6 +2301,7 @@ void runStateMachine(){
           LOG_BOOT("[SCANDIAG] confirm screen shown, total=%lums\n", millis()-_rt0);
           pwrIdle();   // heavy work done; static screen — drop to 80MHz while the
                        // user reads/decides (button poll task is unaffected)
+          pressArmEvent(json_buf);   // U375: the signer waits for this very event
           nextState=ST_CONFIRM_EVENT;
         }
       }
@@ -2609,6 +2610,7 @@ void runStateMachine(){
         buildApprovalLines(doc.as<JsonVariantConst>());
         g_approval_scroll = 0;
         dispApprovalScroll(g_approval_scroll);
+        pressArmEvent(iosSignEvent);
         bool signed_ok=false;
         // Drain presses queued DURING the scan, AND gate SIGN on a fresh press:
         // a button tapped while qrScanOnce() was running is latched with an old
@@ -2922,6 +2924,7 @@ void runStateMachine(){
         drainButtonsAfterTransition();
         nextState = bunkerActive ? ST_BUNKER_STATUS : ST_MENU;
       } else if(btn4.isPressedSilent()){   // V22.x BTN4 (IO9/BACK) = DECLINE
+        g0_press_cancel();   // U375: a press that was let go is not kept
         buzzerFail(); // error haptic + (if NORMAL/LOUD) piezo
         // 11au: READ REQUEST refused
         if (g_readPending) {

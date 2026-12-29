@@ -683,7 +683,14 @@ static bool g0_ae_exchange(uint8_t reg, const uint8_t* in, size_t inLen, uint8_t
 
 // 27 Oct 2026: anti-exfil. Two round trips, one check, one verify. See
 // antiexfil_host.h for the protocol; g0 antiexfil.c for the other half.
+static bool press_ask1(uint8_t kind, const uint8_t item[32]);
+static bool press_missed(uint8_t kind, const uint8_t item[32]);
+static bool g0_schnorr_sign_once(const uint8_t msg32[32], uint8_t sig_out[G0_SIG_LEN]);
 bool g0_schnorr_sign(const uint8_t msg32[32], uint8_t sig_out[G0_SIG_LEN]) {
+  if (g0_schnorr_sign_once(msg32, sig_out)) return true;
+  return press_missed(G0_PR_NOSTR, msg32) && press_ask1(G0_PR_NOSTR, msg32) && g0_schnorr_sign_once(msg32, sig_out);   // U375: no touch, no signature
+}
+static bool g0_schnorr_sign_once(const uint8_t msg32[32], uint8_t sig_out[G0_SIG_LEN]) {
   if (!s_present) {
     Serial.println("[G0] sign denied: signer not present");
     return false;
@@ -1245,6 +1252,7 @@ static const char* g0_fetch_fail_name(uint8_t rc) {
     case 0xD6: return "another signature is pending on the G0";                 // anti-exfil INIT
     case 0xD7: return "nothing pending / 10 s window expired";                   // anti-exfil FINISH
     case 0xD8: return "t does not open the commitment h";                        // anti-exfil FINISH
+    case 0xDA: return "ENTER was not pressed for this one";                       // U375 v34
     default: return "unknown";
   }
 }
@@ -2501,6 +2509,61 @@ bool g0_em_pulse(char* json_out, size_t cap, uint8_t id_out[32], uint8_t sig_out
 // =============================================================================
 bool g0_is_u375() { capsRecheck(); return (s_chip & 0x01) != 0; }
 bool g0_update_present() { capsRecheck(); return (s_chip & 0x03) == 0x03; }
+
+// ---- no touch, no signature (see g0_signer.h) -------------------------------
+bool g0_press_present() { capsRecheck(); return (s_chip & 0x05) == 0x05; }
+static bool press_cmd(uint8_t op, const uint8_t* d, size_t n, uint8_t out[64]) {
+  if (!s_present || !g0_press_present() || n > 511) return false;
+  static uint8_t* in = nullptr;   // PSRAM, kept; used under the bus lock only
+  bus_lock();
+  bool ok = false;
+  if (!in) in = (uint8_t*)heap_caps_malloc(514, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (in) do {
+    memset(in, 0, 514); in[0] = op; in[1] = (uint8_t)(n >> 8); in[2] = (uint8_t)n; if (n) memcpy(in + 3, d, n);
+    uint8_t st = 0xFF;
+    if (g0_status(&st) && (st == G0_ST_SIG_READY || st == G0_ST_ERROR)) { g0_cmd(G0_CMD_RESET); delay(5); st = 0xFF; g0_status(&st); }
+    if (st != G0_ST_IDLE) break;
+    if (!g0_write_reg(G0_REG_PRESS_IN, in, 514) || !g0_cmd(G0_CMD_PRESS)) break;
+    const uint32_t t0 = millis();
+    while (millis() - t0 < 500) {
+      if (!g0_status(&st)) break;
+      if (st == G0_ST_SIG_READY) { ok = g0_read_reg(G0_REG_SIG_OUT, out, 64); break; }
+      if (st == G0_ST_ERROR) break;
+      delay(1);
+    }
+    g0_cmd(G0_CMD_RESET); delay(1);   // approvals survive a RESET: they name what they are for
+  } while (0);
+  bus_unlock();
+  return ok && out[0] == 'P' && out[1] == 'R' && out[2] == 'E' && out[3] == 'S';
+}
+bool g0_press_arm(const G0PressItem* it, int n) {
+  if (!it || n < 1 || n > G0_PRESS_MAX) return false;
+  uint8_t d[1 + 33 * G0_PRESS_MAX], o[64] = {0}; d[0] = (uint8_t)n;
+  for (int i = 0; i < n; i++) { d[1 + 33 * i] = it[i].kind; memcpy(d + 2 + 33 * i, it[i].item, 32); }
+  const bool ok = press_cmd(1, d, 1 + 33 * n, o) && o[5] == 0 && o[6] >= 1;
+  if (!ok) Serial.printf("[PRESS] arm of %d item(s) refused: %02X\n", n, o[5]);
+  return ok;
+}
+bool g0_press_arm1(uint8_t kind, const uint8_t item[32]) { G0PressItem i; i.kind = kind; memcpy(i.item, item, 32); return g0_press_arm(&i, 1); }
+int g0_press_state() { uint8_t o[64] = {0}; return press_cmd(2, nullptr, 0, o) && o[5] == 0 ? o[6] : -1; }
+bool g0_press_wait(uint32_t ms) {
+  const uint32_t t0 = millis();
+  for (;;) { if (g0_press_state() == 2) return true; if (millis() - t0 >= ms) return false; delay(10); }
+}
+void g0_press_cancel() { uint8_t o[64]; if (g0_press_present()) press_cmd(3, nullptr, 0, o); }
+bool g0_press_free() { uint8_t o[64] = {0}; return press_cmd(2, nullptr, 0, o) && o[41] == 1; }
+void g0_press_mode_item(uint8_t item[32]) { memset(item, 0, 32); item[0] = 1; }
+int g0_press_set_free(bool on) { uint8_t d = on ? 1 : 0, o[64] = {0}; if (!press_cmd(4, &d, 1, o)) return -1; Serial.printf("[PRESS] Nostr without a press: %s, answer %02X\n", on ? "on" : "off", o[5]); return o[5]; }
+bool g0_press_relay_signin(const uint8_t* c, size_t n) { uint8_t o[64] = {0}; return press_cmd(5, c, n, o) && o[5] == 0; }
+static bool (*s_pressAsk)(const G0PressItem*, int) = nullptr;
+void g0_set_press_ask_hook(bool (*fn)(const G0PressItem*, int)) { s_pressAsk = fn; }
+bool g0_press_ask(const G0PressItem* it, int n) { return s_pressAsk && s_pressAsk(it, n); }
+static bool press_ask1(uint8_t kind, const uint8_t item[32]) { G0PressItem i; i.kind = kind; memcpy(i.item, item, 32); return g0_press_ask(&i, 1); }
+// Did the last refusal come from the missing press, for this very item?
+static bool press_missed(uint8_t kind, const uint8_t item[32]) {
+  uint8_t o[64] = {0};
+  return g0_press_present() && press_cmd(2, nullptr, 0, o) && o[8] == kind && memcmp(o + 9, item, 32) == 0;
+}
 
 static uint32_t upd_le32(const uint8_t* p) { return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24); }
 // One update command: idle check, optional input register, the command, poll,

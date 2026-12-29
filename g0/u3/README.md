@@ -121,9 +121,13 @@ them.
 5. Life token: a battery pull gives a fresh life, a reset does not (BORRSTF).
 6. Readout lock: FLASH->OPTR shows the new level after the write, before the power
    cycle.
+7. ENTER on PA8: PRESS op 2 STATE, SIG_OUT byte 42 is 1 while ENTER is held and 0 when it is not.
+8. The press rule: sign in each mode with one press, then try each with the ESP32 told to skip its own wait. Nothing
+   may be signed or opened without a press.
 
 ## Done since the first step
 
+- No touch, no signature (29 Dec 2026): `docs/PRESS_RULE.md`.
 - The TRNG is mixed into the entropy pool (U375 only: `entropy_mix` in main.c,
   `u3_rng_read` in u3_plat.h), with ST's NIST settings and its error checks.
 
@@ -134,5 +138,4 @@ them.
 - The instruction cache is left off on purpose for now: the AES tables would
   then run at speeds that depend on the key. It can be turned on with the AES
   code moved to a table-free version.
-- The ESP32 side of updates and of BOOT_REPORT, and ENTER on PA8 for other
-  commands (needs a ruling on which commands wait for a press).
+- The ESP32 side of updates and of BOOT_REPORT.

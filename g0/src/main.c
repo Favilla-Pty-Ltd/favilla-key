@@ -80,6 +80,7 @@ static void pqv_glue_wipe(void);   /* vault TEST image, parked/pqv_glue.inc */
 
 #include "signer/protocol.inc"
 #include "signer/state.inc"
+#include "press_glue.inc"   /* v34 (29 Dec 2026): no touch, no signature. U375 only; a constant yes elsewhere */
 #include "signer/relay.inc"
 #include "signer/pins.inc"
 #include "signer/scalar.inc"
@@ -115,6 +116,9 @@ int main(void) {
     SystemClock_Config();
     ram_scrub_at_boot();                /* nothing from a previous life survives into this one */
     mpu_init();                         /* no-execute RAM/peripherals/key page from here on */
+#ifdef FAV_PRESS
+    press_init();                       /* v34: ENTER, on this chip's own pin */
+#endif
     se_ena_init();                      /* 13 Oct 2026: take over SE051 ENA (PB2) from the pull-up, driven HIGH (SE on) */
 
     /* 16 Sep 2026: open the I2C port BEFORE the ~4.8 s self-test and answer
@@ -137,6 +141,9 @@ int main(void) {
      * un-onboarded device should. */
     {   uint8_t g = 0xFF;
         if (ks_load(g_kse, g_kg0, g_kmode, &g) && g >= 1 && g <= SE_GEN_MAX) { gen_set(g); g_keys_valid = 1; entropy_mix(NULL, 0);
+#ifdef FAV_PRESS
+            g_pr_free = ks_nfree_load() == 1;   /* v34: the owner's Auto or Selective */
+#endif
             uint8_t L = 0;   /* v24: the vault limit set in Settings (none written: no limit) */
             if (ks_lim_load(&L) && VLT_LIM_OK(L)) { g_vlt_limit = L; g_vlt_limit_next = L; g_vlt_open_left = L; g_vlt_tag_left = L; } }
         else { secure_wipe(g_kse, KSE_LEN); secure_wipe(g_kg0, KG0_LEN); secure_wipe(g_kmode, KMODE_LEN); gen_set(0xFF); } }
@@ -182,8 +189,8 @@ int main(void) {
         uint8_t cmd = g_cmd_pending;
         if (cmd == 0) { __WFI(); continue; }
         g_cmd_pending = 0;
-        if (cmd == G0_CMD_SLEEP)     { ae_wipe(); em_glue_abort(); enter_stop_mode(0); continue; }   /* PIN mods, 15 Dec 2026: the door secrets stay. The ESP32 sends SLEEP on every screen dim inside an unlocked life and keeps its PIN, so forgetting here left a dimmed PASSKEY life with no P_3 (0xE3 on the next site). A lock sends PINFORGET; deep sleep sends PINFORGET first (ESP32) and SLEEPDEEP forgets too */  /* returns on wake; no result to send. Stop entry forgets a pending INIT (and a ceremony). */
-        if (cmd == G0_CMD_SLEEPDEEP) { ae_wipe(); em_glue_abort(); psec_forget(); enter_stop_mode(1); continue; }  /* same, with the SE cut until the wake */
+        if (cmd == G0_CMD_SLEEP)     { press_drop(); ae_wipe(); em_glue_abort(); enter_stop_mode(0); continue; }   /* PIN mods, 15 Dec 2026: the door secrets stay. The ESP32 sends SLEEP on every screen dim inside an unlocked life and keeps its PIN, so forgetting here left a dimmed PASSKEY life with no P_3 (0xE3 on the next site). A lock sends PINFORGET; deep sleep sends PINFORGET first (ESP32) and SLEEPDEEP forgets too */  /* returns on wake; no result to send. Stop entry forgets a pending INIT (and a ceremony). */
+        if (cmd == G0_CMD_SLEEPDEEP) { press_drop(); ae_wipe(); em_glue_abort(); psec_forget(); enter_stop_mode(1); continue; }  /* same, with the SE cut until the wake */
         secure_wipe(g_sig_out, sizeof(g_sig_out));       /* previous result is gone */
         secure_wipe(g_btc_out, sizeof(g_btc_out));
         if (selftest_ok != 0) { finish(-1); continue; }   /* broken crypto never signs */
@@ -246,13 +253,16 @@ int main(void) {
         case G0_CMD_PKSCRUB:     rc = do_pkscrub();     break;
         case G0_CMD_PKMASTER:    rc = do_pkmaster();    break;   /* onboarding seal window only */
         case G0_CMD_PINKEY:      rc = do_pinkey();      break;   /* PIN mods, 13 Dec 2026 */
-        case G0_CMD_PINFORGET:   psec_forget(); rc = 0; break;
+        case G0_CMD_PINFORGET:   press_drop(); psec_forget(); rc = 0; break;
         case G0_CMD_PINCHECK:    rc = do_pincheck();    break;
         case G0_CMD_UVSET:       rc = do_uvset();       break;   /* user verification, 31 Oct 2026 */
         case G0_CMD_UVCHECK:     rc = do_uvcheck();     break;
         case G0_CMD_UVCLEAR:     rc = do_uvclear();     break;
         case G0_CMD_VAULT:       rc = do_vault();       break;   /* vault records, 2 Nov 2026 */
         case G0_CMD_RDP:         rc = do_rdp();         break;   /* v25: readout lock */
+#ifdef FAV_PRESS
+        case G0_CMD_PRESS:       rc = do_press();       break;   /* v34: what the next press approves */
+#endif
 #ifdef FAV_PQV
         case G0_CMD_PQV:         rc = do_pqv();         break;   /* vault TEST image */
 #endif

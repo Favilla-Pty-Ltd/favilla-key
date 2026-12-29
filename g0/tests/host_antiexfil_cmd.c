@@ -32,6 +32,7 @@
 #include "secp256k1_recovery.h"
 #include "secp256k1_preallocated.h"
 #include "sha256.h"
+#include "press_stub.h"
 #include "antiexfil.h"
 #include "btc.h"
 void secp256k1_default_illegal_callback_fn(const char *m, void *d){(void)d;printf("ILLEGAL: %s\n",m);}
@@ -228,6 +229,17 @@ int main(void) {
         int b1 = burns; req[11] = 0x01; memcpy(g_btc_in, req, BTC_REQ_LEN); g_btc_in_valid = 1; write_ae_in(NULL, h);
         do_msgsign_init(); esp_finish(); check("C: bad request refused 0xD1 before the fetch", g_btc_out[5] == 0xD1 && burns == b1);
     }
+    /* ── G: no touch, no signature (v34) ───────────────────────────────── */
+    {
+        uint8_t req[BTC_REQ_LEN], rpub[33], rder[72], rdl, rsh[32], t[32], h[32]; memset(req, 0, sizeof req); req[0] = 1; req[1] = 1; req[4] = 2; for (int i = 12; i < 144; i++) req[i] = (uint8_t)(i * 5); req[148] = 0x10; req[160] = 5;
+        btc_sign_request(g_ctx, SEED, req, rpub, rder, &rdl, rsh); host_t(t, 77); ae_host_commit(AE_KIND_ECDSA, t, h); g_door = DOOR_BTC;
+        const int b0 = burns; ps_yes = 0; memcpy(g_btc_in, req, BTC_REQ_LEN); g_btc_in_valid = 1; write_ae_in(NULL, h); do_btcsign_init(); esp_finish();
+        check("G: a payment with no press: refused 0xDA, the latch not burned", g_btc_out[5] == 0xDA && burns == b0 && g_ae.kind == AE_KIND_NONE);
+        ps_yes = 1; memcpy(g_btc_in, req, BTC_REQ_LEN); g_btc_in_valid = 1; write_ae_in(NULL, h); do_btcsign_init(); esp_finish();
+        check("G: asked about the sighash worked out on this chip", ps_kind == PR_BTC && !memcmp(ps_item, rsh, 32) && g_btc_out[5] == 0);
+        ps_yes = 0; write_ae_t(t); do_ae_finish(); esp_finish(); { uint8_t z = 0; for (int i = 41; i < 113; i++) z |= g_btc_out[i]; check("G: approval gone by the finish: 0xDA, no signature, nothing pending", g_btc_out[5] == 0xDA && !z && g_ae.kind == AE_KIND_NONE); }
+        g_door = DOOR_NOSTR; const int f0 = fetches; check("G: a post with no press: refused before the key is fetched", nostr_sign(msg, 2, sig, r0, &ri, &rf) == -1 && fetches == f0 && ps_kind == PR_NOSTR && !memcmp(ps_item, msg, 32));
+        ps_yes = 1; }
 #ifdef BENCH_LEAKY_NONCE
     /* ── F ──────────────────────────────────────────────────────────────── */
     g_door = DOOR_NOSTR;

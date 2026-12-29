@@ -65,6 +65,13 @@ int  ks_store(const uint8_t kse[KS_KSE_LEN], const uint8_t kg0[KS_KG0_LEN], cons
  * would lose the keys. A new onboarding starts a fresh log. */
 int  ks_lim_load(uint8_t *lim);
 int  ks_lim_store(uint8_t lim);
+#ifdef FAV_PRESS
+/* v34 (29 Dec 2026, U375): Nostr signing without a press (press_glue.inc), "NFRE"
+ * entries in the same log. Load: 1 only if the newest entry says so and the log
+ * still has room (a full log could not record a change back). None written: 0. */
+int  ks_nfree_load(void);
+int  ks_nfree_store(uint8_t on);
+#endif
 
 /* Erase the page. Returns 1 on success. After this ks_load() reports absent. */
 int  ks_erase(void);

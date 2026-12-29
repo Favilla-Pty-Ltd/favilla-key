@@ -38,7 +38,7 @@ out:
 /* BTCSIGN_INIT (anti-exfil, 27 Oct 2026), BTC_OUT (192), "BSIG" v3:
  *   0..3 "BSIG"  4 ver=3  5 rc (0 ok | 0xE0/0xE1/0xE6/0xE8..0xEA/0xEF/1..9 as
  *   DOORKEYS | 0xE2 no BTC_IN or no AE_IN | 0xD1 bad request | 0xD2 derivation |
- *   0xD5 nonce commitment failed | 0xD6 another signature is pending)
+ *   0xD5 nonce commitment failed | 0xD6 another signature is pending | 0xDA no press for it (v34))
  *   6 kind  7 0  8..40 pub33  41..73 R0 (compressed)  113..144 sighash
  *   145 stage  146 rc(int8)  147..148 SW  149 relay steps  150..151 ms
  * The seed is fetched (and the latch burned) HERE, the leaf key derived and
@@ -59,10 +59,12 @@ static int do_btcsign_init(void) {
     if (!g_btc_in_valid || !g_ae_in_valid) { g_btc_out[5] = 0xE2; goto out; }
     if (!ae_in_msg_is_zero()) { g_btc_out[5] = 0xD1; goto out; }
     if (g_ae.kind != AE_KIND_NONE) { g_btc_out[5] = 0xD6; goto out; }   /* refused; the pending one is kept */
+    if (!press_any(PR_BTC)) { g_btc_out[5] = 0xDA; goto out; }          /* v34: nothing approved at all: before the latch is burned */
     { uint8_t gr = get_seed(seed, &step, d); if (gr) { g_btc_out[5] = gr; goto out; } }
     {
         int rc = btc_sign_prepare(g_ctx, seed, g_btc_in, g_ae.key, g_ae.pub33, g_ae.msg);
         if (rc != 0) { ae_wipe(); g_btc_out[5] = (uint8_t)(0xD0 + (uint8_t)(-rc)); goto out; }
+        if (!press_ok(PR_BTC, g_ae.msg)) { ae_wipe(); g_btc_out[5] = 0xDA; goto out; }   /* v34: not this input */
         memcpy(g_ae.h, g_ae_in + 32, 32);
         { uint8_t hx[32]; hedge32("favilla-g0-ecdsa-hedge", g_ae.h, hx);   /* v18: RFC 6979 extra data = h hedged with fresh bytes; g_ae.h (the host commitment AE_FINISH checks t against) is unchanged */
           const int ir = ae_ecdsa_init(g_ctx, g_ae.key, g_ae.msg, hx, g_ae.k0, g_ae.r0); secure_wipe(hx, 32);
@@ -97,10 +99,12 @@ static int do_msgsign_init(void) {
     /* validate the whole request BEFORE the fetch burns the latch */
     if (!btc_msg_request_valid(g_btc_in) || !ae_in_msg_is_zero()) { g_btc_out[5] = 0xD1; goto out; }
     if (g_ae.kind != AE_KIND_NONE) { g_btc_out[5] = 0xD6; goto out; }
+    if (!press_any(PR_MSG)) { g_btc_out[5] = 0xDA; goto out; }          /* v34 */
     { uint8_t gr = get_seed(seed, &step, d); if (gr) { g_btc_out[5] = gr; goto out; } }
     {
         int rc = btc_msg_prepare(g_ctx, seed, g_btc_in, g_ae.key, g_ae.pub33, g_ae.msg);
         if (rc != 0) { ae_wipe(); g_btc_out[5] = (uint8_t)(0xD0 + (uint8_t)(-rc)); goto out; }
+        if (!press_ok(PR_MSG, g_ae.msg)) { ae_wipe(); g_btc_out[5] = 0xDA; goto out; }   /* v34: not this message */
         memcpy(g_ae.h, g_ae_in + 32, 32);
         { uint8_t hx[32]; hedge32("favilla-g0-ecdsa-hedge", g_ae.h, hx);   /* v18: RFC 6979 extra data = h hedged with fresh bytes; g_ae.h (the host commitment AE_FINISH checks t against) is unchanged */
           const int ir = ae_ecdsa_init(g_ctx, g_ae.key, g_ae.msg, hx, g_ae.k0, g_ae.r0); secure_wipe(hx, 32);

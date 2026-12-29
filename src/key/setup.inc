@@ -409,6 +409,7 @@ void setup(){
   esp_task_wdt_reconfigure(&wdt_cfg);
   esp_task_wdt_add(NULL);
   g_wdtLoopTask = xTaskGetCurrentTaskHandle();
+  g_loopTaskHandle = g_wdtLoopTask; g0_set_press_ask_hook(pressAsk);   // U375: VAULT and BITCOIN never reach loop()
   LOG_BOOT("=== FAVILLA KEY %s ===\n", FAVILLA_FW_VERSION);
   { // 3 Nov 2026 (bench): which build is this? Every bench drop printed the same "v21".
     const esp_app_desc_t* d = esp_app_get_description(); char sha[17] = {0};

@@ -16,6 +16,7 @@
 #include "secp256k1_schnorrsig.h"
 #include "secp256k1_preallocated.h"
 #include "sha256.h"
+#include "press_stub.h"
 void secp256k1_default_illegal_callback_fn(const char *m, void *d){(void)d;printf("ILLEGAL: %s\n",m);}
 void secp256k1_default_error_callback_fn(const char *m, void *d){(void)d;printf("ERROR: %s\n",m);}
 #define KG0_LEN 32

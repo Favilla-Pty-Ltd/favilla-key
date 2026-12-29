@@ -73,6 +73,7 @@ enum {
   RK_E_SIZE    = -5,   // a field is too long for a record
   RK_E_NVS     = -6,   // the blob could not be written
   RK_E_FORMAT  = -7,   // an opened record does not parse (never expected)
+  RK_E_PRESS   = -9,   // U375: ENTER was not pressed for this record (rk_press_item says which; rkWithPin asks)
   RK_E_EXISTS  = -8,   // 11bh: an import found this site and username already on the KEY and kept the KEY's entry
 };
 
@@ -107,6 +108,10 @@ int         rk_delete_many(const int* slots, const uint8_t (*ids)[8], int n, int
 void        rk_forget_cache();   // every lock: wipe opened records and site tags from RAM
 void        rk_wipe_all();       // wallet wipe: every record gone
 uint8_t     rk_last_res();       // the G0's last VAULT result code
+// U375, no touch no signature: the item the last RK_E_PRESS was about, and the item of a record not opened yet
+// (so one press on the sign-in screen can cover the login and its code).
+bool        rk_press_item(uint8_t* kind, uint8_t item[32]);
+bool        rk_press_item_slot(int slot, uint8_t item[32]);
 int         rk_open_left();      // OPENs left this life as last reported by the G0 (-1 unknown)
 // 25 Nov 2026: room to save. The G0 reports OPENs left but not TAGs left, and a
 // SEAL (every save) spends a TAG, so the TAGs are counted here: full at a PIN

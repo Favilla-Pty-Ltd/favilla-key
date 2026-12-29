@@ -4,7 +4,7 @@ Start here. This page says what the KEY protects, which code protects it, what o
 would most like checked. Known gaps are in `KNOWN_ISSUES.md`. The register of findings from our own reviews is not in
 the public copy: ask at security@favillakey.io.
 
-Checked against the code on 29 December 2026 (drop 11iw, signer v33).
+Checked against the code on 29 December 2026 (drop 11ix, signer v33 on the STM32G0, v34 on the STM32U375).
 
 No independent audit has been done yet.
 
@@ -28,8 +28,9 @@ layer, whose key is made from K_G0 and that same PIN. `DOOR_KEY_RULE.md` has the
 - The main chip may be taken over while it is online. The signer treats everything from it as hostile.
 - An attacker may read the bus between the chips, or read one chip's flash.
 - A taken-over main chip can lie on the screen. The signer has no screen, so it cannot show the owner what it is
-  asked to sign. **The signer signs whatever its open door allows.** In NOSTR and VAULT, "the owner pressed ENTER"
-  is the main chip's word. In BITCOIN the radios are off and the secure element wants the PIN again for each
+  asked to sign. **The STM32G0 signs whatever its open door allows.** In NOSTR and VAULT, "the owner pressed ENTER"
+  is the main chip's word there. The STM32U375 feels ENTER itself and lets go only what was named before the press
+  (`PRESS_RULE.md`). In BITCOIN the radios are off and the secure element wants the PIN again for each
   signature, but the main chip holds that PIN while it signs. Multisig is the answer for large amounts.
 - Out of scope: an owner who approves something false, and laboratory attacks on the SE051 itself.
 
@@ -49,7 +50,7 @@ Line counts are code only, without comments and blank lines (25 December 2026).
 That is the whole signer. The borrowed libraries (libsecp256k1, p256-m, tiny-AES-c) are compared with their public
 originals by `sh tools/check_vendored.sh -v`, which prints only the lines we changed.
 
-Then the main chip. `src/main.cpp` is one translation unit in 38 parts under `src/key/`. Most of it is screens.
+Then the main chip. `src/main.cpp` is one translation unit in 39 parts under `src/key/`. Most of it is screens.
 These files handle secrets or bytes from outside:
 
 | Job | Files in `src/` |

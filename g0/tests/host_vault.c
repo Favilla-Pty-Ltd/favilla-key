@@ -14,6 +14,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include "sha256.h"
+#include "press_stub.h"
 #include "totp.h"
 #include "aes.h"
 #include "scp03.h"
@@ -724,6 +725,22 @@ int main(void) {
         RDP_REQ(0); g_hash_in[0] = 'f'; do_rdp(); CHECK(g_sig_out[5] == RDP_E_REQ, "RDP: wrong label: refused");
         g_hash_in_valid = 0; do_rdp(); CHECK(g_sig_out[5] == RDP_E_REQ, "RDP with no HASH_IN: refused");
     }
+    {   /* v34: no touch, no password */
+        static uint8_t in[VLT_DATA_MAX], rec[VLT_DATA_MAX], req[VLT_DATA_MAX], o[VLT_DATA_MAX], pt[VLT_PT_MAX]; uint8_t hdr[13]; size_t rn, on; memset(hdr, 0x21, 13);
+        g_vlt_limit = 0; g_door = DOOR_PASSKEY; g_vlt_tag_left = 9; const size_t pn = mk_pt(pt, "example.com", 40, 0x41);
+        for (int kind = 1; kind <= 4; kind++) {
+            hdr[12] = (uint8_t)kind; const size_t n = mk_seal_in(in, hdr, pt, pn); ps_yes = 1; ps_uses = 0;
+            int ok = run(VLT_OP_SEAL, in, n, rec, &rn) == 0 && ps_uses == 0;
+            if (kind == VLT_KIND_TOTP) { memset(req, 0, 8); memcpy(req + 8, rec, rn); ps_yes = 0; ok = ok && run(VLT_OP_TOTP, req, rn + 8, o, &on) == VLT_E_PRESS; }
+            else { ps_yes = 0; const uint8_t r = run(VLT_OP_OPEN, rec, rn, o, &on); ok = ok && (kind == VLT_KIND_PASSKEY ? r == 0 : r == VLT_E_PRESS && on == 0); }
+            if (kind != VLT_KIND_PASSKEY) { uint8_t z = 0; for (int i = 12; i < VLT_OUT_LEN; i++) z |= g_vlt_out[i]; ok = ok && !z && ps_kind == PR_OPEN && !memcmp(ps_item, rec + rn - 32, 32); }
+            CHECK(ok, kind == 1 ? "v34: a passkey's account names open with no press (nothing secret in them)" : kind == 2 ? "v34: a password with no press: refused, not a byte out; it asked about this very record"
+                    : kind == 3 ? "v34: a one-time code with no press: refused" : "v34: recovery codes with no press: refused");
+            if (kind == 2) { ps_uses = 0; rec[20] ^= 1; CHECK(run(VLT_OP_OPEN, rec, rn, o, &on) == VLT_E_AUTH && ps_uses == 0, "v34: an altered record is refused before any press is spent"); }
+        }
+        uint8_t fr[33]; memset(fr, 0x77, 33); fr[0] = 1; uint8_t h[32]; sha256(fr, 33, h);
+        CHECK(run(VLT_OP_FOLDER, fr, 33, o, &on) == VLT_E_PRESS && ps_kind == PR_FOLDER && !memcmp(ps_item, h, 32), "v34: the sealed folder with no press: refused");
+        ps_yes = 1; }
     CHECK(master_obj_touched == 0, "v19: over the whole run the G0 never touched K_PK, PK_MASTER_P, K_PKN or PK_MASTER");
     CHECK(sessions_live == 0, "no SE session left open after the whole run");
     printf("\n%d passed, %d failed\n", pass, fail);

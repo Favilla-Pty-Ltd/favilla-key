@@ -178,4 +178,5 @@ static bool apvHoldTick(unsigned long since){
 void dispApproval(){
   g_apv_shown_ms = millis();
   dispApprovalScroll(g_approval_scroll);
+  pressArmApproval();
 }

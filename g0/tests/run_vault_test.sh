@@ -45,10 +45,10 @@ ml=src[src.index("door_autocommit(cmd);   /* 19 Oct")-200:src.index("door_autoco
 assert "if (cmd != G0_CMD_VAULT) secure_wipe(g_vlt_out" in ml, "VAULT_OUT wiped before any other command"
 print("PASS  wiring: commit_write (exact 514), VAULT_OUT only in SIG_READY, single-use input, wipe on RESET, NOSTR-only door + autocommit, dispatch, no id clash, RX_MAX fits")
 PY
-gcc -O1 -Wall -Wno-unused-function -Iinclude -Ilib/g0crypto -Ilib/scp03 -Ilib/tinyaes -Isrc -Iparked -Itests -I/tmp -I$MBT/include \
+gcc -DFAV_PRESS -O1 -Wall -Wno-unused-function -Iinclude -Ilib/g0crypto -Ilib/scp03 -Ilib/tinyaes -Isrc -Iparked -Itests -I/tmp -I$MBT/include \
   tests/host_vault.c src/totp.c lib/g0crypto/sha256.c lib/tinyaes/aes.c $MBT/library/libmbedcrypto.a -o /tmp/g0_vault
 # v14: the same suite with the real vpub_glue.inc (libsecp256k1 + antiexfil.c): PUBSEAL and VSIGN_INIT
-gcc -O1 -Wall -Wno-unused-function -Wno-unused-parameter -DHOST_VPUB -Iinclude -Ilib/g0crypto -Ilib/scp03 -Ilib/tinyaes -Isrc -Iparked -Itests -I/tmp -I$MBT/include \
+gcc -DFAV_PRESS -O1 -Wall -Wno-unused-function -Wno-unused-parameter -DHOST_VPUB -Iinclude -Ilib/g0crypto -Ilib/scp03 -Ilib/tinyaes -Isrc -Iparked -Itests -I/tmp -I$MBT/include \
   -Ilib/secp256k1/include -Ilib/secp256k1/src -Ilib/secp256k1 \
   -DECMULT_WINDOW_SIZE=2 -DCOMB_BLOCKS=2 -DCOMB_TEETH=5 -DENABLE_MODULE_EXTRAKEYS=1 -DENABLE_MODULE_SCHNORRSIG=1 -DENABLE_MODULE_ECDH=1 -DENABLE_MODULE_RECOVERY=1 -DUSE_EXTERNAL_DEFAULT_CALLBACKS=1 \
   tests/host_vault.c src/totp.c src/antiexfil.c lib/g0crypto/sha256.c lib/tinyaes/aes.c \
@@ -57,7 +57,7 @@ gcc -O1 -Wall -Wno-unused-function -Wno-unused-parameter -DHOST_VPUB -Iinclude -
 /tmp/g0_vault_vpub
 /tmp/g0_vault
 # v14: the same suite with the real vpub_glue.inc (libsecp256k1 + antiexfil.c): PUBSEAL and VSIGN_INIT
-gcc -O1 -Wall -Wno-unused-function -Wno-unused-parameter -DHOST_VPUB -Iinclude -Ilib/g0crypto -Ilib/scp03 -Ilib/tinyaes -Isrc -Iparked -Itests -I/tmp -I$MBT/include \
+gcc -DFAV_PRESS -O1 -Wall -Wno-unused-function -Wno-unused-parameter -DHOST_VPUB -Iinclude -Ilib/g0crypto -Ilib/scp03 -Ilib/tinyaes -Isrc -Iparked -Itests -I/tmp -I$MBT/include \
   -Ilib/secp256k1/include -Ilib/secp256k1/src -Ilib/secp256k1 \
   -DECMULT_WINDOW_SIZE=2 -DCOMB_BLOCKS=2 -DCOMB_TEETH=5 -DENABLE_MODULE_EXTRAKEYS=1 -DENABLE_MODULE_SCHNORRSIG=1 -DENABLE_MODULE_ECDH=1 -DENABLE_MODULE_RECOVERY=1 -DUSE_EXTERNAL_DEFAULT_CALLBACKS=1 \
   tests/host_vault.c src/totp.c src/antiexfil.c lib/g0crypto/sha256.c lib/tinyaes/aes.c \

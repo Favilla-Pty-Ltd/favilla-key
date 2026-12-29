@@ -1013,6 +1013,7 @@ static bool pwOldResolve(int i, const favilla::RkLabel& L, bool works, uint32_t&
   }
   const int live = pwLiveOf(L);
   if(live < 0){ pkPageMsg(T, "The new login is not on this KEY.", "Rename this one with EDIT NAME OR USER instead."); pwWaitBack(lp); return false; }
+  { favilla::RkRow row; pressArmSlots(L.slot, favilla::rk_pw_row(live, &row) ? row.slot : -1); mbedtls_platform_zeroize(&row, sizeof row); }   // U375: both copies on the one press
   pkAsk(T, "Put it back?", "The site kept the old password:", "the login gets it back.", "CANCEL", "PUT BACK");
   if(!totpYesNo(lp)) return false;
   favilla::RkPass* o = (favilla::RkPass*)heap_caps_malloc(sizeof(favilla::RkPass), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -1020,7 +1021,7 @@ static bool pwOldResolve(int i, const favilla::RkLabel& L, bool works, uint32_t&
   struct W2 { favilla::RkPass* a; favilla::RkPass* b; ~W2(){ if(a){ favilla::rk_pw_wipe(a); free(a); } if(b){ favilla::rk_pw_wipe(b); free(b); } } } w2{o, m};
   if(!o || !m){ pkPageMsg(T, "Out of memory.", nullptr); pwWaitBack(lp); return false; }
   pkPage(T, "Saving", "Sealing the old password", "on the login.", nullptr);
-  int r; { g0_window_batch_begin(); r = favilla::rk_pw_open(i, o); if(r == 0) r = favilla::rk_pw_open(live, m); g0_window_batch_end(); }
+  int r = RK_PIN(favilla::rk_pw_open(i, o)); if(r == 0) r = RK_PIN(favilla::rk_pw_open(live, m));
   if(r == 0 && (o->slot != L.slot || strcmp(o->site, L.site))) r = favilla::RK_E_FORMAT;
   if(r == 0){
     memcpy(m->pass, o->pass, sizeof m->pass); m->policy = o->policy & ~pwgen::POLICY_PENDING; m->origin = o->origin;
@@ -1041,6 +1042,7 @@ static bool pwMore(int i, const favilla::RkLabel& L, uint32_t& lp){
   static const char* const OLDROWS[] = { "NEW ONE WORKS", "PUT THIS ONE BACK", "NOTE", "DELETE" };
   int sel = 0;
   for(;;){
+    pressArmSlots(L.slot, old ? -1 : favilla::rk_pw_totp_slot(L.slot));   // U375: ENTER on a row here is the press for this login
     const int k = old ? pwRowsPick(L.site, OLDROWS, 4, 3, sel, lp) : pwRowsPick(L.site, NORMAL, 7, 6, sel, lp);
     if(k < 0) return false;
     sel = k;
@@ -1114,7 +1116,9 @@ static int pwEntry(int i, int pos, int n, uint32_t& lp){
   (void)pos;   // 11er: no "N OF M" line
   char shown[favilla::RK_SITE_MAX + 1]; pwOldBase(L.site, shown, sizeof shown);
 
+  const int codeSlot = code ? favilla::rk_pw_totp_slot(L.slot) : -1;
   auto draw = [&](float hold, float upHold){
+    if(hold == 0 && upHold == 0) pressArmSlots(L.slot, codeSlot);   // U375: one press for this login and its code
     // 11ec: header, count, the site and account, the corner answers; nothing else.
     // The header names what ENTER types (SIGN IN, or USERNAME / PASSWORD on a
     // two-page sign-in). 11er: UP is SHOW (a tap the code, a 1 s hold the
@@ -2843,7 +2847,7 @@ static constexpr int TOTP_AUTO = 3;
 // the page says so, and UP and DOWN (link, delete) do nothing here.
 static void totpShow(const favilla::RkTotp& t, uint32_t& lp, bool fresh){
   if(!totpTimeKnown()){ if(fresh) pkPageMsg("ADD A CODE", "Saved.", "Not shown yet: open the Favilla app on your iPhone so the KEY gets the time."); else pkPageMsg("CODES", "The KEY does not know the time.", "Open the Favilla app on your paired iPhone: the KEY takes the time when it connects."); pwWaitBack(lp); return; }
-  int autoLeft = TOTP_AUTO;
+  int autoLeft = g0_press_present() ? 0 : TOTP_AUTO;   // U375: every code is a press, so none comes by itself
   for(;;){
     pkPage("CODES", "Working", "Computing the code", "in the signer chip.", nullptr);
     const uint64_t now = (uint64_t)time(nullptr);
@@ -2857,10 +2861,11 @@ static void totpShow(const favilla::RkTotp& t, uint32_t& lp, bool fresh){
     const int linkedPw = favilla::rk_totp_linked_pw(t.slot);   // 11v
     const uint64_t slot0 = (uint64_t)time(nullptr) / period;   // the period this code is for
     clearButtonPending();
+    if(!fresh) pressArmSlots(t.slot, -1);   // U375: ENTER for a new code is that code's press
     for(;;){
       pumpInputs(); btn3.poll(); btn4.poll(); pkSerialTick(); pkTripwire();
       if(tickSleepGesture() || pkMenuLeave(lp) || btn4.isPressed()){ mbedtls_platform_zeroize(c, sizeof c); return; }
-      if(btn2.isPressed() && !(fresh && autoLeft > 0)){ again = true; autoLeft = TOTP_AUTO; break; }   // fresh: a stray ENTER does not spend a record open
+      if(btn2.isPressed() && !(fresh && autoLeft > 0)){ again = true; autoLeft = g0_press_present() ? 0 : TOTP_AUTO; break; }   // fresh: a stray ENTER does not spend a record open
       if(btn1.isPressed() && !fresh){ del = true; break; }
       if(btn3.isPressed() && !fresh){ link = true; break; }
       // 11y: the period ended: the next code by itself, while the automatic refreshes last
@@ -3030,6 +3035,7 @@ static void runCodesPage(uint32_t& lp){
     uiTrackLabel(sel == 0 ? "ENTER TO ADD ONE" : "ENTER TO SHOW", 120, 196, C_EB_BRASS);
     uiTrackLabel("BACK TO LEAVE", 120, 216, C_EB_GREY);
     dispPush();
+    pressArmSlots(sel > 0 ? T[sel - 1].slot : -1, -1);   // U375: ENTER TO SHOW is the press for the code under it
     int act = 0;
     clearButtonPending();
     while(!act){
@@ -4133,7 +4139,7 @@ static void pwCodeAfterFill(int idx, uint32_t& lp){
   { const int n = favilla::rk_totp_rows(T, favilla::RK_MAX); for(int j = 0; j < n; j++) if(T[j].slot == ts){ t = T[j]; have = true; break; } }
   mbedtls_platform_zeroize(T, sizeof(favilla::RkTotp) * favilla::RK_MAX); free(T);
   if(!have) return;
-  const uint32_t t0 = millis(); int rolls = 0;
+  const uint32_t t0 = millis(); int rolls = g0_press_present() ? 1 : 0;   // U375: the login's press covered one code
   for(;;){
     const uint64_t now = (uint64_t)time(nullptr);
     uint32_t code = 0; uint8_t dg = 0, per = 30;

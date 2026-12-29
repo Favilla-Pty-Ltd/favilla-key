@@ -69,6 +69,7 @@
 #include "freertos/task.h"
 #include "freertos/semphr.h"
 #include "pk_records.h"                // 2 Nov 2026: RkAcct (passwordless passkey records)
+#include "g0_signer.h"   // U375: g0_press_*
 
 bool favillaRandom(uint8_t* out, size_t n);   // main.cpp (11as): SE051 TRNG + ESP32 RNG, fails closed
 namespace fido {
@@ -465,9 +466,16 @@ static int pkrOurs(const uint8_t rpIdHash[32], const uint8_t* id) {
   uint8_t h[32], der[80]; size_t dn = 0; pkrProbeHash(h);
   int r = g_be.pkrSign(rpIdHash, id, h, der, &dn);
   memset(der, 0, sizeof(der));
-  return r == 0 ? 1 : r == 0xE4 ? 0 : -1;
+  return r == 0 || r == G0_RES_PRESS_PK ? 1 : r == 0xE4 ? 0 : -1;   // U375: ours, and it signed nothing
 }
 // rk (2 Nov 2026): the account the site gave, for the record.
+// U375, no touch no signature. A silent check (User Present flag clear) must say "this is mine" and carry a
+// signature field; the platform does not read it, and this signer gives none without a press, so it gets
+// bytes that are a well-formed signature by nobody.
+static void noSignature(uint8_t der[80], size_t* derN) {
+  uint8_t r[64]; esp_fill_random(r, 64); r[0] = (uint8_t)((r[0] & 0x7F) | 0x01); r[32] = (uint8_t)((r[32] & 0x7F) | 0x01);
+  der[0] = 0x30; der[1] = 68; der[2] = 0x02; der[3] = 32; memcpy(der + 4, r, 32); der[36] = 0x02; der[37] = 32; memcpy(der + 38, r + 32, 32); *derN = 70;
+}
 struct RkUser { bool rk; const uint8_t* id; size_t idN; const uint8_t* name; size_t nameN; const uint8_t* disp; size_t dispN; };
 static void doMakeRestorable(uint32_t cid, const uint8_t* cdh, const uint8_t* rpId, size_t rpIdN, const uint8_t rpIdHash[32],
                              const uint8_t* const* excl, const size_t* exclN, int nExcl, bool optUv, const RkUser& ru) {
@@ -488,7 +496,8 @@ static void doMakeRestorable(uint32_t cid, const uint8_t* cdh, const uint8_t* rp
     Serial.println("[FIDO] restorable warning accepted for this wallet");
   }
   bool uv = false;
-  { uint8_t u = askUser(cid, "Register with", rpId, rpIdN, optUv || ru.rk, &uv); if (u) { sendStatus(cid, u); return; } }   // rk: always UV (Vault spec D3, section 5)
+  if (g0_press_present()) g0_press_arm1(G0_PR_PKNEW, rpIdHash);   // U375: the signer feels the press for this site itself
+  { uint8_t u = askUser(cid, "Register with", rpId, rpIdN, optUv || ru.rk, &uv); if (u) { g0_press_cancel(); sendStatus(cid, u); return; } }   // rk: always UV (Vault spec D3, section 5)
   WinBatch wb;   // room, register, attestation sign and record save: one window
   if (ru.rk) {   // room for the record? Checked AFTER the press (review 2 Nov 2026: before it, any page could spend record opens with no press)
     keepalive(cid, KA_PROCESSING);
@@ -502,6 +511,7 @@ static void doMakeRestorable(uint32_t cid, const uint8_t* cdh, const uint8_t* rp
   }
   keepalive(cid, KA_PROCESSING);
   uint8_t id[PKR_ID], pub[65]; uint32_t t0 = millis();
+  if (g0_press_present()) g0_press_wait(300);
   int r = g_be.pkrRegister(rpIdHash, id, pub);
   if (r != 0 || pub[0] != 0x04) { sendStatus(cid, ST_OTHER); Serial.printf("[FIDO] restorable register failed: %02X\n", r); return; }
   // authData = rpIdHash | flags UP+BE+BS+AT | signCount 0 | AAGUID | 34 | id | COSE EC2 key
@@ -550,7 +560,8 @@ static void doAssertRestorable(uint32_t cid, const uint8_t* cdh, const uint8_t* 
   // (bench 7 Nov 2026: the G0 takes 1.74 s, all of it before the prompt in 9f).
   // Not when the press must be the PIN (UV asked and the window has run out):
   // that prompt is a different screen, shown after the signing as before.
-  const bool early = optUp && (!wantUv || (g_be.uvFresh && g_be.uvFresh()));
+  const bool touch = g0_press_present();   // U375: the signer signs after the press, never before it
+  const bool early = optUp && !touch && (!wantUv || (g_be.uvFresh && g_be.uvFresh()));
   if (early) upBegin(cid, "Sign in to", rpId, rpIdN);
   WinBatch wb;   // the candidates share one window
   for (int i = 0; i < nc && i < 4 && which < 0; i++) {
@@ -560,7 +571,7 @@ static void doAssertRestorable(uint32_t cid, const uint8_t* cdh, const uint8_t* 
       g_presignLeft--;
     }
     int r = g_be.pkrSign(rpIdHash, allow[cand[i]], h, der, &derN);
-    if (r == 0) which = cand[i];
+    if (r == 0 || (touch && r == G0_RES_PRESS_PK)) which = cand[i];   // U375: ours for this site, nothing signed yet
     else if (r != 0xE4) { if (early) upWithdraw(cid); sendStatus(cid, ST_OTHER); Serial.printf("[FIDO] restorable assertion failed: %02X\n", r); return; }
   }
   wb.end();   // before the press
@@ -576,11 +587,18 @@ static void doAssertRestorable(uint32_t cid, const uint8_t* cdh, const uint8_t* 
         if (g_be.uvFresh()) uv = true;
         else { u = waitUp(cid, "PIN for", rpId, rpIdN, 2); if (!u) uv = true; }
       }
-    } else u = askUser(cid, "Sign in to", rpId, rpIdN, wantUv, &uv);
+    } else { if (touch) g0_press_arm1(G0_PR_PKSIGN, h); u = askUser(cid, "Sign in to", rpId, rpIdN, wantUv, &uv); }
+    if (touch && !u && !(wantUv && !uv)) {   // pressed: now it signs
+      keepalive(cid, KA_PROCESSING); const uint32_t ts = millis(); g0_press_wait(300);
+      const int r = g_be.pkrSign(rpIdHash, allow[which], h, der, &derN);
+      if (r != 0) { memset(der, 0, sizeof(der)); sendStatus(cid, ST_OTHER); Serial.printf("[FIDO] restorable assertion failed after the press: %02X\n", r); return; }
+      signMs = millis() - ts;
+    }
+    if (touch && u) g0_press_cancel();
     if (u || (wantUv && !uv)) { memset(der, 0, sizeof(der)); sendStatus(cid, u ? u : ST_OPERATION_DENIED); return; }
     if (g_presignLeft < PRESIGN_PER_LIFE) g_presignLeft++;   // an approved sign-in gives its pre-press sign back
   }
-  else g_silentLeft--;
+  else { g_silentLeft--; if (touch) noSignature(der, &derN); }
   size_t o_ = 0; uint8_t* o = g_resp;
   o[o_++] = ST_OK; o[o_++] = 0xA3;
   o[o_++] = 0x01; o[o_++] = 0xA2; o_ += cbPutText(o + o_, "id"); o_ += cbPutBytes(o + o_, allow[which], PKR_ID); o_ += cbPutText(o + o_, "type"); o_ += cbPutText(o + o_, "public-key");
@@ -638,6 +656,7 @@ static void doAssertDiscoverable(uint32_t cid, const uint8_t* cdh, const uint8_t
     uint8_t der[80]; size_t derN = 0;
     keepalive(cid, KA_PROCESSING);
     int r = g_be.pkrSign(rpIdHash, acc[0].id34, h, der, &derN);
+    if (r == G0_RES_PRESS_PK) { noSignature(der, &derN); r = 0; }
     if (r != 0) { memset(acc, 0, PICK_MAX * sizeof(favilla::RkAcct)); memset(der, 0, sizeof(der)); sendStatus(cid, ST_NO_CREDENTIALS); Serial.printf("[FIDO] silent check with no username: sign failed %02X\n", r); return; }
     wb.end();
     g_silentLeft--;
@@ -661,6 +680,10 @@ static void doAssertDiscoverable(uint32_t cid, const uint8_t* cdh, const uint8_t
     memcpy(g_pick.sub[i], b, lb);  g_pick.sub[i][lb] = 0;
   }
   auto wipe = [&]() { memset(acc, 0, PICK_MAX * sizeof(favilla::RkAcct)); memset((void*)&g_pick, 0, sizeof(g_pick)); };
+  if (g0_press_present()) {   // U375: what will be signed does not depend on the account picked, so it is named before the press
+    uint8_t ad0[37], h0[32]; memcpy(ad0, rpIdHash, 32); ad0[32] = (uint8_t)(0x01 | (g_be.uvFresh ? 0x04 : 0x00) | 0x18); ad0[33] = 0; ad0[34] = 0; ad0[35] = 0; ad0[36] = 0;
+    sha256(ad0, 37, cdh, 32, h0); g0_press_arm1(G0_PR_PKSIGN, h0);
+  }
   uint8_t u = waitUp(cid, "Sign in to", rpId, rpIdN, 3);
   if (u) { wipe(); sendStatus(cid, u); return; }
   int sel = g_pick.sel;
@@ -674,6 +697,7 @@ static void doAssertDiscoverable(uint32_t cid, const uint8_t* cdh, const uint8_t
   uint8_t ad[37]; memcpy(ad, rpIdHash, 32); ad[32] = (uint8_t)(0x01 | (uv ? 0x04 : 0x00) | 0x18); ad[33] = 0; ad[34] = 0; ad[35] = 0; ad[36] = 0;   // UP (+UV) + BE + BS, signCount 0
   uint8_t h[32]; sha256(ad, 37, cdh, 32, h);
   uint8_t der[80]; size_t derN = 0;
+  if (g0_press_present()) g0_press_wait(300);
   int r = g_be.pkrSign(rpIdHash, acc[sel].id34, h, der, &derN);
   if (r != 0) { wipe(); memset(der, 0, sizeof(der)); sendStatus(cid, ST_OTHER); Serial.printf("[FIDO] no-username sign-in: sign failed %02X\n", r); return; }
   const favilla::RkAcct& a = acc[sel];

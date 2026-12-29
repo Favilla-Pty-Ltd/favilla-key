@@ -25,6 +25,7 @@
 #include "secp256k1_recovery.h"
 #include "secp256k1_preallocated.h"
 #include "sha256.h"
+#include "press_stub.h"
 #include "antiexfil.h"
 #include "btc.h"
 void secp256k1_default_illegal_callback_fn(const char *m, void *d){(void)d;(void)m;abort();}

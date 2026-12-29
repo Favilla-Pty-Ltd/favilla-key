@@ -11,6 +11,7 @@
 #include "esp_partition.h"
 #include "esp_random.h"
 #include "mbedtls/platform_util.h"
+#include "mbedtls/sha256.h"
 #include "mbedtls/gcm.h"
 #include "mbedtls/md.h"
 #include "mbedtls/md.h"
@@ -326,6 +327,7 @@ const char* rk_err_name(int e) {
     case RK_E_NVS: return "could not write the record";
     case RK_E_FORMAT: return "record does not parse";
     case RK_E_EXISTS: return "already on the KEY (kept)";
+    case RK_E_PRESS: return "ENTER was not pressed for it";
     default: return "unknown";
   }
 }
@@ -526,6 +528,8 @@ int rk_count_all() {
   return countLocked();
 }
 
+static uint8_t s_pressKind = 0, s_pressItem[32];
+bool rk_press_item(uint8_t* kind, uint8_t item[32]) { if (!s_pressKind) return false; *kind = s_pressKind; memcpy(item, s_pressItem, 32); s_pressKind = 0; return true; }
 // One G0 VAULT call; maps its result to an RK_E_* code.
 static int vault(uint8_t op, const uint8_t* in, size_t n, uint8_t* out, size_t* on) {
   uint8_t res = 0xFF, left = 0xFF;
@@ -535,6 +539,11 @@ static int vault(uint8_t op, const uint8_t* in, size_t n, uint8_t* out, size_t* 
   if (res == 0 && (op == G0_VAULT_TAG || op == G0_VAULT_SEAL) && s_tagLeft > 0) s_tagLeft--;   // 25 Nov 2026: rk_tag_left
   if (res == 0xE8) s_tagLeft = 0;   // the G0 says the TAGs are spent
   if (res == 0) return RK_OK;
+  if (res == G0_RES_PRESS_VAULT && n >= 32) {   // U375: the signer felt no press for this
+    s_pressKind = op == G0_VAULT_FOLDER ? G0_PR_FOLDER : G0_PR_OPEN;
+    if (op == G0_VAULT_FOLDER) mbedtls_sha256(in, n, s_pressItem, 0); else memcpy(s_pressItem, in + n - 32, 32);   // a record's MAC
+    return RK_E_PRESS;
+  }
   if (res == 0xE7 || res == 0xE8) return RK_E_BUDGET;   // 2b: E8 = this sitting's TAG budget (C+)
   return RK_E_G0;
 }
@@ -1934,6 +1943,17 @@ int rk_totp_find(const char* site, size_t n, int* slots, int max) {
     mbedtls_platform_zeroize(&L, sizeof L);
   }
   return k;
+}
+bool rk_press_item_slot(int slot, uint8_t item[32]) {   // the last 32 bytes of the sealed record: its MAC
+  if (!rk_ready() || slot < 0 || slot >= RK_MAX) return false;
+  std::lock_guard<std::mutex> g(s_mx);
+  loadLocked();
+  if (!R || !R->idx[slot].used) return false;
+  Preferences p; char k[5]; key(slot, k); size_t n = 0;
+  if (p.begin(RK_NS, true, RK_PART)) { n = p.isKey(k) ? p.getBytesLength(k) : 0; if (n >= 64 && n <= sizeof R->blob) n = p.getBytes(k, R->blob, n); else n = 0; p.end(); }
+  if (n) memcpy(item, R->blob + n - 32, 32);
+  mbedtls_platform_zeroize(R->blob, sizeof R->blob);
+  return n != 0;
 }
 int rk_totp_code(int slot, uint64_t t, uint32_t* code, uint8_t* digits, uint8_t* period) {
   if (!rk_ready() || !g0_v17_present()) return RK_E_NOVAULT;

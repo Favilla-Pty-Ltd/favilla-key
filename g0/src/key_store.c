@@ -293,6 +293,32 @@ int ks_lim_store(uint8_t lim) {
     uint8_t got = 0xFE;
     return ks_lim_load(&got) && got == lim;
 }
+#ifdef FAV_PRESS
+static int nfree_ok(const uint8_t *e) { return memcmp(e, "NFRE", 4) == 0 && e[4] <= 1 && (uint8_t)(e[4] ^ e[5]) == 0xFF && e[6] == 0x5A && e[7] == 0x5A; }
+int ks_nfree_load(void) {
+    int on = 0;
+    if (!ks_present()) return 0;
+    for (uint32_t i = 0; i < LIM_SLOTS; i++) {
+        const uint8_t *e = page + OFF_LIM + i * 8u;
+        if (lim_erased(e)) return on;
+        if (nfree_ok(e)) on = e[4]; else if (!lim_entry_ok(e)) on = 0;   /* a torn entry: ask every time */
+    }
+    return 0;                                      /* full: a change back could not be kept */
+}
+int ks_nfree_store(uint8_t on) {
+    if (!ks_present() || on > 1) return 0;
+    if (ks_nfree_load() == on) return 1;
+    uint8_t ent[8] = { 'N','F','R','E', on, (uint8_t)~on, 0x5A, 0x5A };
+    uint32_t slot = LIM_SLOTS;
+    for (uint32_t i = 0; i < LIM_SLOTS; i++) if (lim_erased(page + OFF_LIM + i * 8u)) { slot = i; break; }
+    if (slot == LIM_SLOTS) return 0;
+    uint64_t dw; memcpy(&dw, ent, 8);
+    if (HAL_FLASH_Unlock() != HAL_OK) return 0;
+    const int ok = HAL_FLASH_Program(FLASH_TYPEPROGRAM_DOUBLEWORD, KS_PAGE_ADDR + OFF_LIM + slot * 8u, dw) == HAL_OK;
+    HAL_FLASH_Lock();
+    return ok && ks_nfree_load() == on;
+}
+#endif
 
 /* ---- PIN mods (13 Dec 2026): marker, references, try log (key_store.h) ---- */
 static int dw_erased(const uint8_t *e) { for (int i = 0; i < 8; i++) if (e[i] != 0xFF) return 0; return 1; }

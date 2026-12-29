@@ -51,6 +51,6 @@ assert "g_pk_scratch_own = 0" in wa, "WIPEALL must drop scratch ownership"
 open("/tmp/extracted_pk.inc","w").write(grab("static void pin_mac(", "/* PINKEY. SIG_OUT") + grab("static int inner1_crypt(", "/* Diagnostic for SESSIONTEST"))
 print("PASS  wiring: commit_write, PK_IN single-use, NOSTR-only door + autocommit, wipe order, dispatch, no register id clash, state reset on SETKEYS/WIPEALL")
 PY
-gcc -O1 -Wall -Wno-unused-function -Iinclude -Ilib/g0crypto -Ilib/scp03 -Ilib/tinyaes -Ilib/p256m -Isrc -Iparked -Itests -I/tmp -I$MBT/include \
+gcc -DFAV_PRESS -O1 -Wall -Wno-unused-function -Iinclude -Ilib/g0crypto -Ilib/scp03 -Ilib/tinyaes -Ilib/p256m -Isrc -Iparked -Itests -I/tmp -I$MBT/include \
   tests/host_pk.c src/p256_det.c lib/p256m/p256-m.c lib/g0crypto/sha256.c lib/tinyaes/aes.c $MBT/library/libmbedcrypto.a -o /tmp/g0_pk
 /tmp/g0_pk

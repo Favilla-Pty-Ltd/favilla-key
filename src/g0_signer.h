@@ -671,6 +671,35 @@ void g0_upd_commit_abort();    // RESET: the signer stops waiting (code 0xE8)
 bool g0_upd_restart();         // the signer resets; its bootloader installs at that start
 
 // -----------------------------------------------------------------------------
+// No touch, no signature (29 Dec 2026, U375 signer v34, g0/src/press_glue.inc).
+// The signer feels ENTER itself. The ESP32 names what is about to be released
+// (arm), the owner presses, and the signer then lets exactly those items go,
+// once each. On a G0 g0_press_present() is false and none of this runs.
+// A signing call that finds its item not approved asks the owner through the
+// hook (key/press.inc: a page saying what it is) and tries once more, so no path
+// can sign without a press and none is left stuck.
+// -----------------------------------------------------------------------------
+enum G0PressKind : uint8_t { G0_PR_BTC = 1, G0_PR_MSG, G0_PR_NOSTR, G0_PR_PKSIGN, G0_PR_PKNEW, G0_PR_OPEN, G0_PR_FOLDER, G0_PR_MODE };
+struct G0PressItem { uint8_t kind; uint8_t item[32]; };
+constexpr int      G0_PRESS_MAX        = 8;
+constexpr uint8_t  G0_REG_PRESS_IN     = 0x2F;   // W, exactly 514 bytes: op || len (2 BE) || data
+constexpr uint8_t  G0_CMD_PRESS        = 0x2F;
+constexpr uint8_t  G0_RES_PRESS_PK     = 0xED;   // PKSIGN: this KEY's passkey, and no press approved it
+constexpr uint8_t  G0_RES_PRESS_VAULT  = 0xF0;   // VAULT: no press approved this record, code or folder answer
+bool g0_press_present();                         // SELFTEST byte 27 bit 2
+bool g0_press_arm(const G0PressItem* it, int n); // replaces whatever was armed or approved
+bool g0_press_arm1(uint8_t kind, const uint8_t item[32]);
+int  g0_press_state();                           // 0 nothing, 1 waiting for the press, 2 pressed, -1 no answer
+bool g0_press_wait(uint32_t ms);                 // the ESP32 saw the press: give the signer a moment to have seen it too
+void g0_press_cancel();
+bool g0_press_free();                            // Nostr signs without a press (Auto or Selective)
+int  g0_press_set_free(bool on);                 // 0 done, 0xE2 not approved (arm G0_PR_MODE first), else an error
+void g0_press_mode_item(uint8_t item[32]);
+bool g0_press_relay_signin(const uint8_t* canon, size_t n);   // a kind 22242 event, checked by the signer: needs no press
+void g0_set_press_ask_hook(bool (*fn)(const G0PressItem* it, int n));   // shows the page; true = the signer has the press
+bool g0_press_ask(const G0PressItem* it, int n);
+
+// -----------------------------------------------------------------------------
 // Emberwill driver (28 Oct 2026). 11cd: its own switch, FAVILLA_EMBERWILL, on
 // in release and bench builds (Emberwill ships as BETA). See the end of
 // g0_signer.cpp and the G0's src/ember_glue.inc for the register map.
