@@ -350,8 +350,8 @@ void drainButtonsAfterTransition(unsigned long stableMs = 80,
 // the sleep chord) opens the attestation flow BEFORE the PIN is typed: scan the
 // verify page's challenge, the SE signs it, the reply QR is shown. The point is
 // to prove the device is genuine before trusting it with a PIN.
-// Wired into: the NOSTR unlock/PIN-setup screen (ST_PIN_ENTRY) and the three
-// BTC PIN loops. It signs nothing of the user's: the attestation key is the
+// Wired into: the NOSTR unlock/PIN-setup screen (ST_PIN_ENTRY), the three BTC
+// PIN loops and the VAULT unlock (11je). It signs nothing of the user's: the attestation key is the
 // device identity, challenges are domain-separated, and no PIN or seed is read.
 bool runAttestFlow();   // attest_flow.inc (included far below). true = the reply was shown
 // Call once per pass of a PIN-entry loop BEFORE the normal button handling.

@@ -33,9 +33,10 @@ namespace favilla {
 // Bridge the header's extern se_attest_* (global) to the favilla:: definitions.
 // favilla_attest.h declares them extern in the global namespace; provide global
 // thunks so attest_build_answer()'s calls resolve to the one SE implementation.
-bool se_attest_exists()                                   { return favilla::se_attest_exists(); }
-bool se_attest_pubkey(uint8_t pk33[33])                   { return favilla::se_attest_pubkey(pk33); }
-bool se_attest_sign(const uint8_t h[32], uint8_t s[64])   { return favilla::se_attest_sign(h, s); }
+// 11je: under the bus lock. On the VAULT PIN screen other tasks (Bluetooth, USB) are up.
+bool se_attest_exists()                                   { I2C_LOCK(); const bool r = favilla::se_attest_exists();     I2C_UNLOCK(); return r; }
+bool se_attest_pubkey(uint8_t pk33[33])                   { I2C_LOCK(); const bool r = favilla::se_attest_pubkey(pk33);  I2C_UNLOCK(); return r; }
+bool se_attest_sign(const uint8_t h[32], uint8_t s[64])   { I2C_LOCK(); const bool r = favilla::se_attest_sign(h, s);    I2C_UNLOCK(); return r; }
 
 // Show a short-lived status line centered on screen (matches the app's simple
 // full-screen message style, e.g. dispError at main.cpp:4539).
@@ -57,7 +58,7 @@ bool attestHandleScanned(const char* scanned){
   AttestChallenge ch;
   String raw=String(scanned); raw.trim();
   if(!attest_parse_challenge(raw, ch)) return false;   // not ours
-  if(!favilla::se_attest_exists()){
+  if(!se_attest_exists()){
     attestMsg("Not provisioned", "No attestation key", C_RED);
     delay(1600); return true;
   }
@@ -84,7 +85,7 @@ bool attestHandleScanned(const char* scanned){
 // PIN screen) have just asked "Is it genuine?", so the first page says what to get.
 bool runAttestFlow(){
   // ── 0. precondition: key must exist ─────────────────────────────────────
-  if(!favilla::se_attest_exists()){
+  if(!se_attest_exists()){
     attestMsg("Not provisioned", "No attestation key", C_RED);
     delay(1600);
     return false;
@@ -154,9 +155,15 @@ bool runAttestFlow(){
   delay(400);
   pwrBoost();          // grab+decode+preview MUST run at 240MHz
   camHoldWake();       // 11bj: the scan's own hold (10q/11b); cameraStop() releases it
+#ifdef FAVILLA_BLE_KBD
+  // 11je: Bluetooth still starting (the VAULT PIN screen comes up before it is done) would
+  // break up the camera's block half way through; once it is up, cameraStart() sees to it.
+  for(uint32_t t0 = millis(); g_btLife && blek::starting() && millis() - t0 < 5000; ){ esp_task_wdt_reset(); delay(20); }
+#endif
   g_airgapLivePreview=true;
+  const auto backTo = nextState;
   cameraStart(); qrFound=false;
-  if(!cameraRunning){ g_airgapLivePreview=false; return false; }  // error screen already shown
+  if(!cameraRunning){ g_airgapLivePreview=false; nextState = backTo; return false; }  // error screen already shown; it sends the KEY to the menu, and this may be a locked KEY
   // stale-frame flush (matches restore/scan)
   for(int _f=0; _f<4; _f++){ camera_fb_t* _sf=esp_camera_fb_get(); if(_sf) esp_camera_fb_return(_sf); vTaskDelay(pdMS_TO_TICKS(25)); }
   qrResultBuf[0]=0; qrDiagReset(); qrDumpReset();

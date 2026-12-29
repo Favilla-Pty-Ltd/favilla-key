@@ -20,7 +20,7 @@ PRESS = [("key/press.inc", ["pressAsk"])]
 # First setup's two questions and the start of the genuine check (test_setup.h has what is around them).
 SETUP = [("passphrase.h", ["=static const uint8_t PP_ICON_NEWWALLET_A4[", "=static const uint8_t PP_ICON_RESTORE_A4[", "ppIconNewWallet32", "ppIconRestore32", "ppCard32"]),
          ("key/restore.inc", ["obIconCheck", "obIconArrow", "obTwoCards", "obGenuine", "obNewOrRestore", "obFinishPage"]),
-         ("key/brand.inc", ["holdBarBegin", "holdBarDrawn", "holdBarTick", "verifyHoldIcon", "pinVerifyChord"])]
+         ("key/brand.inc", ["holdBarBegin", "holdBarDrawn", "holdBarTick", "verifyFade", "verifyHoldIcon", "pinVerifyChord"])]
 # The NOSTR page and Settings (test_nostr.h has what is around them). "=" is a table or a struct, copied to its closing };
 NOSTR = [("key/menus.inc", ["menuPick", "nostrApps", "runNostrMenu", "networkChangeMode", "runNetworkMenu", "runScreenMenu", "runSoundMenu", "runSleepMenu",
                             "=struct AdvRow", "=static const AdvRow kAdvRows[]", "drawRcmMark", "regTracked", "regDraw", "runAdvancedMenu", "runDeviceMenu", "runSecurityMenu", "runSettingsMenu"])]

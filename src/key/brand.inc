@@ -192,8 +192,11 @@ static void holdBarLog(HoldBar& h, const char* what, const char* how){
 // ENTER + BACK held on a PIN screen (buttons.inc says what for). 11jd: the page comes up
 // as soon as both are down and the bar fills, as on every other hold; it used to show
 // nothing until the buttons were let go. Let go early and the PIN screen comes back.
-#define VERIFY_SHOW_MS 150
+// 11je: it fades in and out as the doors do (blHandoffFadeOut: 0.15 s down, and the next
+// page pushed comes up by itself), instead of cutting.
+#define VERIFY_SHOW_MS 100
 #define VERIFY_HOLD_MS 850
+static void verifyFade(){ for(int i = 0; g_blFadeOutBusy && i < 60; i++) delay(5); blHandoffFadeOut(); }   // never two ramps at once
 static void blitA4(const uint8_t* a4, int w, int h, int rowBytes, int cx, int cy, uint16_t fg, uint16_t bg);
 static void verifyHoldIcon(float p){
   spr.fillRect(100, 104, 40, 40, C_BG);
@@ -206,6 +209,8 @@ static bool pinVerifyChord(){
   if(!t0) t0 = millis();
   if(millis() - t0 < VERIFY_SHOW_MS) return false;  // deliberate, not a fumbled double press
   t0 = 0;
+  verifyFade();
+  if(btn2.stable != LOW || btn4.stable != LOW){ clearButtonPending(); return true; }   // let go in the fade: the PIN comes back up
   spr.fillSprite(C_BG);
   uiTrackLabel("VERIFY DEVICE", 120, 14, C_EB_BRASS);
   fEndHard(); spr.loadFont(FONT_Archivo_Bold_28_full); spr.setTextColor(C_EB_INK);
@@ -225,10 +230,12 @@ static bool pinVerifyChord(){
   if(full){
     verifyHoldIcon(1.0f); dispPushRegion(100, 104, 40, 40);
     LOG_BOOT("[PIN] verify-device chord -> attestation flow\n");
+    verifyFade();
     runAttestFlow();
   }
-  clearButtonPending();
   drainButtonsAfterTransition();
+  verifyFade();
+  clearButtonPending();
   return true;                                      // the caller draws its PIN screen again
 }
 static void uiBrandLabel(const char* s, int cx, int y, uint16_t col){

@@ -101,8 +101,9 @@ int main(int argc, char** argv){
   run("", []{ obFinishPage("ALL SET", "KEY ready", "Set up, backed up and checked.", nullptr, "ENTER TO START"); }); save("setup-ready");
 
   puts("ENTER and BACK held on a PIN screen");
-  g_script.clear(); g_polls = 0; CHECK(!holdBoth(100) && g_opened.empty(), "a fumble shows nothing");
-  g_polls = 0; CHECK(holdBoth(600) && g_opened.empty() && has("VERIFY") && has("Is it genuine?") && has("KEEP"), "let go early: the page was up, no check"); save("verify-hold");
+  g_script.clear(); g_polls = 0; CHECK(!holdBoth(70) && g_opened.empty() && s_fades == 0, "a fumble shows nothing");
+  g_polls = 0; CHECK(holdBoth(180) && g_opened.empty() && !has("KEEP") && s_fades == 1, "let go in the fade: straight back to the PIN");
+  g_polls = 0; CHECK(holdBoth(600) && g_opened.empty() && has("VERIFY") && has("Is it genuine?") && has("KEEP"), "let go early: the page was up, no check"); CHECK(s_fades == 2, "faded in and back out"); save("verify-hold");
   g_polls = 0; CHECK(holdBoth(3000) && g_opened == "check;", "a full hold opens the check"); save("verify-hold-full");
 
   puts("Every other page");

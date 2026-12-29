@@ -4634,12 +4634,14 @@ static bool pkPinPad(char out[9], bool canCancel){
     pumpInputs(); btn3.poll(); btn4.poll();
     if(tickSleepGesture()) return false;
     pkSerialTick(); pkTripwire();
+    if(!canCancel && pinVerifyChord()){ autoAt = 0; draw(); continue; }   // 11je: ENTER + BACK held, as on the other two PIN screens
+    const bool wait = !canCancel && pinChordDefer();
     if(pinAutoDue(autoAt)) armed = true;   // 11gv (#96): the queued ENTER below submits
     if(btn3.isPressed()){ if(!armed && !autoAt){ pin[digit] = ((pin[digit]-'0'+1)%10)+'0'; draw(); } }
     else if(btn1.isPressed()){ if(!armed && !autoAt){ pin[digit] = ((pin[digit]-'0'+9)%10)+'0'; draw(); } }
-    else if(btn4.isPressed()){ if(autoAt){ autoAt = 0; draw(); } else if(armed){ armed = false; digit = PIN_NEW_LEN-1; draw(); } else if(digit > 0){ digit--; draw(); }
+    else if(!wait && btn4.isPressed()){ if(autoAt){ autoAt = 0; draw(); } else if(armed){ armed = false; digit = PIN_NEW_LEN-1; draw(); } else if(digit > 0){ digit--; draw(); }
       else if(canCancel){ mbedtls_platform_zeroize(pin, sizeof pin); return false; } }   // 4 Nov 2026: BACK on the first digit cancels (Delete all)
-    else if(btn2.isPressed()){
+    else if(!wait && btn2.isPressed()){
       if(autoAt){ autoAt = 0; armed = true; }   // 11gv: a second ENTER in the wait submits at once (the old habit)
       if(!armed){ if(++digit == PIN_NEW_LEN){ digit = PIN_NEW_LEN-1; autoAt = pinAutoStart(); } draw(); }
       else { memcpy(out, pin, PIN_NEW_LEN); out[PIN_NEW_LEN] = 0; mbedtls_platform_zeroize(pin, sizeof pin); return true; }
