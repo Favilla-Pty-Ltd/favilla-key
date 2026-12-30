@@ -39,6 +39,12 @@ void scanShowNpub(const char* npub){
   }
 }
 
+static bool ncRelayOurs(const char* url){
+  if(!url || strncmp(url, "wss://", 6)) return false;
+  String h = String(url + 6); while(h.endsWith("/")) h.remove(h.length() - 1);
+  for(int i = 0; i < relayEnabledCount(); i++){ const char* r = relayEnabledAt(i); if(r && h.equalsIgnoreCase(r)) return true; }
+  return false;
+}
 bool parseNostrConnect(const char* uri){
   String u=String(uri);
   if(!u.startsWith("nostrconnect://")) return false;
@@ -47,7 +53,8 @@ bool parseNostrConnect(const char* uri){
   if(pubkey.length()!=64) return false;
   pubkey.toCharArray(ncSession.clientPubkey,65);
   String query=u.substring(qmark+1);
-  ncSession.relay1[0]=ncSession.relay2[0]=ncSession.relay3[0]=ncSession.secret[0]=0;
+  ncSession.relay1[0]=ncSession.relay2[0]=ncSession.relay3[0]=ncSession.secret[0]=ncSession.name[0]=0;
+  ncSession.active=ncSession.allowed=false;
   int relayCount=0;
   while(query.length()>0){
     int amp=query.indexOf('&');
@@ -57,6 +64,10 @@ bool parseNostrConnect(const char* uri){
     String key=param.substring(0,eq);
     String val=urlDecode(param.substring(eq+1));
     if(key=="secret") val.toCharArray(ncSession.secret,sizeof(ncSession.secret));
+    else if(key=="name"){   // 11jh: cleaned as BUNKER_MINT's name is
+      uint8_t b[1 + chan::MINT_NAME_MAX]; const size_t l = val.length() > chan::MINT_NAME_MAX ? chan::MINT_NAME_MAX : val.length();
+      b[0] = (uint8_t)l; memcpy(b + 1, val.c_str(), l); chan::parseMintName(b, 1 + l, ncSession.name);
+    }
     else if(key=="relay"){
       if(relayCount==0) val.toCharArray(ncSession.relay1,sizeof(ncSession.relay1));
       else if(relayCount==1) val.toCharArray(ncSession.relay2,sizeof(ncSession.relay2));
@@ -64,7 +75,15 @@ bool parseNostrConnect(const char* uri){
       relayCount++;
     }
   }
-  ncSession.active=true;
+  // 11jh: the KEY holds one relay at a time. Of the relays the app listens on, use one the
+  // KEY has too, so the app still reaches it after a reconnect.
+  { const char* rs[3] = { ncSession.relay1, ncSession.relay2, ncSession.relay3 };
+    for(int i = 0; i < 3; i++) if(ncRelayOurs(rs[i])){ if(i){ char t[128]; strlcpy(t, rs[i], sizeof t); strlcpy(ncSession.relay1, t, sizeof ncSession.relay1); } break; } }
+  if(relayCount==0 || !ncSession.secret[0]) return false;   // nothing to answer on, or nothing to prove it with
+  for(char* q = ncSession.secret; *q; q++) if((uint8_t)*q < 0x21 || (uint8_t)*q > 0x7E) return false;
+  uint8_t c32[32]; if(!fromHex(ncSession.clientPubkey, c32, 32)) return false;
+  char ph[65]; toHex(c32, 32, ph); memcpy(ncSession.clientPubkey, ph, 65);   // lower case, as the apps' own events have it
+  if(!ncSession.name[0]) snprintf(ncSession.name, sizeof ncSession.name, "app-%.6s", ncSession.clientPubkey);
   return true;
 }
 // All callers pass char[128] buffers. Sources are ≤127-char relay strings
@@ -103,32 +122,16 @@ void subscribeOnConnect(WebSocketsClient& ws,const char* subId){
     LOG_WS("[WS] Subscribed since=%ld\n",since);
   }
 }
-void sendConnectRequest(){
-  if(!wallet.exists||!wallet.unlocked||!wsInitialised||!ncSession.active) return;
-  char ourHex[65]; toHex(wallet.pub,32,ourHex);
-  String plain=String("{\"id\":\"1\",\"method\":\"connect\",\"params\":[\"")
-    +ourHex+"\",\""+ncSession.secret+"\"]}";
-  uint8_t their[32]; if(!fromHex(ncSession.clientPubkey,their,32)) return;
-  uint8_t nonce[32]; if(!favillaRandom(nonce,32)) return;
-  // ECDH runs on the isolated signer; scalar never enters this processor.
-  String enc=nip_encrypt(nullptr,their,plain.c_str(),nonce);
-  if(!enc.length()){ LOG_NIP46("[NIP46]\n Encrypt failed in sendConnectRequest"); return; }
-  LOG_NIP46("[NIP46] Sending connect request to %s\n", ncSession.clientPubkey);
-  time_t now; time(&now); long ts=(long)now;
-  String tags_json=String("[[\"p\",\"")+ncSession.clientPubkey+"\"]]";
-  String canonical=String("[0,\"")+ourHex+"\","+ts+",24133,"+tags_json+",\""+enc+"\"]";
-  uint8_t id_bytes[32];
-  mbedtls_sha256_context sctx; mbedtls_sha256_init(&sctx);
-  mbedtls_sha256_starts(&sctx,0);
-  mbedtls_sha256_update(&sctx,(const uint8_t*)canonical.c_str(),canonical.length());
-  mbedtls_sha256_finish(&sctx,id_bytes); mbedtls_sha256_free(&sctx);
-  uint8_t sig[64]; if(!favilla::se_schnorr_sign(id_bytes,sig)) { return; }
-  char id_hex[65],sig_hex[129];
-  toHex(id_bytes,32,id_hex); toHex(sig,64,sig_hex);
-  String pub=String("{\"id\":\"")+id_hex+"\",\"pubkey\":\""+ourHex+"\",\"created_at\":"+ts
-    +",\"kind\":24133,\"tags\":"+tags_json+",\"content\":\""+enc+"\",\"sig\":\""+sig_hex+"\"}";
-  webSocket.sendTXT(("[\"EVENT\","+pub+"]").c_str());
-  if(ws2Initialised) webSocket2.sendTXT(("[\"EVENT\","+pub+"]").c_str());
+// 11jh: the relay the request named is up: the owner's yes becomes the pairing and the
+// answer. Once: a reconnect to the same relay sends nothing again.
+static void ncAnswer(){
+  if(!ncSession.allowed || !wallet.exists || !wallet.unlocked || !wsInitialised) return;
+  ncSession.allowed = false;
+  if(bpAcceptApp(ncSession.clientPubkey, ncSession.name, ncSession.secret, nullptr)){
+    strlcpy(bunkerClientPubkey, ncSession.clientPubkey, sizeof bunkerClientPubkey);
+    bunkerConnected = true;
+  }
+  mbedtls_platform_zeroize(ncSession.secret, sizeof ncSession.secret);
 }
 
 void wsEvent(WStype_t type,uint8_t* payload,size_t length){
@@ -138,8 +141,7 @@ void wsEvent(WStype_t type,uint8_t* payload,size_t length){
       _relayReconnectFails=0; _relayConnectedAt=millis();  // healthy — reset failover counter
       LOG_WS("[WS] Connected to relay 1. ncSession.active=%d\n", ncSession.active);
       if(ncSession.active){
-        LOG_WS("[WS] Sending connect request...\n");
-        sendConnectRequest();
+        ncAnswer();
       } else {
         publishBootstrapEvents();  // only publish bootstrap on normal connection, not bunker
       }

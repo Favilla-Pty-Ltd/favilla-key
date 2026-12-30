@@ -2247,7 +2247,12 @@ void runStateMachine(){
         if(strncmp(p,"nostrconnect://",15)==0){
           if(!allowNostr){ dispError("Not a Bitcoin QR"); errorPause(); nextState=ST_MENU; break; }
           if(!wallet.exists||!wallet.unlocked){dispError("Unlock keys first");errorPause();nextState=ST_MENU;break;}
+          if(g_nostrBtLife){   // 11jh: no relay here; the phone has them
+            dispFailureFor("Use the app", "Scan it with Favilla"); nextState=ST_MENU; break; }
           if(parseNostrConnect(p)){
+            const int yes = newAppAsk(ncSession.name);   // 11jh: the owner's word first, as from the phone
+            if(yes != 1){ mbedtls_platform_zeroize(ncSession.secret, sizeof ncSession.secret); nextState=ST_MENU; dispMenu(); break; }
+            ncSession.active = ncSession.allowed = true;
             LOG_NIP46("[NIP46] Parsed nostrconnect OK\n");
             LOG_NIP46("[NIP46] clientPubkey: %s\n", ncSession.clientPubkey);
             LOG_NIP46("[NIP46] relay1: %s\n", ncSession.relay1);
@@ -2255,7 +2260,7 @@ void runStateMachine(){
                       secretFp(ncSession.secret), (int)strlen(ncSession.secret));
             spr.fillSprite(C_BG);uiNoHeader();   // 16 Dec 2026: the words say it
             fSet(F_HEAD); spr.setTextColor(C_EB_INK);
-            fDrawCentre("Connecting to Coracle", 120, 108); fEnd();
+            fDrawCentre("Connecting", 120, 108); fEnd();
             dispPush();
             // Fully reinitialise WebSocket to session relay
             webSocket.disconnect();
@@ -2274,7 +2279,8 @@ void runStateMachine(){
               webSocket.enableHeartbeat(20000,15000,3);  // see note at the setup call site
               wsStarted=true;
             }
-            nextState=bunkerActive?ST_MENU:ST_WAITING_CORACLE; bunkerConnected=false; memset(bunkerClientPubkey,0,65);
+            bunkerActive = true;   // 11jh: the app's requests are answered from now on
+            nextState=ST_BUNKER_STATUS; bunkerConnected=false; memset(bunkerClientPubkey,0,65); dispBunkerStatus();
           } else{
             LOG_NIP46("[NIP46] parseNostrConnect FAILED for: %s\n", p);
             dispError("Bad nostrconnect URI");errorPause();nextState=ST_MENU;

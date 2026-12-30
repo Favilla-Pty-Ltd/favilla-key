@@ -184,7 +184,7 @@ void dispApproval(){
 // 11jg (30 Dec 2026, #182, the owner's ruling): the phone asks to let one more of its
 // apps sign (NIP-55). One press of ENTER lets it in; BACK or 60 s does not. The name is
 // the phone's word for the app. Returns 1 allowed, 0 declined (or the KEY locked), -1 nobody answered.
-static int newAppAsk(const char* name){
+int newAppAsk(const char* name){
   if(dimActive) idleDimWake();
   fEnd(); spr.fillSprite(C_BG);
   uiTrackLabel("NEW APP", 120, 14, C_EB_BRASS);

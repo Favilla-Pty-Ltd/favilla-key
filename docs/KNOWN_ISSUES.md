@@ -1,6 +1,6 @@
 # Known issues and accepted gaps
 
-Checked against the code on 30 December 2026 (drop 11jg).
+Checked against the code on 30 December 2026 (drop 11jh).
 
 For developers and auditors. Each entry says what the gap is, why it is there,
 how it is bounded, and what would close it. Drop names (11an etc.) are the

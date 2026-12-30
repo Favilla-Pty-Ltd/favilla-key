@@ -9,6 +9,10 @@ void dispPairConfirmPct(float pct);
 
 void dispSasConfirm(const char* code);
 void sasConfirmTick();
+int bunkerMintAsk(const char* label, char secret[33]);   // 11jh: the page's link over Bluetooth: 0 asking, 1 made, 2 declined, 3 timed out, 4 busy, 5 full, 6 no name
+int newAppAsk(const char* name);
+bool bpAcceptApp(const char* client, const char* label, const char* secret, uint8_t bunkerPub[32]);
+static bool ncRelayOurs(const char* url); void connectActiveRelay();
 void newAppTick();                          // 11jg (#182): the phone asks to let one more app sign; the question on the KEY
 void runFeedbackMenu();
 void runKeyClickMenu();

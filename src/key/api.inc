@@ -1526,6 +1526,21 @@ void handleApiBunkerMint(){
   char lbl[BP_LABEL_MAX] = {0};
   if(label){ strncpy(lbl, label, BP_LABEL_MAX - 1); for(char* q = lbl; *q; q++) if((uint8_t)*q < 0x20) *q = ' '; }
   char secret[33];
+#if defined(FAVILLA_BLE_KBD) && defined(FAVILLA_PK_RESTORABLE)
+  // 11jh (30 Dec 2026, the owner's ruling): over Bluetooth the KEY is beside the phone, so
+  // a new app needs ENTER on it. Over Wi-Fi it may be a bunker left at home: no press. The
+  // page asks again every second until the answer; the link is made by the press.
+  if(g_nostrBtLife){
+    const int st = bunkerMintAsk(lbl[0] ? lbl : "app", secret);
+    if(st != 1){
+      fsec::apiSend(200, st == 0 ? "{\"asking\":true,\"error\":\"Press ENTER on the KEY, then tap Create again\"}"
+                       : st == 2 ? "{\"error\":\"Declined on the KEY\"}" : st == 3 ? "{\"error\":\"Nobody pressed ENTER on the KEY\"}"
+                       : st == 5 ? "{\"error\":\"16 apps are connected. Remove one first.\"}"
+                       : st == 6 ? "{\"error\":\"Give the app a name with letters or numbers\"}" : "{\"error\":\"The KEY is busy. Try again in a moment.\"}");
+      return;
+    }
+  } else
+#endif
   if(bpMintToken(BP_ROLE_SLAVE, lbl[0] ? lbl : "app", secret) < 0){
     fsec::apiSend(503,"{\"error\":\"No free pairing slot or entropy unavailable\"}"); return;
   }

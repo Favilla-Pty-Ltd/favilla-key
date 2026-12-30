@@ -642,21 +642,69 @@ static void folderResultRequest(int ci, const chan::Req& r){
 // says so on the KEY: ENTER, once an app. g_mintOn: 0 nothing, 1 asked, 2 on the screen,
 // 3 the link held for the app.
 static volatile uint8_t g_mintOn = 0; static uint8_t g_mintState = chan::FOLD_NONE;
+static constexpr int MINT_PAGE = -2;   // asked by the client page (/api/bunker/mint), not by an app install
+static uint8_t g_mintClient[32]; static char g_mintSecret[chan::ACCEPT_SECRET_MAX + 1]; static bool g_mintAccept = false;   // 11jh: BUNKER_ACCEPT
 static int g_mintCi = -1; static uint32_t g_mintAt = 0, g_mintNoAt = 0;
 static char g_mintName[chan::MINT_NAME_MAX + 1]; static uint8_t g_mintLink[64];   // [bunker key 32][secret 32]
-static void mintWipeLocked(uint8_t st){ g_mintOn = 0; g_mintState = st; mbedtls_platform_zeroize(g_mintLink, sizeof g_mintLink); }
+static void mintWipeLocked(uint8_t st){ g_mintOn = 0; g_mintState = st; mbedtls_platform_zeroize(g_mintLink, sizeof g_mintLink); mbedtls_platform_zeroize(g_mintSecret, sizeof g_mintSecret); }
 static void mintForget(){ lock(); if(g_mintOn != 2) mintWipeLocked(chan::FOLD_NONE); unlock(); }   // on lock; a question on the screen ends on its own
+static bool mintRoom(const char* client){
+  for(int i = 0; i < BP_ALLOW_MAX; i++) if(!bpClients[i].pubHex[0] || (client && !strcmp(bpClients[i].pubHex, client))) return true;
+  return false;
+}
+// client and secret null: a link. Returns S_OK or S_BUSY.
+static uint8_t mintStart(int ci, const char* nm, const uint8_t* client, const char* secret){
+  lock();
+  const bool busy = g_mintOn == 1 || g_mintOn == 2 || (g_mintNoAt && millis() - g_mintNoAt < 15000UL);   // a declined phone cannot keep the question up
+  if(!busy){
+    mintWipeLocked(chan::FOLD_ASKING); strlcpy(g_mintName, nm, sizeof g_mintName);
+    g_mintAccept = client != nullptr; if(client){ memcpy(g_mintClient, client, 32); strlcpy(g_mintSecret, secret, sizeof g_mintSecret); }
+    g_mintCi = ci; g_mintAt = millis(); g_mintNoAt = 0; g_mintOn = 1;
+  }
+  unlock();
+  LOG_BOOT("[APP] the phone asks to let \"%s\" sign%s%s\n", nm, client ? " (its own request)" : "", busy ? ": BUSY" : "");
+  return busy ? chan::S_BUSY : chan::S_OK;
+}
 static void mintRequest(int ci, const chan::Req& r){
   char nm[chan::MINT_NAME_MAX + 1];
   if(!chan::parseMintName(r.body, r.bodyLen, nm)){ pwAck(ci, r.ctr, chan::S_BAD_REQUEST); return; }
-  bool room = false; for(int i = 0; i < BP_ALLOW_MAX; i++) if(!bpClients[i].pubHex[0]) room = true;
-  if(!room){ pwAck(ci, r.ctr, chan::S_FULL); LOG_BOOT("[APP] new app refused: %d are paired already\n", BP_ALLOW_MAX); return; }
+  if(!mintRoom(nullptr)){ pwAck(ci, r.ctr, chan::S_FULL); LOG_BOOT("[APP] new app refused: %d are paired already\n", BP_ALLOW_MAX); return; }
+  pwAck(ci, r.ctr, mintStart(ci, nm, nullptr, nullptr));
+}
+static void acceptRequest(int ci, const chan::Req& r){   // 11jh
+  uint8_t b[chan::ACCEPT_MAX], k[chan::KEYLEN], client[32]; char nm[chan::MINT_NAME_MAX + 1], sec[chan::ACCEPT_SECRET_MAX + 1], h[65];
+  if(r.bodyLen < 1 || r.bodyLen > sizeof b){ pwAck(ci, r.ctr, chan::S_BAD_REQUEST); return; }
+  lock(); const bool known = ci >= 0 && ci < chan::MAX_CLIENTS && g_key.cl[ci].used; if(known) memcpy(k, g_key.cl[ci].k, sizeof k); unlock();
+  memcpy(b, r.body, r.bodyLen);
+  bool ok = known && chan::encBody(chanc_hmac, k, chan::C_BUNKER_ACCEPT, r.id, r.ctr, b, r.bodyLen) && chan::parseAccept(b, r.bodyLen, nm, client, sec);
+  mbedtls_platform_zeroize(k, sizeof k); mbedtls_platform_zeroize(b, sizeof b);
+  uint8_t st = chan::S_BAD_REQUEST;
+  if(ok){
+    toHex(client, 32, h);
+    if(bpClientIsMaster(h)) st = chan::S_BAD_REQUEST;
+    else if(!mintRoom(h)) st = chan::S_FULL;
+    else st = mintStart(ci, nm, client, sec);
+  }
+  mbedtls_platform_zeroize(sec, sizeof sec);
+  pwAck(ci, r.ctr, st);
+}
+// The page's link (/api/bunker/mint, same task). It asks again each second under the same name.
+static int mintPage(const char* label, char secret[33]){
+  uint8_t b[1 + chan::MINT_NAME_MAX]; size_t l = strnlen(label, chan::MINT_NAME_MAX); b[0] = (uint8_t)l; memcpy(b + 1, label, l);
+  char nm[chan::MINT_NAME_MAX + 1];
+  if(!chan::parseMintName(b, 1 + l, nm)) return 6;
+  int out = -1;
   lock();
-  const bool busy = g_mintOn == 1 || g_mintOn == 2 || (g_mintNoAt && millis() - g_mintNoAt < 15000UL);   // a declined phone cannot keep the question up
-  if(!busy){ mintWipeLocked(chan::FOLD_ASKING); memcpy(g_mintName, nm, sizeof nm); g_mintCi = ci; g_mintAt = millis(); g_mintNoAt = 0; g_mintOn = 1; }
+  if(g_mintOn == 1 && millis() - g_mintAt > 90000UL){ mintWipeLocked(chan::FOLD_TIMEOUT); g_mintNoAt = millis() | 1; }
+  if(g_mintCi == MINT_PAGE && !strcmp(nm, g_mintName)){
+    if(g_mintOn == 1 || g_mintOn == 2) out = 0;
+    else if(g_mintOn == 3 && millis() - g_mintAt <= 60000UL){ memcpy(secret, g_mintLink + 32, 32); secret[32] = 0; out = 1; mintWipeLocked(chan::FOLD_NONE); }
+    else if((g_mintState == chan::FOLD_REFUSED || g_mintState == chan::FOLD_TIMEOUT) && millis() - g_mintNoAt < 5000UL){ out = g_mintState == chan::FOLD_REFUSED ? 2 : 3; mintWipeLocked(chan::FOLD_NONE); }
+  }
   unlock();
-  pwAck(ci, r.ctr, busy ? chan::S_BUSY : chan::S_OK);
-  LOG_BOOT("[APP] the phone asks to let \"%s\" sign%s\n", nm, busy ? ": BUSY" : "");
+  if(out >= 0) return out;
+  if(!mintRoom(nullptr)) return 5;
+  return mintStart(MINT_PAGE, nm, nullptr, nullptr) == chan::S_OK ? 0 : 4;
 }
 static void mintResultRequest(int ci, const chan::Req& r){
   if(r.bodyLen != 0){ pwAck(ci, r.ctr, chan::S_BAD_REQUEST); return; }
@@ -668,7 +716,7 @@ static void mintResultRequest(int ci, const chan::Req& r){
   else {
     b[0] = g_mintState;
     if(g_mintState == chan::FOLD_ASKING){ b[1] = g_mintOn == 2; bl = 2; }
-    else if(g_mintState == chan::FOLD_DONE){ memcpy(b + 1, g_mintLink, 64); bl = 65; }
+    else if(g_mintState == chan::FOLD_DONE){ bl = g_mintAccept ? 33 : 65; memcpy(b + 1, g_mintLink, bl - 1); }
     if(g_mintState != chan::FOLD_ASKING) mintWipeLocked(chan::FOLD_NONE);                   // given once
   }
   unlock();
@@ -684,13 +732,15 @@ static void bunkerRevokeRequest(int ci, const chan::Req& r){
   LOG_BOOT("[APP] the phone removes app %.12s: %s\n", h, ok ? "done" : "not paired");
 }
 // The main loop's side (newAppTick, below the namespace).
-static bool mintTake(char nm[chan::MINT_NAME_MAX + 1]){
+struct MintAsk { char name[chan::MINT_NAME_MAX + 1]; bool accept; uint8_t client[32]; char secret[chan::ACCEPT_SECRET_MAX + 1]; };
+static bool mintTake(MintAsk* m){
   if(g_mintOn == 0 || g_mintOn == 2) return false;
   bool take = false;
   lock();
   if(g_mintOn == 3 && (millis() - g_mintAt > 60000UL || !wallet.unlocked || !blek::s_conn)) mintWipeLocked(chan::FOLD_NONE);
   else if(g_mintOn == 1 && !wallet.unlocked) mintWipeLocked(chan::FOLD_REFUSED);
-  else if(g_mintOn == 1 && millis() - g_mintAt <= 90000UL){ memcpy(nm, g_mintName, sizeof g_mintName); g_mintOn = 2; take = true; }
+  else if(g_mintOn == 1 && millis() - g_mintAt <= 90000UL){ memcpy(m->name, g_mintName, sizeof g_mintName); m->accept = g_mintAccept;
+    memcpy(m->client, g_mintClient, 32); memcpy(m->secret, g_mintSecret, sizeof g_mintSecret); g_mintOn = 2; take = true; }
   unlock();
   return take;
 }
@@ -1219,7 +1269,7 @@ static void onMsg(const uint8_t* m, size_t n){
      cmd != chan::C_LIST_STATE && cmd != chan::C_FIND && cmd != chan::C_LIST_ANSWER &&
      cmd != chan::C_DUP_COUNT && cmd != chan::C_DUP_TIDY && cmd != chan::C_DUP_GROUPS && cmd != chan::C_PW_ALSO && cmd != chan::C_PW_MERGE &&
      cmd != chan::C_FOLDER_OPEN && cmd != chan::C_FOLDER_RESULT &&
-     cmd != chan::C_BUNKER_MINT && cmd != chan::C_BUNKER_MINT_RESULT && cmd != chan::C_BUNKER_REVOKE){ g_key.sendErr(cmd, chan::S_BAD_REQUEST); unlock(); return; }
+     cmd != chan::C_BUNKER_MINT && cmd != chan::C_BUNKER_MINT_RESULT && cmd != chan::C_BUNKER_REVOKE && cmd != chan::C_BUNKER_ACCEPT){ g_key.sendErr(cmd, chan::S_BAD_REQUEST); unlock(); return; }
   chan::Req r; const int ci = verify(m, n, &r);
   unlock();
   if(ci < 0){ LOG_BOOT("[APP] request 0x%02X refused (not paired, bad mac or replay)\n", cmd); return; }
@@ -1232,7 +1282,7 @@ static void onMsg(const uint8_t* m, size_t n){
   // the apps show as "backup is in VAULT mode".
   const bool vaultCmd = cmd == chan::C_VAULT_INFO || cmd == chan::C_VAULT_GET || cmd == chan::C_VAULT_DONE || cmd == chan::C_VAULT_PUT;
   const bool nostrCmd = cmd == chan::C_API || cmd == chan::C_NIP46 || cmd == chan::C_NIP46_POLL || cmd == chan::C_BUNKER_INFO || cmd == chan::C_NUDGE_SET || cmd == chan::C_CIPHER_DAY ||   // 11bt: CIPHER_DAY
-                        cmd == chan::C_BUNKER_MINT || cmd == chan::C_BUNKER_MINT_RESULT || cmd == chan::C_BUNKER_REVOKE;   // 11jg (#182)
+                        cmd == chan::C_BUNKER_MINT || cmd == chan::C_BUNKER_MINT_RESULT || cmd == chan::C_BUNKER_REVOKE || cmd == chan::C_BUNKER_ACCEPT;   // 11jg (#182)
   if(nostrCmd ? !g_nostrBtLife : (g_nostrBtLife && cmd != chan::C_TIME && cmd != chan::C_HEALTH && cmd != chan::C_ASSESS && cmd != chan::C_ASSESS_ONE)){ err(ci, r.ctr, chan::S_NOT_HERE); LOG_BOOT("[APP] request 0x%02X refused: not in this life\n", cmd); return; }
   if(cmd == chan::C_HEALTH){ healthRequest(ci, r); return; }   // 11s: both lives, the PIN of the life in
   if(cmd == chan::C_PW_SAVE){ pwSaveRequest(ci, r); return; }          // 11ax: VAULT mode only (the PASSKEY life)
@@ -1288,9 +1338,9 @@ static void onMsg(const uint8_t* m, size_t n){
     if(!g_pkPinHeld){ err(ci, r.ctr, chan::S_LOCKED); LOG_BOOT("[APP] request 0x%02X refused: the VAULT PIN is not entered\n", cmd); return; }
     vaultRequest(ci, cmd, r); return;
   }
-  if(cmd == chan::C_BUNKER_MINT || cmd == chan::C_BUNKER_MINT_RESULT || cmd == chan::C_BUNKER_REVOKE){   // 11jg (#182)
+  if(cmd == chan::C_BUNKER_MINT || cmd == chan::C_BUNKER_MINT_RESULT || cmd == chan::C_BUNKER_REVOKE || cmd == chan::C_BUNKER_ACCEPT){   // 11jg (#182)
     if(!wallet.unlocked){ err(ci, r.ctr, chan::S_LOCKED); return; }
-    if(cmd == chan::C_BUNKER_MINT) mintRequest(ci, r); else if(cmd == chan::C_BUNKER_MINT_RESULT) mintResultRequest(ci, r); else bunkerRevokeRequest(ci, r);
+    if(cmd == chan::C_BUNKER_MINT) mintRequest(ci, r); else if(cmd == chan::C_BUNKER_ACCEPT) acceptRequest(ci, r); else if(cmd == chan::C_BUNKER_MINT_RESULT) mintResultRequest(ci, r); else bunkerRevokeRequest(ci, r);
     return;
   }
   if(cmd == chan::C_NIP46 || cmd == chan::C_NIP46_POLL || cmd == chan::C_BUNKER_INFO){
@@ -1638,8 +1688,8 @@ void newAppTick(){
   if(!wallet.unlocked){ if(ag::g_mintOn) ag::mintForget(); return; }   // locked: the question and any link go
   if(!g_nostrBtLife || pendingApproval || cameraRunning || g_vaultOverlay || g_rcApprove.active ||
      fsec::g_sasState == fsec::SAS_WAITING || (currentState != ST_MENU && currentState != ST_BUNKER_STATUS)) return;
-  char nm[chan::MINT_NAME_MAX + 1];
-  if(!ag::mintTake(nm)) return;
+  ag::MintAsk m; if(!ag::mintTake(&m)) return;
+  const char* nm = m.name;
   buzzerSignRequest();
   const int ans = newAppAsk(nm);
   uint8_t link[64]; bool made = false;
@@ -1648,7 +1698,8 @@ void newAppTick(){
     { BgSpin _s(C_EB_BRASS);
       pwrHoldAtLeast(1500);
       char secret[33], h[65];
-      if(bpMintToken(BP_ROLE_SLAVE, nm, secret) >= 0){
+      if(m.accept){ toHex(m.client, 32, h); memset(link, 0, sizeof link); made = bpAcceptApp(h, nm, m.secret, link); }   // 11jh: the answer is in the outbox now
+      else if(bpMintToken(BP_ROLE_SLAVE, nm, secret) >= 0){
         g_btbBkAware = true;   // an app that knows this command listens for bunker keys, as BUNKER_INFO's flag says
         bkSignerHexFor(String(secret), h);
         made = fromHex(h, link, 32); memcpy(link + 32, secret, 32);
@@ -1656,10 +1707,11 @@ void newAppTick(){
       mbedtls_platform_zeroize(secret, sizeof secret); }
   }
   ag::mintDone(ans, made ? link : nullptr);
-  mbedtls_platform_zeroize(link, sizeof link);
+  mbedtls_platform_zeroize(link, sizeof link); mbedtls_platform_zeroize(&m.secret, sizeof m.secret);
   if(ans == 1 && !made) dispFailureFor("Not allowed", "Try again.");
   else if(ans == 1){ dispSuccessFor("Allowed", "Finish on your phone", C_GREEN); LOG_NIP46("[BPAIR] \"%s\" allowed on the KEY, asked for by the phone\n", nm); }
   else LOG_BOOT("[APP] new app \"%s\": %s\n", nm, ans < 0 ? "nobody answered in 60 s" : "declined on the KEY");
   drainButtonsAfterTransition();
   if(wallet.unlocked){ if(currentState == ST_BUNKER_STATUS) dispBunkerStatus(); else { nextState = ST_MENU; dispMenu(); } }
 }
+int bunkerMintAsk(const char* label, char secret[33]){ return ag::mintPage(label, secret); }

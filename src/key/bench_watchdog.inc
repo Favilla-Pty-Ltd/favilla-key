@@ -641,6 +641,8 @@ void handleSerialInput(){
         if(!wallet.exists||!wallet.unlocked){accumulated="";serialBuf="";continue;}
         if(parseNostrConnect(serialBuf.c_str())){
           accumulated="";
+          if(newAppAsk(ncSession.name) != 1){ mbedtls_platform_zeroize(ncSession.secret, sizeof ncSession.secret); serialBuf=""; nextState=ST_MENU; dispMenu(); continue; }   // 11jh
+          ncSession.active = ncSession.allowed = true; bunkerActive = true;
           webSocket.disconnect();wsInitialised=false;
           webSocket2.disconnect();ws2Initialised=false;delay(200);
           nextState=ST_WAITING_CORACLE;

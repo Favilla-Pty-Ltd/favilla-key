@@ -250,6 +250,7 @@ the KEY now answers `0xBF [0x3A][0x06 busy]` whenever an answer cannot go.
 | `0x5C` BUNKER_MINT (11jg) | `[n][name]`, n 1 to 23 | `0xB1 [status]`; see "One more app on the phone" below |
 | `0x5D` BUNKER_MINT_RESULT (11jg) | none | `0xC8` **enc** `[state]` (+ `[shown]` while asking, + `[bunker key 32][secret 32]` when done) |
 | `0x5E` BUNKER_REVOKE (11jg) | `[client pubkey 32]` | `0xB1 [status]` |
+| `0x5F` BUNKER_ACCEPT (11jh) | **enc** `[n][name][client pubkey 32][s][secret]`, n 1 to 23, s 1 to 64 | `0xB1 [status]`; see "Sign in with Favilla" below |
 | `0x50` CIPHER_DAY (11bt) | the text `favillakey.io/api/cipher/day` answered, 1 to 199 bytes | `0xB1` `[status][height u32 LE]`, see "CIPHER's daily block" below |
 
 - `0xB1 [status]`: `0x00` on the KEY's screen; `0x05` locked, `0x06` busy,
@@ -1391,8 +1392,46 @@ has no relay connection in this life.
 `0x03` when no such app is paired. Apps only, never the
 phone's own client. No press: it only takes access away.
 
-`POST /api/bunker/mint`, the Nostr client page's own way to make a link, stays
-as it was: no press on the KEY.
+**The page's own link** (`POST /api/bunker/mint`, 11jh). Over Bluetooth it asks for
+ENTER too, with the same page on the KEY. Until the press it answers
+`{"asking":true,"error":...}` and the page posts again each second with the same
+label. Declined, timed out, busy and full answer `{"error":...}`. Over Wi-Fi it
+asks for no press: the KEY may be a remote signer left at home.
+
+### Sign in with Favilla (11jh, 30 Dec 2026)
+
+Another app shows a `nostrconnect://` request (NIP-46), as a link that opens the
+Favilla app or as a QR code. What an app developer does is in
+`docs/SIGN_IN_WITH_FAVILLA.md`. The Favilla app takes from the request the client
+pubkey, the relays, the secret, the name and the callback, asks the owner ALLOW,
+and hands it to the KEY. NOSTR Bluetooth life, PIN in, paired app.
+
+**`0x5F` BUNKER_ACCEPT**, encrypted (`chan::encBody`, the command byte in the
+keystream, as PW_ALSO): `[n][name][client pubkey 32][s][secret]`. The name follows
+BUNKER_MINT's rules; the secret is 1 to 64 printable ASCII characters with no
+space, as the request had it (percent-decoded). `0xB1 [status]` as BUNKER_MINT;
+the same page on the KEY, the same 60 s, the same wait after a decline.
+- An app already paired under that client pubkey can be accepted again: it gets a
+  new bunker key and the old one is deleted.
+
+**`0x5D` BUNKER_MINT_RESULT** collects it. `0x01` is followed by `[bunker key 32]`
+only (33 bytes in all). The other states are BUNKER_MINT's.
+
+**The answer to the other app** is made by the KEY and waits for the next `0x3C`
+poll: a kind 24133 event from the new bunker key to the client, whose result is
+the secret. Publish it on **the relays the request named** (they may not be the
+KEY's), then open the callback. Keep it for a minute: an app that was asleep
+opens the same request again, and gets the same event again with no new question.
+
+**Afterwards** listen for that client on the request's relays as well as the
+KEY's, for as long as it is paired, and publish its replies there. The KEY answers
+the app's first `switch_relays` with its own relay list; an app that follows it
+then needs only those.
+
+The KEY reads the same request with its own camera over Wi-Fi (Scan): the same
+question, then the answer on the request's relay. The KEY holds one relay at a
+time, so a request that names one of the KEY's own relays is the one that keeps
+working. Before 11jh the KEY answered a scanned request in a form apps refuse.
 
 ### The sealed folder (11ic, 3 Dec 2026, issue #111, G0 v28)
 

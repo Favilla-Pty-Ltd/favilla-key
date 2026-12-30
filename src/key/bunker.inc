@@ -354,6 +354,44 @@ void sendNip46Response(const char* req_id,const char* result,const char* to_hex,
   nip46SendBuilt(relay_msg,id_hex,g_nip46ReqStartMs);
 }
 
+// ── nostrconnect:// accepted (11jh, 30 Dec 2026) ────────────────────────────
+// The other app made the request: its client pubkey and a secret only it knows. The owner
+// said yes on the KEY (newAppAsk). The app is paired as any other (its own bunker key, the
+// Apps list), and the answer is a RESPONSE whose result is that secret, as NIP-46 has it.
+// The KEY used to send a connect request instead, which apps refuse. Main loop only.
+static void bkBindAtConnect(const char* secret, const char* client);
+static uint32_t g_ncReturnAt = 0;
+static char g_ncSwitch[65] = "";   // the app just accepted: its first switch_relays is told the KEY's relays
+bool bpAcceptApp(const char* client, const char* label, const char* secret, uint8_t bunkerPub[32]){
+  if(!wallet.unlocked || !client || strlen(client) != 64 || !secret || !secret[0] || bpClientIsMaster(client)) return false;
+  uint8_t c32[32]; if(!fromHex(client, c32, 32)) return false;
+  char tok[33], h[65], id[33]; uint8_t r[16];
+  if(!favillaRandom(r, 16)) return false;
+  toHex(r, 16, id);
+  const int t = bpMintToken(BP_ROLE_SLAVE, label, tok);   // a link nobody sees: it carries the new bunker key to this app
+  if(t < 0) return false;
+  if(g_nostrBtLife) g_btbBkAware = true;
+  bkSignerHexFor(String(tok), h);
+  bool ok = bpClientAdd(client, BP_ROLE_SLAVE, label) >= 0;
+  if(ok){
+    const int k = bkFindTok(tok);
+    if(k >= 0) bkBind(k, client); else bkDropOwner(client, "accepted without a bunker key");
+  }
+  bpTokens[t].consumed = 1; mbedtls_platform_zeroize(bpTokens[t].secretHex, sizeof bpTokens[t].secretHex); bpSaveTokens();
+  if(ok){
+    JsonDocument d; d.set(secret); String res; serializeJson(d, res);
+    String msg, ev;
+    ok = nip46BuildResponse(id, res.c_str(), client, nullptr, false, false, msg, ev);
+    if(ok) nip46SendBuilt(msg, ev, millis()); else bpRevokeSlaveByPubkey(client);   // no answer can be made for that key: no pairing
+  } else bkDropTok(tok, "no room for the app");
+  mbedtls_platform_zeroize(tok, sizeof tok);
+  if(!ok){ LOG_NIP46("[NIP46] nostrconnect: %.12s not accepted\n", client); return false; }
+  strlcpy(g_ncSwitch, client, sizeof g_ncSwitch);
+  if(bunkerPub) fromHex(h, bunkerPub, 32);
+  LOG_NIP46("[NIP46] nostrconnect: \"%s\" (%.12s) accepted, answer sent\n", label, client);
+  return true;
+}
+
 // ── NIP-46 encrypt/decrypt worker (20 Oct 2026) ─────────────────────────────
 // Every request used to run to completion inside webSocket.loop() on the main
 // loop: ~1.5 s of G0 work per DM during which no button was read and no frame
@@ -458,6 +496,11 @@ void nip46ReplyPump(){
     g_bkResub = false;
     if(wsInitialised) subscribeOnConnect(webSocket, "signer");
     if(ws2Initialised && !g_cipherShareLink) subscribeOnConnect(webSocket2, "signer2");
+  }
+  if(g_ncReturnAt && (int32_t)(millis() - g_ncReturnAt) >= 0){   // 11jh: the app was told the KEY's relays
+    g_ncReturnAt = 0;
+    const bool ours = ncRelayOurs(ncSession.relay1); ncSession.active = false;
+    if(!ours && bunkerActive){ webSocket.disconnect(); wsInitialised = false; signerEoseReceived = false; activeRelayIdx = 0; _relayReconnectFails = 0; connectActiveRelay(); }
   }
   if(!g_nip46Worker) return;
   Nip46Reply* r;
@@ -1094,6 +1137,18 @@ void processNip46Request(const char* payload){
     // Per NIP-46 spec: return null when nothing has changed. Returning
     // the same list every time would make the client re-subscribe and
     // trigger more healthcheck activity, defeating the throttle.
+    // 11jh: once, for an app that came in by nostrconnect://, the KEY's own relays:
+    // the relays its request named are the app's, not where the KEY stays.
+    if(g_ncSwitch[0] && !strcmp(g_ncSwitch, pendingFrom)){
+      g_ncSwitch[0] = 0;
+      JsonDocument d; JsonArray a = d.to<JsonArray>();
+      int n = relayEnabledCount(); if(n > 4) n = 4;
+      for(int i = 0; i < n; i++){ const char* rh = relayEnabledAt(i); if(rh && rh[0]) a.add(String("wss://") + rh); }
+      if(a.size() == 0) a.add("wss://relay.favillakey.io");
+      String out; serializeJson(d, out);
+      sendNip46Response(pendingId, out.c_str(), pendingFrom);
+      if(!g_nostrBtLife && ncSession.active) g_ncReturnAt = millis() + 4000;   // then the KEY goes back to its own
+    } else
     sendNip46Response(pendingId,"null",pendingFrom);
   } else if(strcmp(method,"ping")==0){
     sendNip46Response(pendingId,"\"pong\"",pendingFrom);

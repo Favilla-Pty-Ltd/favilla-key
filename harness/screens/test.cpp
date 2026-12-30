@@ -247,5 +247,15 @@ int main(int argc, char** argv){
     CHECK(p("Amethyst") && !strcmp(o, "Amethyst"), "a plain name"); CHECK(p("  A \n\t b ") && !strcmp(o, "A b"), "spaces folded, no line breaks");
     CHECK(p("Caf\xC3\xA9") && !strcmp(o, "Caf?"), "a letter the font lacks"); CHECK(!p("\xF0\x9F\x94\x91") && !o[0], "nothing readable"); CHECK(!p("") && !p("   ") && !p("..."), "empty");
     CHECK(p("12345678901234567890123") && strlen(o) == 23, "23 fit"); CHECK(!p("123456789012345678901234"), "24 do not"); CHECK(!p("abc", 2) && !p("abc", 4), "the length has to be right"); }
+  puts("Another app's own request (BUNKER_ACCEPT): the body");
+  { char nm[24], sec[65]; uint8_t c[32], key[32]; for (int i = 0; i < 32; i++) key[i] = (uint8_t)(i * 7 + 1);
+    auto mk = [&](const std::string& n, const std::string& s){ std::string b(1, (char)n.size()); b += n; b.append((char*)key, 32); b += (char)s.size(); b += s; return b; };
+    auto p = [&](const std::string& b){ std::vector<uint8_t> v(b.begin(), b.end()); return chan::parseAccept(v.data(), v.size(), nm, c, sec); };
+    CHECK(p(mk("Nostr Vault", "a1b2")) && !strcmp(nm, "Nostr Vault") && !strcmp(sec, "a1b2") && !memcmp(c, key, 32), "a whole request");
+    CHECK(p(mk("A", std::string(64, 'z'))) && strlen(sec) == 64, "the longest secret"); CHECK(!p(mk("A", std::string(65, 'z'))), "one longer");
+    CHECK(p(mk("12345678901234567890123", std::string(64, 'z'))), "the longest body"); CHECK(!p(mk("A", "")) && !p(mk("", "x")) && !p(mk("...", "x")), "nothing to show or to prove");
+    CHECK(!p(mk("A", "a b")) && !p(mk("A", "a\n")) && !p(mk("A", std::string("a\0b", 3))), "only printable secrets");
+    std::string g = mk("Nostr Vault", "a1b2"); for (size_t i = 0; i < g.size(); i++) CHECK(!p(g.substr(0, i)), "cut short"); CHECK(!p(g + "x"), "something after it");
+    srand(1); for (int i = 0; i < 200000; i++) { std::string b; int l = rand() % 130; for (int k = 0; k < l; k++) b += (char)(k ? rand() : rand() % 26); if (p(b)) CHECK(strlen(nm) <= 23 && strlen(sec) <= 64, "random"); } }
   printf("%d checks, %d failed, %d pages in %s\n", g_checks, g_fail, g_n, g_out); return g_fail ? 1 : 0;
 }

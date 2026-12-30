@@ -90,7 +90,9 @@ bool wifiConnectSpecific(int idx, int timeoutMs){
 struct NostrConnectSession {
   char clientPubkey[65]=""; char secret[64]="";
   char relay1[128]=""; char relay2[128]=""; char relay3[128]="";
+  char name[24]="";       // 11jh: what the app calls itself, already cleaned for the screen
   bool active=false;
+  bool allowed=false;     // 11jh: the owner said yes; the answer goes when the relay is up
 } ncSession;
 
 // ── Camera pins (V1.1 — OV2640) ─────────────────────────────────────────────

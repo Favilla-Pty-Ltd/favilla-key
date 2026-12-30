@@ -184,6 +184,14 @@ enum : uint8_t {
   //  BUNKER_REVOKE       [client pubkey 32] -> R_ACK [status]: S_OK, S_NO_MATCH.
   C_BUNKER_MINT = 0x5C, C_BUNKER_MINT_RESULT = 0x5D, C_BUNKER_REVOKE = 0x5E,
   R_BUNKER_MINT = 0xC8,
+  // 11jh (30 Dec 2026): "Sign in with Favilla". Another app on the phone, or on another
+  // device, shows a nostrconnect:// request; the Favilla app reads it and hands it over.
+  //  BUNKER_ACCEPT  encrypted [n][name][client pubkey 32][s][secret], s 1 to 64
+  //                 -> R_ACK [status] as BUNKER_MINT, and the same question on the KEY.
+  //                 BUNKER_MINT_RESULT collects it: FOLD_DONE [bunker key 32]. The answer
+  //                 to the other app (its secret given back) is in the next NIP46_POLL:
+  //                 publish it on the relays that request named.
+  C_BUNKER_ACCEPT = 0x5F,
 };
 constexpr size_t MINT_NAME_MAX = 23;   // BP_LABEL_MAX - 1
 // 11ic: R_FOLDER's state
@@ -381,6 +389,20 @@ inline bool parseMintName(const uint8_t* b, size_t bl, char out[MINT_NAME_MAX + 
   out[o] = 0;
   if(!real) out[0] = 0;
   return real;
+}
+
+// 11jh: BUNKER_ACCEPT's body once opened. The secret is the other app's own text, given
+// back to it as it came, so any printable ASCII is taken.
+constexpr size_t ACCEPT_SECRET_MAX = 64;
+constexpr size_t ACCEPT_MAX = 1 + MINT_NAME_MAX + 32 + 1 + ACCEPT_SECRET_MAX;
+inline bool parseAccept(const uint8_t* b, size_t bl, char name[MINT_NAME_MAX + 1], uint8_t client[32], char secret[ACCEPT_SECRET_MAX + 1]){
+  secret[0] = 0;
+  if(!b || bl < 1u || bl > ACCEPT_MAX || b[0] > MINT_NAME_MAX || bl < 1u + b[0] + 32 + 2) return false;
+  const size_t n = b[0], at = 1 + n + 32, s = b[at];
+  if(s < 1 || s > ACCEPT_SECRET_MAX || bl != at + 1 + s || !parseMintName(b, 1 + n, name)) return false;
+  for(size_t i = 0; i < s; i++) if(b[at + 1 + i] < 0x21 || b[at + 1 + i] > 0x7E) return false;
+  memcpy(client, b + 1 + n, 32); memcpy(secret, b + at + 1, s); secret[s] = 0;
+  return true;
 }
 
 // ---- requests --------------------------------------------------------------------
