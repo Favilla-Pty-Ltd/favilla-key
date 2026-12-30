@@ -635,6 +635,71 @@ static void folderResultRequest(int ci, const chan::Req& r){
   if(b[0] != chan::FOLD_ASKING) LOG_BOOT("[FOLDER] result to the app: %s%s\n", b[0] == chan::FOLD_DONE ? "answers (then wiped)" : b[0] == chan::FOLD_REFUSED ? "refused" : b[0] == chan::FOLD_TIMEOUT ? "timed out" : "nothing asked", ok ? "" : " (NOT sent)");
   mbedtls_platform_zeroize(b, sizeof b);
 }
+// 11jg (30 Dec 2026, #182): one more app on the phone may sign (NIP-55). The Favilla app
+// answers Android's other Nostr apps and brings their requests here with NIP46 0x3B; each
+// app gets its own NIP-46 client key, let in with a one-time secret as any bunker app is.
+// The page mints one behind its sealed session. The native app has none, so here the owner
+// says so on the KEY: ENTER, once an app. g_mintOn: 0 nothing, 1 asked, 2 on the screen,
+// 3 the link held for the app.
+static volatile uint8_t g_mintOn = 0; static uint8_t g_mintState = chan::FOLD_NONE;
+static int g_mintCi = -1; static uint32_t g_mintAt = 0, g_mintNoAt = 0;
+static char g_mintName[chan::MINT_NAME_MAX + 1]; static uint8_t g_mintLink[64];   // [bunker key 32][secret 32]
+static void mintWipeLocked(uint8_t st){ g_mintOn = 0; g_mintState = st; mbedtls_platform_zeroize(g_mintLink, sizeof g_mintLink); }
+static void mintForget(){ lock(); if(g_mintOn != 2) mintWipeLocked(chan::FOLD_NONE); unlock(); }   // on lock; a question on the screen ends on its own
+static void mintRequest(int ci, const chan::Req& r){
+  char nm[chan::MINT_NAME_MAX + 1];
+  if(!chan::parseMintName(r.body, r.bodyLen, nm)){ pwAck(ci, r.ctr, chan::S_BAD_REQUEST); return; }
+  bool room = false; for(int i = 0; i < BP_ALLOW_MAX; i++) if(!bpClients[i].pubHex[0]) room = true;
+  if(!room){ pwAck(ci, r.ctr, chan::S_FULL); LOG_BOOT("[APP] new app refused: %d are paired already\n", BP_ALLOW_MAX); return; }
+  lock();
+  const bool busy = g_mintOn == 1 || g_mintOn == 2 || (g_mintNoAt && millis() - g_mintNoAt < 15000UL);   // a declined phone cannot keep the question up
+  if(!busy){ mintWipeLocked(chan::FOLD_ASKING); memcpy(g_mintName, nm, sizeof nm); g_mintCi = ci; g_mintAt = millis(); g_mintNoAt = 0; g_mintOn = 1; }
+  unlock();
+  pwAck(ci, r.ctr, busy ? chan::S_BUSY : chan::S_OK);
+  LOG_BOOT("[APP] the phone asks to let \"%s\" sign%s\n", nm, busy ? ": BUSY" : "");
+}
+static void mintResultRequest(int ci, const chan::Req& r){
+  if(r.bodyLen != 0){ pwAck(ci, r.ctr, chan::S_BAD_REQUEST); return; }
+  uint8_t b[1 + 64]; size_t bl = 1;
+  lock();
+  if(g_mintOn == 1 && millis() - g_mintAt > 90000UL) mintWipeLocked(chan::FOLD_TIMEOUT);   // never shown (the KEY sat in a menu)
+  if(g_mintOn == 3 && millis() - g_mintAt > 60000UL) mintWipeLocked(chan::FOLD_NONE);      // not collected in time
+  if(g_mintCi != ci) b[0] = chan::FOLD_NONE;                                               // another install's question
+  else {
+    b[0] = g_mintState;
+    if(g_mintState == chan::FOLD_ASKING){ b[1] = g_mintOn == 2; bl = 2; }
+    else if(g_mintState == chan::FOLD_DONE){ memcpy(b + 1, g_mintLink, 64); bl = 65; }
+    if(g_mintState != chan::FOLD_ASKING) mintWipeLocked(chan::FOLD_NONE);                   // given once
+  }
+  unlock();
+  const bool ok = answer(ci, chan::R_BUNKER_MINT, r.ctr, b, bl, true);
+  if(b[0] != chan::FOLD_ASKING) LOG_BOOT("[APP] new app, result to the phone: %s%s\n", b[0] == chan::FOLD_DONE ? "its link (then wiped)" : b[0] == chan::FOLD_REFUSED ? "declined" : b[0] == chan::FOLD_TIMEOUT ? "timed out" : "nothing asked", ok ? "" : " (NOT sent)");
+  mbedtls_platform_zeroize(b, sizeof b);
+}
+static void bunkerRevokeRequest(int ci, const chan::Req& r){
+  if(r.bodyLen != 32){ pwAck(ci, r.ctr, chan::S_BAD_REQUEST); return; }
+  char h[65]; toHex(r.body, 32, h);
+  const bool ok = bpRevokeSlaveByPubkey(h);   // as /api/bunker/revoke: apps only, never a master
+  pwAck(ci, r.ctr, ok ? chan::S_OK : chan::S_NO_MATCH);
+  LOG_BOOT("[APP] the phone removes app %.12s: %s\n", h, ok ? "done" : "not paired");
+}
+// The main loop's side (newAppTick, below the namespace).
+static bool mintTake(char nm[chan::MINT_NAME_MAX + 1]){
+  if(g_mintOn == 0 || g_mintOn == 2) return false;
+  bool take = false;
+  lock();
+  if(g_mintOn == 3 && (millis() - g_mintAt > 60000UL || !wallet.unlocked || !blek::s_conn)) mintWipeLocked(chan::FOLD_NONE);
+  else if(g_mintOn == 1 && !wallet.unlocked) mintWipeLocked(chan::FOLD_REFUSED);
+  else if(g_mintOn == 1 && millis() - g_mintAt <= 90000UL){ memcpy(nm, g_mintName, sizeof g_mintName); g_mintOn = 2; take = true; }
+  unlock();
+  return take;
+}
+static void mintDone(int ans, const uint8_t link[64]){   // ans as newAppAsk; link null: the KEY could not make one
+  lock();
+  if(ans == 1 && link && wallet.unlocked){ memcpy(g_mintLink, link, 64); g_mintState = chan::FOLD_DONE; g_mintOn = 3; g_mintAt = millis(); }
+  else { mintWipeLocked(ans < 0 ? chan::FOLD_TIMEOUT : chan::FOLD_REFUSED); if(ans != 1){ g_mintNoAt = millis(); if(!g_mintNoAt) g_mintNoAt = 1; } }
+  unlock();
+}
 // The life's loop: the question, on the home screen.
 static bool folderTick(uint32_t& lp){
   if(g_foldOn == 3){   // held answers leave at a disconnect, a lock, or 60 s
@@ -1153,7 +1218,8 @@ static void onMsg(const uint8_t* m, size_t n){
      cmd != chan::C_IMPORT_BEGIN && cmd != chan::C_IMPORT_ITEM && cmd != chan::C_IMPORT_STATUS && cmd != chan::C_IMPORT_END && cmd != chan::C_GEN_PW && cmd != chan::C_CIPHER_DAY && cmd != chan::C_TYPE_LOGIN &&
      cmd != chan::C_LIST_STATE && cmd != chan::C_FIND && cmd != chan::C_LIST_ANSWER &&
      cmd != chan::C_DUP_COUNT && cmd != chan::C_DUP_TIDY && cmd != chan::C_DUP_GROUPS && cmd != chan::C_PW_ALSO && cmd != chan::C_PW_MERGE &&
-     cmd != chan::C_FOLDER_OPEN && cmd != chan::C_FOLDER_RESULT){ g_key.sendErr(cmd, chan::S_BAD_REQUEST); unlock(); return; }
+     cmd != chan::C_FOLDER_OPEN && cmd != chan::C_FOLDER_RESULT &&
+     cmd != chan::C_BUNKER_MINT && cmd != chan::C_BUNKER_MINT_RESULT && cmd != chan::C_BUNKER_REVOKE){ g_key.sendErr(cmd, chan::S_BAD_REQUEST); unlock(); return; }
   chan::Req r; const int ci = verify(m, n, &r);
   unlock();
   if(ci < 0){ LOG_BOOT("[APP] request 0x%02X refused (not paired, bad mac or replay)\n", cmd); return; }
@@ -1165,7 +1231,8 @@ static void onMsg(const uint8_t* m, size_t n){
   // were the NOSTR Bluetooth life's, 11q). In NOSTR they get S_NOT_HERE below, which
   // the apps show as "backup is in VAULT mode".
   const bool vaultCmd = cmd == chan::C_VAULT_INFO || cmd == chan::C_VAULT_GET || cmd == chan::C_VAULT_DONE || cmd == chan::C_VAULT_PUT;
-  const bool nostrCmd = cmd == chan::C_API || cmd == chan::C_NIP46 || cmd == chan::C_NIP46_POLL || cmd == chan::C_BUNKER_INFO || cmd == chan::C_NUDGE_SET || cmd == chan::C_CIPHER_DAY;   // 11bt: CIPHER_DAY
+  const bool nostrCmd = cmd == chan::C_API || cmd == chan::C_NIP46 || cmd == chan::C_NIP46_POLL || cmd == chan::C_BUNKER_INFO || cmd == chan::C_NUDGE_SET || cmd == chan::C_CIPHER_DAY ||   // 11bt: CIPHER_DAY
+                        cmd == chan::C_BUNKER_MINT || cmd == chan::C_BUNKER_MINT_RESULT || cmd == chan::C_BUNKER_REVOKE;   // 11jg (#182)
   if(nostrCmd ? !g_nostrBtLife : (g_nostrBtLife && cmd != chan::C_TIME && cmd != chan::C_HEALTH && cmd != chan::C_ASSESS && cmd != chan::C_ASSESS_ONE)){ err(ci, r.ctr, chan::S_NOT_HERE); LOG_BOOT("[APP] request 0x%02X refused: not in this life\n", cmd); return; }
   if(cmd == chan::C_HEALTH){ healthRequest(ci, r); return; }   // 11s: both lives, the PIN of the life in
   if(cmd == chan::C_PW_SAVE){ pwSaveRequest(ci, r); return; }          // 11ax: VAULT mode only (the PASSKEY life)
@@ -1220,6 +1287,11 @@ static void onMsg(const uint8_t* m, size_t n){
   if(vaultCmd){   // #131: the VAULT life, the VAULT PIN in
     if(!g_pkPinHeld){ err(ci, r.ctr, chan::S_LOCKED); LOG_BOOT("[APP] request 0x%02X refused: the VAULT PIN is not entered\n", cmd); return; }
     vaultRequest(ci, cmd, r); return;
+  }
+  if(cmd == chan::C_BUNKER_MINT || cmd == chan::C_BUNKER_MINT_RESULT || cmd == chan::C_BUNKER_REVOKE){   // 11jg (#182)
+    if(!wallet.unlocked){ err(ci, r.ctr, chan::S_LOCKED); return; }
+    if(cmd == chan::C_BUNKER_MINT) mintRequest(ci, r); else if(cmd == chan::C_BUNKER_MINT_RESULT) mintResultRequest(ci, r); else bunkerRevokeRequest(ci, r);
+    return;
   }
   if(cmd == chan::C_NIP46 || cmd == chan::C_NIP46_POLL || cmd == chan::C_BUNKER_INFO){
     if(!wallet.unlocked){ err(ci, r.ctr, chan::S_LOCKED); LOG_BOOT("[APP] request 0x%02X refused: the NOSTR PIN is not entered\n", cmd); return; }
@@ -1530,7 +1602,7 @@ static bool otpTick(uint32_t& lp){
   freeAll(); done(); lp = millis();
   return true;
 }
-static void listForget(){ lock(); g_listOkCi = -1; g_listOkUntil = 0; genDigForget(); unlock(); folderForget(); }   // 11gx: and the GEN_PW digests
+static void listForget(){ lock(); g_listOkCi = -1; g_listOkUntil = 0; genDigForget(); unlock(); folderForget(); mintForget(); }   // 11gx: and the GEN_PW digests
 
 // The pairing screen's side.
 static void windowOpened(uint32_t ms){ lock(); hooks(); load(); g_key.windowOpened(); g_ask = 0; g_scanHave = false; mbedtls_platform_zeroize(g_scanExt, sizeof g_scanExt); mbedtls_platform_zeroize(g_scanNonce, sizeof g_scanNonce); g_winUntil = millis() + ms; unlock(); }
@@ -1560,3 +1632,34 @@ static void init(){ lock(); hooks(); load(); unlock(); LOG_BOOT("[APP] app chann
 struct Reg { Reg(){ g_mx = xSemaphoreCreateMutexStatic(&g_mxBuf); g_pkLockHook = listForget; g_appForgetAllHook = forgetAll; /* 11ah: a wipe forgets the paired apps */ blek::s_appOnMsg = onMsg; blek::s_appCount = count; blek::s_appCtapTx = ctapTx; blek::s_appFillTx = fillTx; blek::s_reqPromote = fillPromote; } };
 static Reg s_reg;
 }  // namespace ag
+// 11jg (#182): the main loop shows the phone's question and makes the app's link.
+// Only on the KEY's own pages: never over a signing request, the camera or another question.
+void newAppTick(){
+  if(!wallet.unlocked){ if(ag::g_mintOn) ag::mintForget(); return; }   // locked: the question and any link go
+  if(!g_nostrBtLife || pendingApproval || cameraRunning || g_vaultOverlay || g_rcApprove.active ||
+     fsec::g_sasState == fsec::SAS_WAITING || (currentState != ST_MENU && currentState != ST_BUNKER_STATUS)) return;
+  char nm[chan::MINT_NAME_MAX + 1];
+  if(!ag::mintTake(nm)) return;
+  buzzerSignRequest();
+  const int ans = newAppAsk(nm);
+  uint8_t link[64]; bool made = false;
+  if(ans == 1 && wallet.unlocked){
+    dispEmberWorking("Allowing", "ALLOWING", nm);
+    { BgSpin _s(C_EB_BRASS);
+      pwrHoldAtLeast(1500);
+      char secret[33], h[65];
+      if(bpMintToken(BP_ROLE_SLAVE, nm, secret) >= 0){
+        g_btbBkAware = true;   // an app that knows this command listens for bunker keys, as BUNKER_INFO's flag says
+        bkSignerHexFor(String(secret), h);
+        made = fromHex(h, link, 32); memcpy(link + 32, secret, 32);
+      }
+      mbedtls_platform_zeroize(secret, sizeof secret); }
+  }
+  ag::mintDone(ans, made ? link : nullptr);
+  mbedtls_platform_zeroize(link, sizeof link);
+  if(ans == 1 && !made) dispFailureFor("Not allowed", "Try again.");
+  else if(ans == 1){ dispSuccessFor("Allowed", "Finish on your phone", C_GREEN); LOG_NIP46("[BPAIR] \"%s\" allowed on the KEY, asked for by the phone\n", nm); }
+  else LOG_BOOT("[APP] new app \"%s\": %s\n", nm, ans < 0 ? "nobody answered in 60 s" : "declined on the KEY");
+  drainButtonsAfterTransition();
+  if(wallet.unlocked){ if(currentState == ST_BUNKER_STATUS) dispBunkerStatus(); else { nextState = ST_MENU; dispMenu(); } }
+}

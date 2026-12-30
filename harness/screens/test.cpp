@@ -36,6 +36,7 @@ static bool g_usb = false; static bool btcUsbSwitchable(){ return true; } static
 #include "multisig_ui.inc"
 #include "test_vault.h"
 #include "test_nostr.h"
+#include "chan_proto.h"
 #include "test_press.h"
 #include "test_setup.h"
 
@@ -235,5 +236,16 @@ int main(int argc, char** argv){
     r_arm = false; yes = true; run("", ask); CHECK(!yes, "a signer that will not take the list: no"); r_arm = true;
     r_otherTask = true; yes = true; run("", ask); CHECK(!yes, "only the screen's own task may ask"); r_otherTask = false;
     n = 0; yes = true; run("", ask); CHECK(!yes, "nothing to approve is a no"); }
+  puts("NEW APP: the phone asks to let one more of its apps sign (#182)");
+  { const char* nm = ""; int got = 9; auto ask = [&](){ got = newAppAsk(nm); };
+    const char* names[] = {"Amethyst", "Primal", "WWWWWWWWWWWWWWWWWWWWWWW", "Coracle Social for Nostr"}; const char* pages[] = {"newapp-amethyst", "newapp-primal", "newapp-widest", "newapp-long"};
+    for (int k = 0; k < 4; k++) { char b[24]; snprintf(b, sizeof b, "%s", names[k]); nm = b; got = 9; run("E", ask); CHECK(got == 1, "ENTER lets it in"); CHECK((k == 2 || has(b)) && has("ALLOW") && has("DECLINE"), pages[k]); save(pages[k]);
+      got = 9; run("B", ask); CHECK(got == 0, "BACK does not"); }
+    nm = "Amethyst"; wallet.unlocked = false; got = 9; run("", ask); CHECK(got == 0, "locked meanwhile: no"); wallet.unlocked = true; }
+  puts("NEW APP: the name in the request");
+  { char o[24]; auto p = [&](const char* s, int n = -1){ uint8_t b[40]; size_t l = strlen(s); b[0] = n < 0 ? (uint8_t)l : (uint8_t)n; memcpy(b + 1, s, l); return chan::parseMintName(b, l + 1, o); };
+    CHECK(p("Amethyst") && !strcmp(o, "Amethyst"), "a plain name"); CHECK(p("  A \n\t b ") && !strcmp(o, "A b"), "spaces folded, no line breaks");
+    CHECK(p("Caf\xC3\xA9") && !strcmp(o, "Caf?"), "a letter the font lacks"); CHECK(!p("\xF0\x9F\x94\x91") && !o[0], "nothing readable"); CHECK(!p("") && !p("   ") && !p("..."), "empty");
+    CHECK(p("12345678901234567890123") && strlen(o) == 23, "23 fit"); CHECK(!p("123456789012345678901234"), "24 do not"); CHECK(!p("abc", 2) && !p("abc", 4), "the length has to be right"); }
   printf("%d checks, %d failed, %d pages in %s\n", g_checks, g_fail, g_n, g_out); return g_fail ? 1 : 0;
 }

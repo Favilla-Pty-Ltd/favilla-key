@@ -247,6 +247,9 @@ the KEY now answers `0xBF [0x3A][0x06 busy]` whenever an answer cannot go.
 | `0x59` PW_MERGE (11hs) | `[id keep 8][id other 8]` | `0xB1 [status]`, then PW_RESULT; see "One login per site and username" below |
 | `0x5A` FOLDER_OPEN (11ic) | `[n][challenge 32 x n]`, n 1 or 2 | `0xB1 [status]`; see "The sealed folder" below |
 | `0x5B` FOLDER_RESULT (11ic) | none | `0xC7` **enc** `[state]` (+ `[n][answer 32 x n]` when done) |
+| `0x5C` BUNKER_MINT (11jg) | `[n][name]`, n 1 to 23 | `0xB1 [status]`; see "One more app on the phone" below |
+| `0x5D` BUNKER_MINT_RESULT (11jg) | none | `0xC8` **enc** `[state]` (+ `[shown]` while asking, + `[bunker key 32][secret 32]` when done) |
+| `0x5E` BUNKER_REVOKE (11jg) | `[client pubkey 32]` | `0xB1 [status]` |
 | `0x50` CIPHER_DAY (11bt) | the text `favillakey.io/api/cipher/day` answered, 1 to 199 bytes | `0xB1` `[status][height u32 LE]`, see "CIPHER's daily block" below |
 
 - `0xB1 [status]`: `0x00` on the KEY's screen; `0x05` locked, `0x06` busy,
@@ -1343,6 +1346,53 @@ website).
   "Same account?" for two entries with the same username on domains the list
   joins, then PW_MERGE. Also offer it for close names (FIND score 1) the user
   picks. The KEY only acts on the owner's ENTER, so the list only ever proposes.
+
+### One more app on the phone (11jg, 30 Dec 2026, issue #182)
+
+For an app on the phone that signs through the Favilla app (NIP-55). Each such
+app gets its own NIP-46 client key, let in with a one-time secret as any other
+bunker app is; the Favilla app holds that client key and brings its requests
+with `0x3B` / `0x3C`. NOSTR Bluetooth life, NOSTR PIN entered, paired app only.
+A KEY before 11jg answers `0x07` for the unknown command: the app says it needs
+newer firmware.
+
+**`0x5C` BUNKER_MINT**, `[n][name]`, n 1 to 23 bytes, UTF-8. `0xB1 [status]` at
+once:
+- `0x00` asked: the KEY shows NEW APP, the name, "wants to sign as you and read
+  your messages", now or as soon as it is back on its home page or the bunker
+  page. A press of ENTER (ALLOW) lets it in; BACK (DECLINE), a lock or 60 s does
+  not. Presses in the first 0.8 s of the page are ignored.
+- `0x05` locked and `0x04` not the NOSTR Bluetooth life come as `0xBF`, as for
+  `0x3B`; `0x06` busy (a question is up, or one was declined or timed out less
+  than 15 s ago); `0x07` bad request; `0x0C` full, 16 apps are paired already.
+- The name is shown and kept as printable ASCII: each other character becomes
+  one `?`, control characters become spaces, and spaces are folded. A name with
+  no letter or digit left is `0x07`; send the package name instead.
+- A new BUNKER_MINT while a link is held (not yet collected) replaces it.
+
+**`0x5D` BUNKER_MINT_RESULT**, no body. `0xC8`, encrypted:
+- `0x00` still asking, then `[shown]`: 1 when the page is on the KEY's screen, 0
+  while the KEY is in a menu (say "Go back to the KEY's home page").
+- `0x01` allowed, then `[bunker key 32][secret 32]`: the secret is the 32
+  lower-case hex characters a `bunker://` link would carry, as ASCII.
+- `0x02` declined (or the KEY locked while asking, or could not make the link),
+  `0x03` nobody answered in 60 s (or it was never shown within 90 s), `0x04`
+  nothing asked, already collected, or asked by another paired install.
+- Given once: after `0x01`, `0x02` or `0x03` the next one is `0x04`. A held link
+  is wiped on collection, at a lock, when the phone disconnects, and after 60 s.
+
+Then `connect` from the new client key to that bunker key, params `[bunker key,
+secret]`, with `0x3B`: a live secret binds as one that came from a relay. The
+link has its own bunker key, so ask BUNKER_INFO again afterwards (one more key).
+A reply to a request brought by `0x3B` goes only into a `0x3C` answer; the KEY
+has no relay connection in this life.
+
+**`0x5E` BUNKER_REVOKE**, `[client pubkey 32]`. `0xB1 [status]`: `0x00` removed,
+`0x03` when no such app is paired. Apps only, never the
+phone's own client. No press: it only takes access away.
+
+`POST /api/bunker/mint`, the Nostr client page's own way to make a link, stays
+as it was: no press on the KEY.
 
 ### The sealed folder (11ic, 3 Dec 2026, issue #111, G0 v28)
 

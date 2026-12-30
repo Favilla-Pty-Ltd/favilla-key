@@ -13,6 +13,7 @@ static unsigned long g_now = 1;
 #include "fonts_data.h"
 #include "fonts_brand.h"
 #include "fonts_ember.h"
+#include "fonts_vault.h"
 #include "menu_icons.h"
 #include "qrcode.h"
 struct Font {

@@ -16,7 +16,7 @@ WANT = [("key/battery_dim.inc", ["blend565"]),
 VAULT = [("passkey_life.inc", ["pkPage", "pkAsk", "pkIconRows", "btYesNo", "btAppPaired", "btPhonesLine", "btPairFlag", "btPairFlagSet", "btPairFromMenu",
                                "btPairAfterRestart", "btPairAtNostrUnlock", "btModeNow", "runPhonesPage", "pkRegulatory", "pkDeviceMenu", "pkSettings", "pkMenu"])]
 # The page of the "no touch, no signature" rule (test_press.h has the pretend signer around it).
-PRESS = [("key/press.inc", ["pressAsk"])]
+PRESS = [("key/press.inc", ["pressAsk"]), ("key/approval.inc", ["newAppAsk"])]
 # First setup's two questions and the start of the genuine check (test_setup.h has what is around them).
 SETUP = [("passphrase.h", ["=static const uint8_t PP_ICON_NEWWALLET_A4[", "=static const uint8_t PP_ICON_RESTORE_A4[", "ppIconNewWallet32", "ppIconRestore32", "ppCard32"]),
          ("key/restore.inc", ["obIconCheck", "obIconArrow", "obTwoCards", "obGenuine", "obNewOrRestore", "obFinishPage"]),

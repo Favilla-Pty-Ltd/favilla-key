@@ -1024,6 +1024,9 @@ void loop(){
   tickLinkDiag();     // [LINK] serial diagnostics for connection dropouts
   pairPromoteTick();  // Option A: render "Paired ✓" once possession is proven
   sasConfirmTick();   // Option B: render + resolve the SAS code-confirm modal
+#if defined(FAVILLA_BLE_KBD) && defined(FAVILLA_PK_RESTORABLE)
+  newAppTick();       // 11jg (#182): NEW APP, from the phone
+#endif
 
   static uint32_t lastHeapLog=0;
   if(millis()-lastHeapLog>15000){

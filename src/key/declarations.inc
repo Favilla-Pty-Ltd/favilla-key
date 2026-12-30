@@ -9,6 +9,7 @@ void dispPairConfirmPct(float pct);
 
 void dispSasConfirm(const char* code);
 void sasConfirmTick();
+void newAppTick();                          // 11jg (#182): the phone asks to let one more app sign; the question on the KEY
 void runFeedbackMenu();
 void runKeyClickMenu();
 void runHapticCalPage();

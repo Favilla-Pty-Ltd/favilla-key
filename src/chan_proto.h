@@ -172,7 +172,20 @@ enum : uint8_t {
   //                 Given once: then wiped (also on lock, disconnect, 60 s uncollected).
   C_FOLDER_OPEN = 0x5A, C_FOLDER_RESULT = 0x5B,
   R_FOLDER = 0xC7,
+  // 11jg (30 Dec 2026, #182): let one more app on the phone sign (NIP-55). The NOSTR
+  // Bluetooth life, the NOSTR PIN in. The owner's ruling: ENTER on the KEY, once an app.
+  //  BUNKER_MINT         [n][name], n 1 to 23 -> R_ACK [status] at once: S_OK the KEY asks
+  //                      "NEW APP <name>" (now, or when it is back on its home screen),
+  //                      S_NOT_HERE, S_LOCKED, S_BUSY (a question is up, or one was declined
+  //                      less than 15 s ago), S_FULL 16 apps already, S_BAD_REQUEST.
+  //  BUNKER_MINT_RESULT  no body -> R_BUNKER_MINT (encrypted) [state], FOLD_*:
+  //                      FOLD_ASKING [shown 0 or 1]; FOLD_DONE [bunker key 32][secret 32,
+  //                      the lower-case hex a bunker:// link would carry]. Given once.
+  //  BUNKER_REVOKE       [client pubkey 32] -> R_ACK [status]: S_OK, S_NO_MATCH.
+  C_BUNKER_MINT = 0x5C, C_BUNKER_MINT_RESULT = 0x5D, C_BUNKER_REVOKE = 0x5E,
+  R_BUNKER_MINT = 0xC8,
 };
+constexpr size_t MINT_NAME_MAX = 23;   // BP_LABEL_MAX - 1
 // 11ic: R_FOLDER's state
 constexpr uint8_t FOLD_ASKING = 0, FOLD_DONE = 1, FOLD_REFUSED = 2, FOLD_TIMEOUT = 3, FOLD_NONE = 4;
 // 11bi (issue #38): PW_SAVE's optional trailing flags byte (after the note).
@@ -346,6 +359,28 @@ inline bool encBody(HmacFn h, const uint8_t k[KEYLEN], uint8_t rsp, const uint8_
   }
   memset(ke, 0, 32); memset(ks, 0, 32);
   return true;
+}
+
+// 11jg: BUNKER_MINT's body, [n][name]. The name is what the owner reads on the KEY, so
+// only what its font can draw is kept: printable ASCII; any other character becomes one
+// '?', spaces are folded, and a name with no letter or digit left is refused.
+inline bool parseMintName(const uint8_t* b, size_t bl, char out[MINT_NAME_MAX + 1]){
+  out[0] = 0;
+  if(!b || bl < 2 || b[0] < 1 || b[0] > MINT_NAME_MAX || bl != 1u + b[0]) return false;
+  size_t o = 0; bool real = false;
+  for(size_t i = 1; i <= b[0]; i++){
+    uint8_t c = b[i];
+    if(c >= 0x80 && c < 0xC0) continue;                 // the rest of a character already shown as '?'
+    if(c >= 0xC0) c = '?';
+    if(c < 0x20 || c == 0x7F) c = ' ';
+    if(c == ' ' && (o == 0 || out[o - 1] == ' ')) continue;
+    if((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) real = true;
+    out[o++] = (char)c;
+  }
+  while(o && out[o - 1] == ' ') o--;
+  out[o] = 0;
+  if(!real) out[0] = 0;
+  return real;
 }
 
 // ---- requests --------------------------------------------------------------------
