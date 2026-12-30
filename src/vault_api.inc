@@ -48,7 +48,7 @@ static VaWipeAlloc g_vaAlloc;
 static void vaWipeString(String& s){ if(s.length()) mbedtls_platform_zeroize((void*)s.c_str(), s.length()); s = String(); }
 
 // ---- state ---------------------------------------------------------------------
-enum { VJ_NONE = 0, VJ_SAVE, VJ_DELETE, VJ_PIN, VJ_DELMANY, VJ_RECOVERY, VJ_TIDY, VJ_ALSO, VJ_MERGE };   // VJ_ALSO, VJ_MERGE: 11hs, a login's websites   // VJ_TIDY: 11hl (#107), the app's tidy duplicates   // VJ_DELMANY: 4 Nov 2026, the phone's "Delete selected"; VJ_RECOVERY: 11aa, the site's recovery codes
+enum { VJ_NONE = 0, VJ_SAVE, VJ_DELETE, VJ_PIN, VJ_DELMANY, VJ_RECOVERY, VJ_TIDY, VJ_ALSO, VJ_MERGE, VJ_PUTBACK };   // VJ_PUTBACK: 11jk (#184), the app's "No, the new one did not work"   // VJ_ALSO, VJ_MERGE: 11hs, a login's websites   // VJ_TIDY: 11hl (#107), the app's tidy duplicates   // VJ_DELMANY: 4 Nov 2026, the phone's "Delete selected"; VJ_RECOVERY: 11aa, the site's recovery codes
 enum { VJP_IDLE = 0, VJP_ASK, VJP_WORK, VJP_DONE };
 static struct {
   uint8_t  kind, phase;
@@ -67,7 +67,7 @@ static struct {
   int*     manySlots; uint8_t (*manyIds)[8]; int manyN, manyDone;   // VJ_DELMANY (PSRAM, freed when the job ends)
   char   (*rc)[favilla::RK_RC_LEN + 1]; int rcN;   // VJ_RECOVERY (PSRAM, wiped and freed when the job ends)
   uint8_t  op; char web[sitealso::HOST_MAX + 1];   // VJ_ALSO (11hs): add or remove, the website
-  int      slot2; uint8_t id2[8]; char site2[favilla::RK_SITE_MAX + 1];   // VJ_MERGE (11hs): the other entry
+  int      slot2; uint8_t id2[8]; char site2[favilla::RK_SITE_MAX + 1];   // VJ_MERGE (11hs): the other entry; VJ_PUTBACK: slot2 is the login (-1: gone)
 } g_vj;
 static struct { bool open; int saved, failed, kept, sealsLeft; unsigned long at, last, drawn; int drawnSaved; } g_vImp;   // kept (11bh): already on the KEY, not counted in failed
 static bool g_vImpUsed = false;              // this life's window was opened (the G0 allows one)
@@ -154,12 +154,12 @@ static uint32_t g_vaHoldFor = 0, g_vaFullAt = 0;   // the job (g_vj.at) the scre
 static bool vaAskDel(){ return g_vj.kind == VJ_DELETE || g_vj.kind == VJ_DELMANY || g_vj.kind == VJ_TIDY || (g_vj.kind == VJ_ALSO && g_vj.op == chan::ALSO_REMOVE); }
 static void vaDrawAskFull(){
   const bool many = g_vj.kind == VJ_DELMANY, rc = g_vj.kind == VJ_RECOVERY, del = vaAskDel(), tidy = g_vj.kind == VJ_TIDY;
-  const bool also = g_vj.kind == VJ_ALSO, join = g_vj.kind == VJ_MERGE;   // 11hs
-  const char* hdr = also ? (del ? "REMOVE WEBSITE" : "ADD WEBSITE") : join ? "SAME ACCOUNT?" : tidy ? "TIDY DUPLICATES" : many ? "DELETE ENTRIES" : del ? "DELETE ENTRY" : rc ? "RECOVERY CODES" : g_vj.edit ? "CHANGE ENTRY" : "NEW ENTRY";
-  const char* act = also ? (del ? "HOLD ENTER TO REMOVE" : "HOLD ENTER TO ADD") : join ? "HOLD ENTER TO JOIN" : del ? "HOLD ENTER TO DELETE" : "HOLD ENTER TO SAVE";
+  const bool also = g_vj.kind == VJ_ALSO, join = g_vj.kind == VJ_MERGE, back = g_vj.kind == VJ_PUTBACK;   // 11hs; 11jk
+  const char* hdr = back ? "OLD PASSWORD" : also ? (del ? "REMOVE WEBSITE" : "ADD WEBSITE") : join ? "SAME ACCOUNT?" : tidy ? "TIDY DUPLICATES" : many ? "DELETE ENTRIES" : del ? "DELETE ENTRY" : rc ? "RECOVERY CODES" : g_vj.edit ? "CHANGE ENTRY" : "NEW ENTRY";
+  const char* act = back ? "HOLD ENTER TO PUT BACK" : also ? (del ? "HOLD ENTER TO REMOVE" : "HOLD ENTER TO ADD") : join ? "HOLD ENTER TO JOIN" : del ? "HOLD ENTER TO DELETE" : "HOLD ENTER TO SAVE";
   const uint16_t col = del ? C_RED : C_EB_BRASS;
   if(g_vaHoldFor != g_vj.at){ holdBarBegin(g_vaHold, act, col); g_vaHoldFor = g_vj.at;
-    if(join) pressArmSlots(g_vj.slot, g_vj.slot2); else if(also || (g_vj.kind == VJ_SAVE && g_vj.edit)) pressArmSlots(g_vj.slot, -1); }   // U375: the hold is also the press for the entries this job opens (once a job, never on a redraw)
+    if(join || back) pressArmSlots(g_vj.slot, g_vj.slot2); else if(also || (g_vj.kind == VJ_SAVE && g_vj.edit)) pressArmSlots(g_vj.slot, -1); }   // U375: the hold is also the press for the entries this job opens (once a job, never on a redraw)
   char u[150];
   if(many) strlcpy(u, "and their passwords", sizeof u);
   else if(rc) snprintf(u, sizeof u, g_vj.rcN == 1 ? "1 recovery code, sealed here" : "%d recovery codes, sealed here", g_vj.rcN);
@@ -169,6 +169,7 @@ static void vaDrawAskFull(){
   const int y = pwSignInHero(g_vj.site, u, nullptr, 9);   // centred between the header and the footer
   fEndHard();
   if(g_vj.kind == VJ_SAVE && g_vj.keepOld){ fSet(F_BODY); spr.setTextColor(C_EB_GREY); fDrawCentre("Keeps the old one as OLD", 120, y + 2); fEnd(); }   // 11bi
+  if(back){ fSet(F_BODY); spr.setTextColor(C_EB_GREY); fDrawCentre("Use the old password again", 120, y + 2); fEnd(); }   // 11jk
   if(also || join){   // 11hs: the website, or the other entry
     char t[160];
     if(join) snprintf(t, sizeof t, "and %s", g_vj.site2);
@@ -417,6 +418,19 @@ static void vaDoAlso(){
   LOG_BOOT("[VAULT] app %s %s: %s (slot %d, now %d websites besides its name)\n", g_vj.op == chan::ALSO_ADD ? "add website" : "remove website", g_vj.web,
            r ? favilla::rk_err_name(r) : change ? "saved" : "nothing to change", g_vj.slot, sitealso::count(o->also));
   favilla::rk_pw_wipe(o); free(o);
+  vaJobEnd(r, r ? vaErrOf(r) : "");
+}
+// 11jk (#184): the site refused the new password: the old copy's is the login's again.
+static void vaDoPutBack(){
+  const int i = favilla::rk_pw_index_of(g_vj.slot, g_vj.id8);
+  if(i < 0){ vaJobEnd(-100, "gone"); return; }
+  favilla::RkLabel L; int r; { g0_window_batch_begin(); r = favilla::rk_pw_label(i, &L); g0_window_batch_end(); }
+  const int live = r ? -2 : pwLiveOf(L);   // looked for again: the question was up for up to a minute
+  favilla::RkRow row; const int ls = live >= 0 && favilla::rk_pw_row(live, &row) ? row.slot : -1; mbedtls_platform_zeroize(&row, sizeof row);
+  if(r || live == -2 || !pwIsOld(L.site) || ls != g_vj.slot2){ mbedtls_platform_zeroize(&L, sizeof L); vaJobEnd(-100, "gone"); return; }
+  int slot = -1; r = pwOldRestore(i, L, live, &slot);
+  mbedtls_platform_zeroize(&L, sizeof L);
+  if(r || !favilla::rk_pw_id_of(slot, g_vj.id8)) memset(g_vj.id8, 0, 8);
   vaJobEnd(r, r ? vaErrOf(r) : "");
 }
 // 11hs: two entries are one account (the app proposed it, the owner held ENTER).
@@ -982,6 +996,17 @@ static bool vaAppRun(uint32_t& lp){
     g_vj.op = j.op; strlcpy(g_vj.web, j.web, sizeof g_vj.web);
     g_vj.slot2 = j.slot2; memcpy(g_vj.id2, j.id2, 8); strlcpy(g_vj.site2, j.site2, sizeof g_vj.site2);
     strlcpy(g_vj.site, j.site, sizeof g_vj.site); strlcpy(g_vj.user, j.user, sizeof g_vj.user);
+  } else if(j.kind == 6){   // 11jk (#184): the old password back
+    vaJobStart(VJ_PUTBACK);
+    g_vj.edit = true; g_vj.imp = false; g_vj.slot = j.slot; memcpy(g_vj.id8, j.id8, 8);
+    const int i = favilla::rk_pw_index_of(j.slot, j.id8);
+    favilla::RkLabel L; int r = i < 0 ? -1 : 0;
+    if(!r){ g0_window_batch_begin(); r = favilla::rk_pw_label(i, &L); g0_window_batch_end(); }
+    const int live = r || !pwIsOld(L.site) ? -2 : pwLiveOf(L);
+    if(live == -2){ mbedtls_platform_zeroize(&L, sizeof L); vaJobEnd(-100, "gone"); ag::pwJobDone(chan::PW_CHANGED, nullptr, 0); return false; }
+    favilla::RkRow row; g_vj.slot2 = live >= 0 && favilla::rk_pw_row(live, &row) ? row.slot : -1; mbedtls_platform_zeroize(&row, sizeof row);
+    pwOldBase(L.site, g_vj.site, sizeof g_vj.site); strlcpy(g_vj.user, L.user, sizeof g_vj.user);
+    mbedtls_platform_zeroize(&L, sizeof L);
   } else if(j.kind == 1){
     vaJobStart(VJ_SAVE);
     g_vj.e = j.e; j.e = nullptr;   // the job owns it now; vaJobEnd wipes it
@@ -1006,7 +1031,7 @@ static bool vaAppRun(uint32_t& lp){
     strlcpy(g_vj.site, j.site, sizeof g_vj.site); g_vj.user[0] = 0;
   }
   LOG_BOOT("[VAULT] app %s on the KEY: %s\n", g_vj.kind == VJ_SAVE ? (g_vj.edit ? "edit" : "new entry") : g_vj.kind == VJ_DELETE ? "delete" : g_vj.kind == VJ_TIDY ? "tidy duplicates" :
-           g_vj.kind == VJ_ALSO ? (g_vj.op == chan::ALSO_ADD ? "add a website" : "remove a website") : g_vj.kind == VJ_MERGE ? "join two entries" : "delete selected", "asking");
+           g_vj.kind == VJ_ALSO ? (g_vj.op == chan::ALSO_ADD ? "add a website" : "remove a website") : g_vj.kind == VJ_MERGE ? "join two entries" : g_vj.kind == VJ_PUTBACK ? "put the old password back" : "delete selected", "asking");
   vaAskBegin();
   const uint32_t holdMs = (g_vj.kind == VJ_DELMANY || g_vj.kind == VJ_TIDY || g_vj.kind == VJ_MERGE) ? 2000 : 1000;   // many at once (or an entry joined away): a 2 s hold
   uint8_t state = chan::PW_ASKING, reason = 0;
@@ -1036,6 +1061,7 @@ static bool vaAppRun(uint32_t& lp){
   g_vj.phase = VJP_WORK; vaOverlaySync();
   if(g_vj.kind == VJ_TIDY){ pkPage("TIDY DUPLICATES", "Tidying", "Reading each copy", nullptr, nullptr); vaDoTidy(); }
   else if(g_vj.kind == VJ_ALSO){ pkPage(g_vj.op == chan::ALSO_ADD ? "ADD WEBSITE" : "REMOVE WEBSITE", "Saving", "Sealing the login", "on the signer.", nullptr); vaDoAlso(); }   // 11hs
+  else if(g_vj.kind == VJ_PUTBACK){ pkPage("OLD PASSWORD", "Saving", "Sealing the old password", "on the login.", nullptr); vaDoPutBack(); }   // 11jk
   else if(g_vj.kind == VJ_MERGE){ pkPage("SAME ACCOUNT?", "Joining", "Reading both entries", "on the signer.", nullptr); vaDoMerge(); }   // 11hs
   else if(g_vj.kind == VJ_SAVE) vaDoSave(); else if(g_vj.kind == VJ_DELMANY) vaDoDeleteMany(); else vaDoDelete();
   const int res = g_vj.res;
@@ -1050,9 +1076,10 @@ static bool vaAppRun(uint32_t& lp){
       dispEmberBurst("Deleted", "DELETED", t);
     }
     else if(g_vj.kind == VJ_MERGE) dispEmberBurst("Joined", "JOINED", g_vj.site);   // 11hs
+    else if(g_vj.kind == VJ_PUTBACK) dispEmberBurst("Put back", "PUT BACK", g_vj.site);   // 11jk
     else if(g_vj.kind == VJ_ALSO && g_vj.op == chan::ALSO_REMOVE) dispEmberBurst("Removed", "REMOVED", g_vj.web);
     else dispEmberBurst(g_vj.kind == VJ_DELETE ? "Deleted" : "Saved", g_vj.kind == VJ_DELETE ? "DELETED" : "SAVED", g_vj.site);
-    ag::pwJobDone(chan::PW_DONE, (g_vj.kind == VJ_SAVE || g_vj.kind == VJ_ALSO || g_vj.kind == VJ_MERGE) ? g_vj.id8 : nullptr, 0, delN);
+    ag::pwJobDone(chan::PW_DONE, (g_vj.kind == VJ_SAVE || g_vj.kind == VJ_ALSO || g_vj.kind == VJ_MERGE || g_vj.kind == VJ_PUTBACK) ? g_vj.id8 : nullptr, 0, delN);
   } else if(g_vj.kind == VJ_TIDY && g_vj.manyDone > 0){   // stopped part way (the vault limit): what was done stays
     char t[40]; snprintf(t, sizeof t, "%d deleted, then stopped", g_vj.manyDone);
     dispEmberFail("Stopped", "STOPPED", t, 1600);

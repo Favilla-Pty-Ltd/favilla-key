@@ -496,7 +496,7 @@ static uint8_t g_genDig[10][32]; static uint32_t g_genDigAt[10] = {0};
 static void genDigForget(){ mbedtls_platform_zeroize(g_genDig, sizeof g_genDig); memset(g_genDigAt, 0, sizeof g_genDigAt); }
 static void genDigOf(const char* pw, size_t n, uint8_t out[32]){ mbedtls_sha256((const unsigned char*)pw, n, out, 0); }
 struct PwJob {
-  uint8_t kind;                  // 1 save, 2 delete, 3 tidy duplicates (11hl, #107; n = extras when asked), 4 a website (11hs), 5 join two entries (11hs)
+  uint8_t kind;                  // 1 save, 2 delete, 3 tidy duplicates (11hl, #107; n = extras when asked), 4 a website (11hs), 5 join two entries (11hs), 6 put an old password back (11jk, id8 = the copy)
   bool edit;                     // save: an existing entry (id from LIST)
   int slot; uint8_t id8[8];      // save: the edited entry
   int n; int slots[chan::PW_DELETE_MAX]; uint8_t ids[chan::PW_DELETE_MAX][8];   // delete
@@ -1042,6 +1042,20 @@ static void pwMergeRequest(int ci, const chan::Req& r){
   snprintf(j.user, sizeof j.user, "%s", w[0].userKnown && w[0].user[0] ? w[0].user : w[1].userKnown ? w[1].user : "");
   pwQueue(ci, r.ctr, j, "PW_MERGE (join two entries)");
 }
+// PW_PUT_BACK [id 8] (11jk, #184): the old copy's password is the login's again.
+static void pwPutBackRequest(int ci, const chan::Req& r){
+  uint8_t s = pwGate();
+  if(s != chan::S_OK){ pwAck(ci, r.ctr, s); return; }
+  if(r.bodyLen != 8){ pwAck(ci, r.ctr, chan::S_BAD_REQUEST); return; }
+  favilla::RkRow* w = (favilla::RkRow*)heap_caps_malloc(sizeof(favilla::RkRow), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if(!w){ pwAck(ci, r.ctr, chan::S_BUSY); return; }
+  struct FreeW { favilla::RkRow* w; ~FreeW(){ mbedtls_platform_zeroize(w, sizeof *w); free(w); } } fw{w};
+  int i = -1;
+  if(!rowOfId(r.body, &i, w)){ pwAck(ci, r.ctr, chan::S_NO_MATCH); return; }
+  if(w->nameKnown && strlen(w->site) < favilla::RK_IDX_SITE && !duptidy::isOld(w->site)){ pwAck(ci, r.ctr, chan::S_BAD_REQUEST); return; }   // a longer name is cut in the index: the job reads it whole
+  PwJob j; memset(&j, 0, sizeof j); j.kind = 6; memcpy(j.id8, r.body, 8); j.slot = w->slot;
+  pwQueue(ci, r.ctr, j, "PW_PUT_BACK (the old password again)");
+}
 // 11bi (issue #38): GEN_PW, iPhone AutoFill's "suggest a strong password". A
 // password to the site's rules from the KEY's generator (SE TRNG and ESP32 RNG,
 // as every password the KEY makes), at once: no screen, no press, nothing
@@ -1267,7 +1281,7 @@ static void onMsg(const uint8_t* m, size_t n){
      cmd != chan::C_PW_SAVE && cmd != chan::C_PW_DELETE && cmd != chan::C_PW_RESULT && cmd != chan::C_ASSESS_ONE &&
      cmd != chan::C_IMPORT_BEGIN && cmd != chan::C_IMPORT_ITEM && cmd != chan::C_IMPORT_STATUS && cmd != chan::C_IMPORT_END && cmd != chan::C_GEN_PW && cmd != chan::C_CIPHER_DAY && cmd != chan::C_TYPE_LOGIN &&
      cmd != chan::C_LIST_STATE && cmd != chan::C_FIND && cmd != chan::C_LIST_ANSWER &&
-     cmd != chan::C_DUP_COUNT && cmd != chan::C_DUP_TIDY && cmd != chan::C_DUP_GROUPS && cmd != chan::C_PW_ALSO && cmd != chan::C_PW_MERGE &&
+     cmd != chan::C_DUP_COUNT && cmd != chan::C_DUP_TIDY && cmd != chan::C_DUP_GROUPS && cmd != chan::C_PW_ALSO && cmd != chan::C_PW_MERGE && cmd != chan::C_PW_PUT_BACK &&
      cmd != chan::C_FOLDER_OPEN && cmd != chan::C_FOLDER_RESULT &&
      cmd != chan::C_BUNKER_MINT && cmd != chan::C_BUNKER_MINT_RESULT && cmd != chan::C_BUNKER_REVOKE && cmd != chan::C_BUNKER_ACCEPT){ g_key.sendErr(cmd, chan::S_BAD_REQUEST); unlock(); return; }
   chan::Req r; const int ci = verify(m, n, &r);
@@ -1300,6 +1314,7 @@ static void onMsg(const uint8_t* m, size_t n){
   if(cmd == chan::C_DUP_COUNT){ dupCountRequest(ci, r); return; }     // 11hl (#107): VAULT mode only (the PASSKEY life)
   if(cmd == chan::C_DUP_GROUPS){ dupGroupsRequest(ci, r); return; }
   if(cmd == chan::C_DUP_TIDY){ dupTidyRequest(ci, r); return; }
+  if(cmd == chan::C_PW_PUT_BACK){ pwPutBackRequest(ci, r); return; }   // 11jk (#184): VAULT mode only
   if(cmd == chan::C_PW_ALSO){ pwAlsoRequest(ci, r); return; }     // 11hs: VAULT mode only
   if(cmd == chan::C_PW_MERGE){ pwMergeRequest(ci, r); return; }   // 11hs   // 11gm (#92)           // 11bi: VAULT mode only (the PASSKEY life)
   if(cmd == chan::C_ASSESS){   // 11ab (issue #15): score up to [max] never-assessed entries now, as the PWA's Check all

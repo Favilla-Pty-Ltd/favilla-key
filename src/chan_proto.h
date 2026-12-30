@@ -192,6 +192,13 @@ enum : uint8_t {
   //                 to the other app (its secret given back) is in the next NIP46_POLL:
   //                 publish it on the relays that request named.
   C_BUNKER_ACCEPT = 0x5F,
+  // 11jk (30 Dec 2026, #184): "Did the new password work?" No. VAULT mode, the VAULT PIN in.
+  //  PW_PUT_BACK  [id 8] of the old copy ("<site> (old)") -> R_ACK [status] at once, then the
+  //               KEY asks with a held ENTER and PW_RESULT reports as for a save (id = the
+  //               login). The login gets the old password and the copy goes; with no login
+  //               left the copy itself is the login again. S_NO_MATCH no such entry,
+  //               S_BAD_REQUEST it is not an old copy. A KEY before 11jk: 0x07.
+  C_PW_PUT_BACK = 0x60,
 };
 constexpr size_t MINT_NAME_MAX = 23;   // BP_LABEL_MAX - 1
 // 11ic: R_FOLDER's state

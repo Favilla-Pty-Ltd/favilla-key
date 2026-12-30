@@ -7,7 +7,7 @@ namespace oldc {
 struct Rec { std::string site, user, pass, note; bool unread = false; };
 static std::vector<Rec> recs; static std::string msg; static int saves = 0, dels = 0, failSave = 0; static const char* page = "";
 namespace favilla {
-  enum { RK_SITE_MAX = 199, RK_PW_FIELD_MAX = 128, RK_IDX_SITE = 64, RK_E_FORMAT = -7 };
+  enum { RK_SITE_MAX = 199, RK_PW_FIELD_MAX = 128, RK_IDX_SITE = 64, RK_E_FORMAT = -7, RK_E_NVS = -8 };
   struct RkPass { int slot; uint8_t origin; uint32_t updated, created, policy; char site[RK_SITE_MAX + 1], user[RK_PW_FIELD_MAX + 1], pass[RK_PW_FIELD_MAX + 1], note[RK_PW_FIELD_MAX + 1]; };
   struct RkLabel { int slot; char site[RK_SITE_MAX + 1]; char user[RK_PW_FIELD_MAX + 1]; }; struct RkRow { int slot; };
   static int rk_pw_count(){ return (int)recs.size(); }

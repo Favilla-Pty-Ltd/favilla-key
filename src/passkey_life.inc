@@ -1006,30 +1006,35 @@ static int pwLiveOf(const favilla::RkLabel& L){
   g0_window_batch_end();
   return hit >= 0 ? hit : unread ? -2 : -1;
 }
-// 11ji (bench 30 Dec 2026: the new login was deleted first, and PUT THIS ONE BACK
-// only said it was not there): the copy itself becomes the login again. Same record,
-// same password; the tag comes off its name and CHANGE PASSWORD's own note goes. One
-// OPEN and one save, nothing is deleted, so a failure leaves the copy as it was.
-static bool pwOldPromote(int i, const favilla::RkLabel& L, uint32_t& lp){
-  const char* T = "PUT THIS ONE BACK";
-  pressArmSlots(L.slot, -1);   // U375: this copy only
-  pkAsk(T, "Put it back?", "The new login is gone.", "This one becomes the login.", "CANCEL", "PUT BACK");
-  if(!totpYesNo(lp)) return false;
+// The old password is the login's again; nothing is drawn. live: what pwLiveOf found.
+// With the login there (0 or more) its password is written back and the copy goes: the
+// login keeps its id, its code link, its note and its websites. With no login (-1; 11ji,
+// bench 30 Dec 2026: it had been deleted first) the copy itself is the login again: the
+// tag comes off its name and CHANGE PASSWORD's own note goes. The save comes before the
+// delete, so a failure leaves the old password on the KEY. slotOut: the login's slot.
+static int pwOldRestore(int i, const favilla::RkLabel& L, int live, int* slotOut){
   favilla::RkPass* o = (favilla::RkPass*)heap_caps_malloc(sizeof(favilla::RkPass), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-  if(!o){ pkPageMsg(T, "Out of memory.", nullptr); pwWaitBack(lp); return false; }
-  struct WipeO { favilla::RkPass* e; ~WipeO(){ favilla::rk_pw_wipe(e); free(e); } } wo{o};
-  pkPage(T, "Saving", "Sealing it on the signer", "as the login.", nullptr);
+  favilla::RkPass* m = (favilla::RkPass*)heap_caps_malloc(sizeof(favilla::RkPass), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  struct W2 { favilla::RkPass* a; favilla::RkPass* b; ~W2(){ if(a){ favilla::rk_pw_wipe(a); free(a); } if(b){ favilla::rk_pw_wipe(b); free(b); } } } w2{o, m};
+  if(!o || !m) return favilla::RK_E_NVS;
   int r = RK_PIN(favilla::rk_pw_open(i, o));
   if(r == 0 && (o->slot != L.slot || strcmp(o->site, L.site) || strcmp(o->user, L.user))) r = favilla::RK_E_FORMAT;
-  if(r == 0){
+  if(r) return r;
+  int slot = -1;
+  if(live < 0){
     pwOldBase(L.site, o->site, sizeof o->site);
     if(pwOldNote(o->note)) mbedtls_platform_zeroize(o->note, sizeof o->note);
     o->policy &= ~pwgen::POLICY_PENDING; o->slot = L.slot;
-    int slot = -1; r = RK_PIN(favilla::rk_pw_save(o, &slot));
+    r = RK_PIN(favilla::rk_pw_save(o, &slot));
+  } else {
+    r = RK_PIN(favilla::rk_pw_open(live, m)); if(r) return r;
+    memcpy(m->pass, o->pass, sizeof m->pass); m->policy = o->policy & ~pwgen::POLICY_PENDING; m->origin = o->origin;
+    r = RK_PIN(favilla::rk_pw_save(m, &slot));
+    if(r == 0){ int de; { g0_window_batch_begin(); de = favilla::rk_delete(L.slot); g0_window_batch_end(); } LOG_BOOT("[PW] old copy in slot %d deleted: %s\n", L.slot, favilla::rk_err_name(de)); }
   }
-  LOG_BOOT("[PW] old copy in slot %d is the login again: %s\n", L.slot, favilla::rk_err_name(r));
-  pkPageMsg(T, r == 0 ? "Put back." : "Not put back.", r == 0 ? "It is the login for this site again." : pwOpenErr(r));
-  pwWaitBack(lp); return r == 0;
+  LOG_BOOT("[PW] old password back in slot %d (%s): %s\n", slot, live < 0 ? "the copy is the login again" : "the login was there", favilla::rk_err_name(r));
+  if(slotOut) *slotOut = slot;
+  return r;
 }
 // An old copy's two answers. works: delete the copy. Else put its password back
 // in the live entry (which keeps its id, its code link and its note), then
@@ -1040,10 +1045,7 @@ static bool pwOldResolve(int i, const favilla::RkLabel& L, bool works, uint32_t&
   // only password, so NEW ONE WORKS must not delete it.
   const int live = pwLiveOf(L);
   if(live == -2){ pkPageMsg(T, "Nothing was changed.", "A login could not be read. Lock and unlock the KEY, then try again."); pwWaitBack(lp); return false; }
-  if(live < 0){
-    if(!works) return pwOldPromote(i, L, lp);
-    pkPageMsg(T, "The new login is gone.", "This is the only password left. Use PUT THIS ONE BACK."); pwWaitBack(lp); return false;
-  }
+  if(works && live < 0){ pkPageMsg(T, "The new login is gone.", "This is the only password left. Use PUT THIS ONE BACK."); pwWaitBack(lp); return false; }
   if(works){
     pkAsk(T, "Delete the old one?", "The new password stays", "on the login.", "KEEP", "DELETE");
     if(!totpYesNo(lp)) return false;
@@ -1052,22 +1054,12 @@ static bool pwOldResolve(int i, const favilla::RkLabel& L, bool works, uint32_t&
     pkPageMsg(T, de == 0 ? "Done. The old one is gone." : "Could not delete it.", de == 0 ? nullptr : favilla::rk_err_name(de));
     pwWaitBack(lp); return de == 0;
   }
-  { favilla::RkRow row; pressArmSlots(L.slot, favilla::rk_pw_row(live, &row) ? row.slot : -1); mbedtls_platform_zeroize(&row, sizeof row); }   // U375: both copies on the one press
-  pkAsk(T, "Put it back?", "The site kept the old password:", "the login gets it back.", "CANCEL", "PUT BACK");
+  { favilla::RkRow row; pressArmSlots(L.slot, live >= 0 && favilla::rk_pw_row(live, &row) ? row.slot : -1); mbedtls_platform_zeroize(&row, sizeof row); }   // U375: both entries on the one press
+  if(live < 0) pkAsk(T, "Put it back?", "The new login is gone.", "This one becomes the login.", "CANCEL", "PUT BACK");
+  else pkAsk(T, "Put it back?", "The site kept the old password:", "the login gets it back.", "CANCEL", "PUT BACK");
   if(!totpYesNo(lp)) return false;
-  favilla::RkPass* o = (favilla::RkPass*)heap_caps_malloc(sizeof(favilla::RkPass), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-  favilla::RkPass* m = (favilla::RkPass*)heap_caps_malloc(sizeof(favilla::RkPass), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-  struct W2 { favilla::RkPass* a; favilla::RkPass* b; ~W2(){ if(a){ favilla::rk_pw_wipe(a); free(a); } if(b){ favilla::rk_pw_wipe(b); free(b); } } } w2{o, m};
-  if(!o || !m){ pkPageMsg(T, "Out of memory.", nullptr); pwWaitBack(lp); return false; }
   pkPage(T, "Saving", "Sealing the old password", "on the login.", nullptr);
-  int r = RK_PIN(favilla::rk_pw_open(i, o)); if(r == 0) r = RK_PIN(favilla::rk_pw_open(live, m));
-  if(r == 0 && (o->slot != L.slot || strcmp(o->site, L.site))) r = favilla::RK_E_FORMAT;
-  if(r == 0){
-    memcpy(m->pass, o->pass, sizeof m->pass); m->policy = o->policy & ~pwgen::POLICY_PENDING; m->origin = o->origin;
-    int slot = -1; r = RK_PIN(favilla::rk_pw_save(m, &slot));
-    if(r == 0){ int de; { g0_window_batch_begin(); de = favilla::rk_delete(L.slot); g0_window_batch_end(); } LOG_BOOT("[PW] change undone: old password back in slot %d, copy deleted: %s\n", m->slot, favilla::rk_err_name(de)); }
-  }
-  if(r) LOG_BOOT("[PW] change undo: %s\n", favilla::rk_err_name(r));
+  const int r = pwOldRestore(i, L, live, nullptr);
   pkPageMsg(T, r == 0 ? "Put back." : "Not put back.", r == 0 ? "The login has the old password again." : pwOpenErr(r));
   pwWaitBack(lp); return r == 0;
 }

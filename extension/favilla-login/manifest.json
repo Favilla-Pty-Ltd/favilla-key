@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Favilla KEY",
   "short_name": "Favilla KEY",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "Sign in with your Favilla KEY, plugged in or through your phone. Nothing is filled until you press ENTER on the KEY.",
   "action": {
     "default_title": "Favilla KEY",

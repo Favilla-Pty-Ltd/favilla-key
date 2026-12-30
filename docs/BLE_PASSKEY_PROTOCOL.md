@@ -244,6 +244,7 @@ the KEY now answers `0xBF [0x3A][0x06 busy]` whenever an answer cannot go.
 | `0x56` DUP_TIDY (11hl) | none | `0xB1 [status]`, then PW_RESULT; see "Tidy duplicates" below |
 | `0x57` DUP_GROUPS (11hl) | none | `0xC6` **enc** `[status][n]` then `[k][id 8 x k]` per group, see "Tidy duplicates" below |
 | `0x58` PW_ALSO (11hs) | **enc** `[op][id 8][wLen][website]` | `0xB1 [status]`, then PW_RESULT; see "One login per site and username" below |
+| `0x60` PW_PUT_BACK (11jk) | `[id 8]` of the old copy | `0xB1 [status]`, then PW_RESULT; see "Old copies from CHANGE PASSWORD" below |
 | `0x59` PW_MERGE (11hs) | `[id keep 8][id other 8]` | `0xB1 [status]`, then PW_RESULT; see "One login per site and username" below |
 | `0x5A` FOLDER_OPEN (11ic) | `[n][challenge 32 x n]`, n 1 or 2 | `0xB1 [status]`; see "The sealed folder" below |
 | `0x5B` FOLDER_RESULT (11ic) | none | `0xC7` **enc** `[state]` (+ `[n][answer 32 x n]` when done) |
@@ -1067,9 +1068,16 @@ No bytes changed on the app channel. What the app sees:
   page may show it with an OLD tag under its login.
 - The KEY finishes it from the copy's MORE: NEW ONE WORKS deletes the copy;
   PUT THIS ONE BACK writes the old password back into the login and deletes
-  the copy. The app can do the first with `PW_DELETE` on the copy's id. Put
-  back needs the old password, which the app does not hold, so it is done on
-  the KEY.
+  the copy. The app can do the first with `PW_DELETE` on the copy's id, and the
+  second with `PW_PUT_BACK`: the KEY has the old password, the app never sees it.
+- **`0x60` PW_PUT_BACK (11jk)**, body `[id 8]`, the old copy's id (not encrypted,
+  as PW_MERGE). VAULT mode, the VAULT PIN in. `0xB1 [status]` at once: `0x00`
+  asked, `0x03` no such entry, `0x07` it is not an old copy (or a KEY before
+  11jk), `0x04`, `0x05`, `0x06` as for PW_SAVE. The KEY then shows OLD PASSWORD,
+  the site and username, "Use the old password again", and waits for a held ENTER
+  (1 s; BACK or 60 s refuses). PW_RESULT reports as for a save; its id is the
+  login's. The login keeps its id, code, note and websites. If the login or the
+  copy changed while the KEY asked, PW_RESULT says changed: read the list again.
 - When the login itself is gone (no entry with the copy's name less ` (old)`
   and the same username), the copy holds the only password. PUT THIS ONE BACK
   then takes the tag off its name (11ji). The app can do that itself, on older

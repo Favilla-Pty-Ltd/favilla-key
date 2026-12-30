@@ -22,7 +22,7 @@ SETUP = [("passphrase.h", ["=static const uint8_t PP_ICON_NEWWALLET_A4[", "=stat
          ("key/restore.inc", ["obIconCheck", "obIconArrow", "obTwoCards", "obGenuine", "obNewOrRestore", "obFinishPage"]),
          ("key/brand.inc", ["holdBarBegin", "holdBarDrawn", "holdBarTick", "verifyFade", "verifyHoldIcon", "pinVerifyChord"])]
 # An old password kept by CHANGE PASSWORD: its menu and its two answers (test_old.h has a pretend vault around them).
-OLD = [("key/passkeys.inc", ["pkFitText"]), ("passkey_life.inc", ["pwRowsPick", "pwIsOld", "pwOldBase", "pwOldNote", "pwLiveOf", "pwOldPromote", "pwOldResolve", "pwMore"])]
+OLD = [("key/passkeys.inc", ["pkFitText"]), ("passkey_life.inc", ["pwRowsPick", "pwIsOld", "pwOldBase", "pwOldNote", "pwLiveOf", "pwOldRestore", "pwOldResolve", "pwMore"])]
 # The NOSTR page and Settings (test_nostr.h has what is around them). "=" is a table or a struct, copied to its closing };
 NOSTR = [("key/menus.inc", ["menuPick", "nostrApps", "runNostrMenu", "networkChangeMode", "runNetworkMenu", "runScreenMenu", "runSoundMenu", "runSleepMenu",
                             "=struct AdvRow", "=static const AdvRow kAdvRows[]", "drawRcmMark", "regTracked", "regDraw", "runAdvancedMenu", "runDeviceMenu", "runSecurityMenu", "runSettingsMenu"])]

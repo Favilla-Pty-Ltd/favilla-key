@@ -24,6 +24,7 @@ header{display:flex;align-items:center;gap:9px;margin-bottom:16px;min-height:28p
 .gear:hover{color:var(--ink);background:var(--card)}
 .gear svg{width:19px;height:19px}
 svg.ic,.gear svg{stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+svg.vault{width:20px;height:20px;fill:currentColor;stroke:none}
 .ic{width:19px;height:19px;flex-shrink:0}
 
 .site{display:flex;align-items:center;gap:12px;margin-bottom:16px}
