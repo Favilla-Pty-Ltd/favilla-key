@@ -7,7 +7,8 @@
   var F = root.FavillaChan, D = root.FavillaDev, N = root.FavillaNostr, C = F.C;
   var HEX = /^[0-9a-f]{64}$/, enc = new TextEncoder(), dec = new TextDecoder();
   var PART = 440, EVENT_MAX = 32768, ASK_MS = 100000, OTHER_MS = 30000, PRESS_MS = 2600, POLL_MS = 250;
-  var T = { poll: POLL_MS, press: PRESS_MS };   // the tests shorten these
+  var AUTH_MAX = 10, AUTH_WAIT_MS = 30000;   // relay sign-ins waiting for one site, and for how long
+  var T = { poll: POLL_MS, press: PRESS_MS, auth: AUTH_WAIT_MS };   // the tests shorten these
   var DROP_UNPAIRED = 1, DROP_UNAUTHORISED = 2;
   var FOLD = { ASKING: 0, DONE: 1, REFUSED: 2, TIMEOUT: 3 };
   function Say(text, quiet){ this.text = text; this.quiet = !!quiet; }   // what the owner and the page are told
@@ -170,10 +171,25 @@
     return chrome.storage.session.set({ nostrNow: now }).then(function(){ return chrome.action.openPopup(job.win === undefined ? undefined : { windowId: job.win }); })
       .catch(function(){ chrome.action.setBadgeBackgroundColor({ color: '#C9A45C' }); chrome.action.setBadgeText({ text: '!', tabId: job.tab }); }).catch(function(){});   // an older browser: the badge says to look
   }
+  // A site signs in to its relays by itself, dozens at once when it opens (the owner's bench, 31 Dec 2026: a line of
+  // 1.3 s each, close to a minute long). What a person did goes ahead of those; a site has at most ten of them
+  // waiting, the newest for each relay, and one that waited 30 s is refused, not signed for nobody.
+  function relayOf(m, p){
+    if(m !== 'sign_event' || !p[0] || p[0].kind !== 22242) return null;
+    var t = Array.isArray(p[0].tags) ? p[0].tags.find(function(x){ return Array.isArray(x) && x[0] === 'relay'; }) : null;
+    return t && typeof t[1] === 'string' ? t[1] : '';
+  }
+  function late(j){ j.done({ ok: false, e: 'Favilla KEY: too many relay sign-ins at once' }); }
+  function next(){
+    var now = Date.now();
+    queue = queue.filter(function(j){ if(j.relay === null || now - j.at < T.auth) return true; late(j); return false; });
+    var k = queue.findIndex(function(j){ return j.relay === null; });
+    return queue.splice(k < 0 ? 0 : k, 1)[0];
+  }
   function clear(job){ chrome.storage.session.remove('nostrNow').catch(function(){}); chrome.action.setBadgeText({ text: '', tabId: job.tab }).catch(function(){}); }
   async function pump(){
     if(busy) return;
-    while((busy = queue.shift())){
+    while((busy = next())){
       var job = busy;
       try { job.done({ ok: true, v: await run(job) }); if(job.shown) clear(job); }
       catch(e){
@@ -190,8 +206,14 @@
     if(msg.type === 'favilla-nostr' && sender.tab && sender.frameId === 0){
       var host = hostOf(sender.tab.url || sender.url || '');
       if(!host || typeof msg.m !== 'string' || !Array.isArray(msg.p)){ reply({ ok: false, e: 'Favilla KEY: not on this page' }); return; }
-      if(queue.length >= 40 || queue.filter(function(j){ return j.host === host; }).length >= 20){ reply({ ok: false, e: 'Favilla KEY: too many requests at once' }); return; }
-      queue.push({ m: msg.m, p: msg.p, host: host, tab: sender.tab.id, win: sender.tab.windowId, active: !!sender.tab.active, done: reply }); pump();
+      var relay = relayOf(msg.m, msg.p), mine = queue.filter(function(j){ return j.host === host && (j.relay === null) === (relay === null); });
+      if(relay !== null){
+        var old = relay && mine.find(function(j){ return j.relay === relay; });
+        if(old){ queue.splice(queue.indexOf(old), 1); late(old); }
+        else if(mine.length >= AUTH_MAX){ reply({ ok: false, e: 'Favilla KEY: too many relay sign-ins at once' }); return; }
+      }
+      if(queue.length >= 60 || (relay === null && mine.length >= 20)){ reply({ ok: false, e: 'Favilla KEY: too many requests at once' }); return; }
+      queue.push({ m: msg.m, p: msg.p, host: host, tab: sender.tab.id, win: sender.tab.windowId, active: !!sender.tab.active, relay: relay, at: Date.now(), done: reply }); pump();
       return true;
     }
     if(sender.tab && !(sender.url || '').startsWith(chrome.runtime.getURL(''))) return;   // the rest is for the extension's own pages
