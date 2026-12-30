@@ -50,6 +50,13 @@ K2 = dict(KEY, path=b"p2", serial_number="3C8427000001")
 code, res = ar.read(wait=3, hid=Hid([KEY, K2], good_after(0)), list_ports=NOSER); ok(code == 5 and len(res["macs"]) == 2, "two KEYs -> 5 with both MACs")
 code, res = ar.read(mac="3c:84:27:00:00:01", wait=3, hid=Hid([KEY, K2], good_after(0)), list_ports=NOSER); ok(code == 0 and res["mac"] == "3C8427000001", "--mac picks one")
 
+A1 = dict(KEY, serial_number="1"); A2 = dict(A1, path=b"p2")   # 11jf: every KEY sends the same serial number
+code, res = ar.read(wait=3, hid=Hid([A1], good_after(0)), list_ports=NOSER); ok(code == 0 and res["pk"] == PK.hex() and res["mac"] == "" and "mac_checked" not in res, "a KEY that keeps its MAC to itself is read; no made-up MAC")
+code, res = ar.read(mac="3c:84:27:00:00:01", wait=3, hid=Hid([A1], good_after(0)), list_ports=NOSER); ok(code == 0 and res["mac"] == "" and res["mac_checked"] is False, "--mac with that KEY alone: read, and says the MAC was not checked")
+code, res = ar.read(mac="3c:84:27:00:00:01", wait=3, hid=Hid([A1, A2], good_after(0)), list_ports=NOSER); ok(code == 5 and "one at a time" in res["error"], "two of them -> 5, one at a time")
+code, res = ar.read(mac="3c:84:27:00:00:01", wait=3, hid=Hid([A1, K2], good_after(0)), list_ports=NOSER); ok(code == 0 and res["mac"] == "3C8427000001", "--mac still picks the KEY that does give it")
+code, res = ar.read(mac="3c:84:27:00:00:09", wait=3, hid=Hid([KEY], good_after(0)), list_ports=NOSER); ok(code == 2, "--mac never takes a KEY with another MAC")
+
 # ---- the serial port (release builds) ----
 class Port:
     def __init__(s, dev, pid, sn): s.device, s.vid, s.pid, s.serial_number = dev, 0x303A, pid, sn

@@ -22,6 +22,8 @@ did), which shows the key really signs inside that KEY's SE.
     python tools/attest_read.py                  the one KEY plugged in
     python tools/attest_read.py --list           every KEY seen, with its MAC
     python tools/attest_read.py --mac 3C8427...  one KEY when several are in
+                                                 (KEYs from 11jf do not give their MAC
+                                                 over USB: plug in one at a time)
     python tools/attest_read.py --wdt            why the KEY last restarted
                                                  (`wdt last`, over the channel)
 
@@ -51,7 +53,33 @@ RESET_REASONS = {0: "unknown", 1: "power on", 2: "external pin", 3: "software re
 
 
 def _norm_mac(s):
-    return (s or "").replace(":", "").upper()
+    """A MAC as 12 hex digits, or "" for anything else. From 11jf a KEY without the USB serial
+    port sends the same serial number ("1") as every other KEY, not its MAC (src/usb_id.h)."""
+    s = (s or "").replace(":", "").upper()
+    return s if re.fullmatch(r"[0-9A-F]{12}", s) else ""
+
+
+ONE_AT_A_TIME = "more than one KEY plugged in, and they do not say which is which: plug in one at a time"
+
+
+def _pick(keys, mac):
+    """The KEYs that can be the one asked for. A KEY that does not give its MAC is taken only
+    when it is the only one plugged in; the result then says "mac_checked": false."""
+    want = _norm_mac(mac) if mac else ""
+    if not mac:
+        return keys
+    hit = [k for k in keys if want and _norm_mac(k.get("serial_number")) == want]
+    return hit or [k for k in keys if not _norm_mac(k.get("serial_number"))]
+
+
+def _many(keys):
+    macs = [_norm_mac(k.get("serial_number")) for k in keys]
+    return 5, {"error": "more than one KEY plugged in: use --mac" if all(macs) else ONE_AT_A_TIME, "macs": macs}
+
+
+def _mac_of(key, asked):
+    m = _norm_mac(key.get("serial_number"))
+    return {"mac": m} if m or not asked else {"mac": "", "mac_checked": False}
 
 
 # ---- the extension's USB channel (builds with it) ----
@@ -131,16 +159,15 @@ def read_wdt(mac=None, wait=10.0, hid=None):
     """-> (code, result dict): why the KEY last restarted. Channel builds only."""
     hid, _, _ = _load_libs(hid, None, None)
     keys = _hid_keys(hid) if hid else []
-    if mac:
-        keys = [k for k in keys if _norm_mac(k.get("serial_number")) == _norm_mac(mac)]
+    keys = _pick(keys, mac)
     if not keys:
         return 2, {"error": "no Favilla KEY found on the USB channel"}
     if len(keys) > 1:
-        return 5, {"error": "more than one KEY plugged in: use --mac", "macs": [_norm_mac(k.get("serial_number")) for k in keys]}
+        return _many(keys)
     res = _hid_wdt(hid, keys[0], wait)
     if res is None:
         return 4, {"error": "no answer to WDT (firmware older than 11en?)"}
-    res["mac"] = _norm_mac(keys[0].get("serial_number"))
+    res.update(_mac_of(keys[0], mac))
     return 0, res
 
 
@@ -197,16 +224,14 @@ def read(mac=None, wait=20.0, hid=None, serial_mod=None, list_ports=None):
     """-> (code, result dict). code 0 = ok; see the module text for the others."""
     hid, serial_mod, list_ports = _load_libs(hid, serial_mod, list_ports)
     want = _norm_mac(mac) if mac else None
-    keys = _hid_keys(hid) if hid else []
-    if want:
-        keys = [k for k in keys if _norm_mac(k.get("serial_number")) == want]
+    keys = _pick(_hid_keys(hid) if hid else [], mac)
     if len(keys) > 1:
-        return 5, {"error": "more than one KEY plugged in: use --mac", "macs": [_norm_mac(k.get("serial_number")) for k in keys]}
+        return _many(keys)
     if keys:
         res = _hid_read(hid, keys[0], wait)
         if res is None:
             return 4, {"error": "no answer on the USB channel (firmware older than 11eh?)"}
-        res.update(via="usb channel", mac=_norm_mac(keys[0].get("serial_number")))
+        res.update(via="usb channel", **_mac_of(keys[0], mac))
         return (3 if "error" in res else 0), res
     ports = _serial_ports(list_ports) if list_ports else []
     if want:

@@ -38,6 +38,7 @@
 // =============================================================================
 #pragma once
 extern const char g_fwDrop[];   // 8y: the bench drop name (main.cpp)
+#include "usb_id.h"
 #include "services/gatt/ble_svc_gatt.h"   // 8y: ble_svc_gatt_changed
 #if defined(FAVILLA_FIDO_PROBE) && defined(FAVILLA_BLE_KBD)
 #include <Arduino.h>
@@ -1000,7 +1001,7 @@ static int gattAccess(uint16_t conn, uint16_t, struct ble_gatt_access_ctxt* c, v
       case A_MAP:     rc = os_mbuf_append(c->om, REPORT_MAP, sizeof REPORT_MAP); break;
       case A_IN:      { const uint8_t v[8] = { 0 }; rc = os_mbuf_append(c->om, v, 8); } break;                          // never a keystroke on read
       case A_IN_REF:  { const uint8_t v[2] = { 1, 0x01 }; rc = os_mbuf_append(c->om, v, 2); } break;                    // report ID 1, input
-      case A_PNP:     { const uint8_t v[7] = { 0x02, 0x3A, 0x30, 0x02, 0x1F, 0x00, 0x01 }; rc = os_mbuf_append(c->om, v, 7); } break;   // USB-IF source, VID 0x303A, PID 0x1F02, v1.0 (little-endian)
+      case A_PNP:     { const uint8_t v[7] = { 0x02, FAVILLA_USB_VID & 0xFF, FAVILLA_USB_VID >> 8, FAVILLA_BT_PID & 0xFF, FAVILLA_BT_PID >> 8, 0x00, 0x01 }; rc = os_mbuf_append(c->om, v, 7); } break;   // USB-IF source, the IDs in usb_id.h, v1.0 (little-endian)
       case A_MANUF:   { static const char m[] = "Favilla"; rc = os_mbuf_append(c->om, m, sizeof m - 1); } break;
       case A_BAT:     { const uint8_t v = 100; rc = os_mbuf_append(c->om, &v, 1); } break;
       case A_PROBE:   {   // 8y: the Favilla app's probe. Encrypted read only: proves the app reached THIS KEY on the bonded link.

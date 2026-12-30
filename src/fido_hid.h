@@ -50,6 +50,8 @@
 #pragma once
 #ifdef FAVILLA_FIDO_PROBE
 #include "USB.h"
+#include "esp32-hal-tinyusb.h"
+#include "usb_id.h"
 #include "esp_system.h"
 #include "soc/rtc_cntl_reg.h"      // RTC_CNTL_OPTION1_REG / RTC_CNTL_FORCE_DOWNLOAD_BOOT
 #include "soc/rtc_cntl_struct.h"   // RTCCNTL.usb_conf: which controller owns the internal USB PHY
@@ -1075,7 +1077,11 @@ static void startUsb() {
   // from the serial-port build's, and Windows reused the cached per-interface
   // drivers for the same ID: the keyboard interface came up with no HID driver
   // ("Favilla KEY keyboard" under Universal Serial Bus devices) and could not type.
-  USB.PID(0x1F01);   // bench only, under Espressif's 303A
+  // 11jf: the names and the serial number too (usb_id.h). They were the chip maker's
+  // board name and the chip's MAC address.
+  USB.VID(FAVILLA_USB_VID); USB.PID(FAVILLA_USB_PID);
+  USB.productName(FAVILLA_USB_PRODUCT); USB.manufacturerName(FAVILLA_USB_MANUFACTURER);
+  USB.serialNumber(FAVILLA_USB_SERIAL);
   USB.begin();   // 6f: with the serial port on, the core starts USB at boot; without it nothing did (6e: no USB at all)
 #endif
 }
@@ -1105,4 +1111,17 @@ static void wipe() {
 }
 
 }  // namespace fido
+
+// 11jf: with the USB serial port on, the core starts USB before any of our code runs
+// (app_main, before initArduino), so the names go in on its way to TinyUSB
+// (-Wl,--wrap=tinyusb_init, in every env of this file). Those builds keep the serial
+// port's product ID (esptool looks for it) and the MAC as the serial number (it keeps
+// each bench board on its own COM port); they never ship.
+extern "C" esp_err_t __real_tinyusb_init(tinyusb_device_config_t* c);
+extern "C" esp_err_t __wrap_tinyusb_init(tinyusb_device_config_t* c) {
+#if ARDUINO_USB_CDC_ON_BOOT
+  c->product_name = FAVILLA_USB_PRODUCT; c->manufacturer_name = FAVILLA_USB_MANUFACTURER;
+#endif
+  return __real_tinyusb_init(c);
+}
 #endif  // FAVILLA_FIDO_PROBE
