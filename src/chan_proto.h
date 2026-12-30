@@ -199,6 +199,24 @@ enum : uint8_t {
   //               left the copy itself is the login again. S_NO_MATCH no such entry,
   //               S_BAD_REQUEST it is not an old copy. A KEY before 11jk: 0x07.
   C_PW_PUT_BACK = 0x60,
+  // 11jl (30 Dec 2026, #185): Nostr for websites (NIP-07), the browser extension over USB, the
+  // NOSTR USB life. Each site is one NIP-46 app. Messages are at most MSG_MAX, so an event or
+  // the replies go in parts. Nothing here is encrypted by the channel (a cable, and every
+  // event is NIP-44 already), all of it carries the mac and the counter.
+  //  NOSTR_INFO         [unix time 8, big endian] -> R_NOSTR_INFO [status], and when S_OK
+  //                     [owner's pubkey 32][more of the 16 app places are free 0 or 1].
+  //                     Sets the KEY's clock, as TIME does. S_LOCKED: the PIN is not in.
+  //  BUNKER_ACCEPT      [n][name][client pubkey 32][s][secret] in the clear -> R_ACK [status].
+  //                     The KEY asks "NEW WEBSITE <name>"; the site may not read messages
+  //                     until the owner turns that on on the KEY.
+  //  BUNKER_MINT_RESULT no body -> R_BUNKER_MINT [state], and when FOLD_DONE [bunker key 32].
+  //  BUNKER_REVOKE      [client pubkey 32] -> R_ACK [status].
+  //  NIP46              [offset u16 LE][total u16 LE][part] of one kind 24133 event, in order,
+  //                     from offset 0 -> R_ACK [status]; the last part hands the event over.
+  //  NIP46_POLL         [offset u16 LE] -> R_NIP46 [total u16 LE][part]. Offset 0 collects the
+  //                     replies waiting (the body R_NIP46 has over Bluetooth) and holds them
+  //                     for the parts that follow.
+  C_NOSTR_INFO = 0x61, R_NOSTR_INFO = 0xC9,
 };
 constexpr size_t MINT_NAME_MAX = 23;   // BP_LABEL_MAX - 1
 // 11ic: R_FOLDER's state
@@ -608,6 +626,12 @@ inline int appRxFeed(AppRx& s, uint8_t* rx, const uint8_t r[REPORT], uint32_t no
 // ([id 1][len 2 LE][value]) x hCount [bodyLen 2 LE][body]. Path printable
 // 0x21..0x7E, 1..2048, starting /api/; header ids 1 (session) 2 (auth) 3
 // (counter), each up to 1024; the body up to API_BODY_MAX and exactly the rest.
+// 11jl: one part of a whole that is too long for a message: [offset u16 LE][total u16 LE][part].
+inline bool parsePart(const uint8_t* b, size_t bl, size_t* off, size_t* total, const uint8_t** part, size_t* n){
+  if(!b || bl < 5) return false;
+  *off = (size_t)(b[0] | (b[1] << 8)); *total = (size_t)(b[2] | (b[3] << 8)); *part = b + 4; *n = bl - 4;
+  return *total > 0 && *off + *n <= *total;
+}
 struct ApiReq { uint8_t meth; const char* full; size_t fullLen, pathLen; const char* hv[4]; size_t hl[4]; const uint8_t* body; size_t bodyLen; };
 inline uint16_t rd16le(const uint8_t* p){ return (uint16_t)(p[0] | (p[1] << 8)); }
 inline bool apiDecode(const uint8_t* b, size_t n, ApiReq* q){

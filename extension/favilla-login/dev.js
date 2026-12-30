@@ -35,7 +35,11 @@
   function choose(){
     return navigator.hid.requestDevice({ filters: FILTER }).then(function(list){ return list.length ? use(list[0]) : null; });
   }
-  function send(m){ var p = Promise.resolve(); F.frag(m).forEach(function(r){ p = p.then(function(){ return dev.sendReport(0, r); }); }); return p; }
+  // 0.9.0: whole messages only: the pop-up, Settings and the worker each hold the KEY, and two messages in pieces at once would mix
+  function send(m){
+    function go(){ var p = Promise.resolve(); F.frag(m).forEach(function(r){ p = p.then(function(){ return dev.sendReport(0, r); }); }); return p; }
+    return (navigator.locks && navigator.locks.request) ? navigator.locks.request('favilla-send', go) : go();
+  }
   // the next message (that matches, if a test is given); late answers to older requests are dropped
   function recv(ms, match){
     return new Promise(function(res, rej){

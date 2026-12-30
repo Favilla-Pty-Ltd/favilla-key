@@ -10,7 +10,7 @@
   var WHY = { 4: 'Your KEY is not in VAULT mode. Restart it and choose VAULT.', 5: 'Enter the VAULT PIN on your KEY first.', 6: 'Your KEY is busy. Finish what is on its screen.',
               8: 'This browser is not paired with that KEY.', 9: 'Out of step with your KEY. Unpair and pair again.', 10: 'Your KEY is not ready to pair. On the KEY: Settings, Browsers, Pair a browser. Then click Connect my KEY again.',
               11: 'Refused on the KEY. Nothing was saved.', 12: 'Your KEY already has 4 browsers. Remove one in Settings, Browsers on the KEY.' };
-  var LIFE = { 1: 'VAULT mode, PIN not entered yet', 2: 'VAULT mode, ready', 3: 'NOSTR mode (sign-in works in VAULT mode only)', 4: 'another mode' };
+  var LIFE = { 1: 'VAULT mode, PIN not entered yet', 2: 'VAULT mode, ready', 3: 'NOSTR mode over USB, for Nostr websites', 4: 'another mode' };
 
   function refresh(){
     return D.getPair().then(function(p){
@@ -19,7 +19,7 @@
       $('test').disabled = !d || !p;
       if(d) klogStart(); else klogStop();
       $('title').textContent = p || !hid ? 'Settings' : 'Pair this browser';
-      $('pairpage').hidden = !!p || !hid; $('keypage').hidden = !p && hid; $('signpage').hidden = !p;
+      $('pairpage').hidden = !!p || !hid; $('keypage').hidden = !p && hid; $('signpage').hidden = $('nostrpage').hidden = !p;
       if(!hid){ $('state').textContent = 'No USB in this browser'; $('statesub').textContent = 'Use Chrome or Edge to plug your KEY in. Signing in with your phone works here.'; $('connect').hidden = $('forget').hidden = true; return; }
       if(!p) return;
       $('state').textContent = d ? 'Paired and plugged in' : 'Paired, not plugged in';
@@ -96,6 +96,22 @@
   }
   $('auto').addEventListener('change', function(){ chrome.storage.local.set({ auto: $('auto').checked }); say($('auto').checked ? 'Your KEY is asked on login pages.' : 'Your KEY is asked only when you click Favilla.'); });
   loadAuto();
+  // 0.9.0 (#185): Nostr websites (on by default), and the ones the KEY let in
+  function loadNostr(){
+    return chrome.storage.local.get(['nostr', 'nsites']).then(function(v){
+      $('nostron').checked = v.nostr !== false;
+      var s = v.nsites || {}, list = Object.keys(s).sort(), ul = $('nlist'); ul.textContent = '';
+      $('nwrap').hidden = !list.length; $('ncount').textContent = list.length + (list.length === 1 ? ' site' : ' sites');
+      list.forEach(function(h){
+        var li = document.createElement('li'), sp = document.createElement('span'), b = document.createElement('button');
+        sp.textContent = h; b.textContent = 'Disconnect'; b.className = 'act';
+        b.addEventListener('click', function(){ b.disabled = true; chrome.runtime.sendMessage({ type: 'favilla-nostr-forget', host: h }).then(function(r){ say(r && r.key ? 'Disconnected, here and on your KEY.' : 'Disconnected here. Remove it on the KEY too: NOSTR, Websites.'); return loadNostr(); }); });
+        li.appendChild(sp); li.appendChild(b); ul.appendChild(li);
+      });
+    });
+  }
+  $('nostron').addEventListener('change', function(){ chrome.storage.local.set({ nostr: $('nostron').checked }); say($('nostron').checked ? 'Nostr websites can ask your KEY. Refresh the ones that are open.' : 'Nostr websites cannot ask your KEY. Refresh the ones that are open.'); });
+  loadNostr();
   $('ver').textContent = 'Version ' + chrome.runtime.getManifest().version;
 
   // 11u: the KEY's log and console over the channel (bench builds only; the

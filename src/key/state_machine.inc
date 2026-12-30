@@ -8,7 +8,7 @@ void runStateMachine(){
   if(relay1Enabled) webSocket.loop();
   if(relay2Enabled) webSocket2.loop();
   nip46ReplyPump();   // 20 Oct 2026: replies built by the worker task go out here
-  if(g_nostrBtLife) btbPump();   // 10p (issue #11): a request the phone brought over Bluetooth
+  if(nostrCarried()) btbPump();   // 10p (issue #11): a request the phone brought over Bluetooth
   if(g_nostrBtLife) cgDayPumpPhone();   // 11bu: CIPHER's day block the app sent on connect
   // EOSE-liveness failover. A relay can accept the TLS/WebSocket connection but
   // never send EOSE for our subscription (observed: relay.primal.net connecting
@@ -2247,6 +2247,7 @@ void runStateMachine(){
         if(strncmp(p,"nostrconnect://",15)==0){
           if(!allowNostr){ dispError("Not a Bitcoin QR"); errorPause(); nextState=ST_MENU; break; }
           if(!wallet.exists||!wallet.unlocked){dispError("Unlock keys first");errorPause();nextState=ST_MENU;break;}
+          if(g_nostrUsbLife){ dispFailureFor("Needs Wi-Fi", "Or scan it with Favilla"); nextState=ST_MENU; break; }   // 11jl
           if(g_nostrBtLife){   // 11jh: no relay here; the phone has them
             dispFailureFor("Use the app", "Scan it with Favilla"); nextState=ST_MENU; break; }
           if(parseNostrConnect(p)){

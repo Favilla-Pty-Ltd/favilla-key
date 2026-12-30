@@ -4,7 +4,7 @@
 // (sender.tab.url), never from the page. Nothing here ever holds a password.
 // 0.6.0: the pairing keys in storage are for the extension's own pages, not for the scripts beside a web page.
 try { chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' }).catch(function(){}); } catch(e){}
-importScripts('chan.js', 'dev.js', 'nostr.js', 'link.js', 'linkio.js', 'linksession.js');
+importScripts('chan.js', 'dev.js', 'nostr.js', 'link.js', 'linkio.js', 'linksession.js', 'nip07bg.js');
 var F = self.FavillaChan, D = self.FavillaDev;
 
 // 0.5.18 (bench 24 Nov: after the KEY restarted or was replugged, sign-ins did

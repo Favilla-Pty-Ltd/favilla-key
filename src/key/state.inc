@@ -83,6 +83,7 @@ bool menuItemEnabled(int i){
 #define MODE_HOTSPOT  1
 #define MODE_NETWORK  2
 #define MODE_AUTO     3
+#define MODE_USB       5   // 11jl: a Change mode answer only (the NOSTR USB life, sys/nbt = 2); never saved as deviceMode
 #define MODE_BLUETOOTH 4   // 9p: a Change mode answer only (the NOSTR Bluetooth life, sys/nbt); never saved as deviceMode
 #define MODE_UNSET   -1
 int deviceMode=MODE_UNSET;
@@ -132,6 +133,15 @@ bool g_btLife = false;
 // air-gap life: esp_wifi_init is refused) and Bluetooth on: the iPhone app runs
 // the KEY's PWA and reaches its /api handlers over the app channel (API 0x3A).
 bool g_nostrBtLife = false;
+// 11jl (30 Dec 2026, #185, the owner's ruling): the NOSTR USB life. Websites on a computer
+// ask through the browser extension over the cable (window.nostr, NIP-07): each site is a
+// NIP-46 app of this KEY, let in with ENTER. No radio at all: an air-gap life for Wi-Fi and
+// Bluetooth. Requests take the Bluetooth bunker's own road (btbSubmit, btbBuild).
+#if defined(FAVILLA_VCHAN) && defined(FAVILLA_BLE_KBD) && defined(FAVILLA_PK_RESTORABLE) && defined(FAVILLA_PASSKEY_DOOR)
+#define FAVILLA_NOSTR_USB
+#endif
+bool g_nostrUsbLife = false;
+static inline bool nostrCarried(){ return g_nostrBtLife || g_nostrUsbLife; }   // a phone or a browser brings the requests: no relay here
 #if defined(FAVILLA_RF_TEST) && defined(FAVILLA_BLE_KBD)
 // 15 Nov 2026 (EMC lab build only): the RF test and EMC pages may start
 // Bluetooth in a NOSTR Wi-Fi life. Its memory is normally released before
@@ -144,6 +154,8 @@ static void rfBtFlagSet(bool on){ nvs_handle_t h; if(nvs_open("favbt", NVS_READW
 #endif
 static void nbtSave(bool on){ Preferences p; if(p.begin("sys", false)){ p.putUChar("nbt", on ? 1 : 0); p.end(); } }
 static bool nbtLoad(){ Preferences p; if(!p.begin("sys", true)) return false; const bool on = p.getUChar("nbt", 0) == 1; p.end(); return on; }
+static void nusSave(){ Preferences p; if(p.begin("sys", false)){ p.putUChar("nbt", 2); p.end(); } }   // 11jl: nbtSave(false) clears this too
+static bool nusLoad(){ Preferences p; if(!p.begin("sys", true)) return false; const bool on = p.getUChar("nbt", 0) == 2; p.end(); return on; }
 // 9p: the footer's Bluetooth glyph: a confirmed phone on an encrypted link.
 #ifdef FAVILLA_BLE_KBD
 bool blekPhoneLinked(){ return blek::s_up && blek::s_conn && blek::s_secure; }
@@ -363,6 +375,7 @@ void eraseLegacyProfileName() {
 }
 
 uint16_t modeColor(int m){
+  if(m==MODE_USB) return C_EB_BRASS;
   if(m==MODE_BLUETOOTH) return C_PURPLE;   // 9p: the colour the NOSTR BT door had
   if(m==MODE_OFFLINE) return C_GREEN;
   if(m==MODE_HOTSPOT) return C_AMBER;
@@ -370,6 +383,7 @@ uint16_t modeColor(int m){
   return C_BLUE;
 }
 const char* modeName(int m){
+  if(m==MODE_USB) return "USB";
   if(m==MODE_BLUETOOTH) return "Bluetooth";
   if(m==MODE_OFFLINE) return "Offline";
   if(m==MODE_HOTSPOT) return "Hotspot";
@@ -377,6 +391,7 @@ const char* modeName(int m){
   return "Network";
 }
 const char* modeDesc(int m){
+  if(m==MODE_USB) return "Websites on a computer.";
   if(m==MODE_BLUETOOTH) return "Phone app only. No Wi-Fi.";
   if(m==MODE_OFFLINE) return "Air-gapped. QR signing only.";
   if(m==MODE_HOTSPOT) return "Device is AP. Phone uses cell.";

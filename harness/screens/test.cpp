@@ -216,11 +216,28 @@ int main(int argc, char** argv){
   puts("The same over Bluetooth");
   g_nostrBtLife = true; effectiveMode = MODE_OFFLINE; v_on = true; v_apps = v_bonds = 1;
   run("", nos); CHECK(has("PHONE") && has("1 paired"), "the phone count"); tidy("nostr"); save("nostr-bluetooth"); v_apps = v_bonds = 0; run("", nos); CHECK(has("None paired"), "none"); v_bonds = 1; run("", nos); CHECK(has("App not paired yet"), "half paired"); tidy("nostr"); v_apps = 1;
-  run("E", nos); CHECK(has("PAIRAPHONE") && has("FORGETPHONES") && has("Bluetooth, Wi-Fi, offline"), "Phones, straight from the NOSTR page"); tidy("phones"); save("nostr-phones"); run("EE", nos); CHECK(g_opened == "pairing;", "pair"); run("EDE", nos); CHECK(g_opened == "forget;", "forget"); run("EDDE", nos); CHECK(g_opened == "modes+bt;", "change mode"); run("EB", nos); CHECK(has("MYNPUB"), "BACK returns to the NOSTR page");
+  run("E", nos); CHECK(has("PAIRAPHONE") && has("FORGETPHONES") && has("Bluetooth, Wi-Fi, USB"), "Phones, straight from the NOSTR page"); tidy("phones"); save("nostr-phones"); run("EE", nos); CHECK(g_opened == "pairing;", "pair"); run("EDE", nos); CHECK(g_opened == "forget;", "forget"); run("EDDE", nos); CHECK(g_opened == "modes+bt;", "change mode"); run("EB", nos); CHECK(has("MYNPUB"), "BACK returns to the NOSTR page");
   run("DE", nos); CHECK(has("Use the Favilla app") && has("then Sign for other apps.") && !bunkerActive, "Apps says where its switch is"); save("nostr-apps-bluetooth"); run("DEB", nos); CHECK(has("MYNPUB"), "and BACK returns");
   run("", set); CHECK(has("PHONES") && has("1 paired") && !has("NETWORK"), "Settings: Phones, no network"); tidy("settings"); save("settings-bluetooth"); run("E", set); CHECK(has("PAIRAPHONE"), "the same page");
   run("UEUEU", set); CHECK(has("PASSKEYS") && !has("HOTSPOT") && !has("WI-FI"), "no Wi-Fi rows in Advanced"); tidy("advanced");
   n_mode = MODE_NETWORK; { bool went = false; try { run("EDDE", nos); } catch (Restarted&) { went = true; } CHECK(went && n_bt == 0 && deviceMode == MODE_NETWORK, "back to Wi-Fi: saved, restart"); } n_mode = MODE_BLUETOOTH; n_bt = -1; run("EDDE", nos); CHECK(n_bt == -1, "Bluetooth again changes nothing"); n_mode = -1;
+
+  puts("NOSTR over USB: websites (#185)");
+  g_nostrBtLife = false; g_nostrUsbLife = true;
+  run("", nos); CHECK(has("BROWSER") && has("WEBSITES") && has("MYNPUB") && has("The ones you allowed"), "Browser, Websites, My npub"); tidy("nostr"); save("nostr-usb");
+  run("DE", nos); CHECK(has("None yet") && has("Sign in with extension."), "no website yet"); save("websites-none"); run("DEB", nos); CHECK(has("MYNPUB"), "and BACK returns");
+  { const char* site[] = {"coracle.social", "WWWWWWWWWWWWWWWWWWWWWWW", "snort.social"}; for (int i = 0; i < 3; i++) { auto& c = bpClients[i * 5]; memset(c.pubHex, 'a' + i, 64); c.role = BP_ROLE_SLAVE; strcpy(c.label, site[i]); n_dmOff[c.pubHex] = i != 2; }
+    memset(bpClients[3].pubHex, 'f', 64); bpClients[3].role = BP_ROLE_MASTER; strcpy(bpClients[3].label, "master");
+    run("DE", nos); CHECK(has("CORACLE.SOCIAL") && has("SNORT.SOCIAL") && has("Cannot read messages") && has("Can read messages") && !has("MASTER"), "the websites, and never a master"); CHECK(barClear(), "the bar"); save("websites");
+    run("DEE", nos); CHECK(has("CORACLE.SOCIAL") && has("MESSAGES") && has("Off. It cannot read them") && has("REMOVE"), "one website"); tidy("website"); save("website");
+    run("DEEE", nos); CHECK(!bpDmOff(bpClients[0].pubHex) && has("On. It can read them"), "messages on"); tidy("website"); run("DEEE", nos); CHECK(bpDmOff(bpClients[0].pubHex), "and off");
+    run("DEEDE", nos); CHECK(has("KEEPIT") && bpClients[0].pubHex[0], "remove asks"); tidy("remove"); save("website-remove"); run("DEEDEE", nos); CHECK(bpClients[0].pubHex[0], "keep it"); run("DEEDEDE", nos); CHECK(!bpClients[0].pubHex[0] && has("SNORT.SOCIAL"), "removed, back to the list");
+    memset(bpClients, 0, sizeof bpClients); }
+  run("", set); CHECK(has("USB") && has("Browsers, mode") && !has("NETWORK"), "Settings: USB, no network"); tidy("settings"); save("settings-usb"); run("E", set); CHECK(has("BROWSERS") && has("USB, Wi-Fi, Bluetooth"), "its page"); tidy("usb"); save("nostr-usb-page"); run("EE", set); CHECK(g_opened == "browsers;", "the paired browsers, the same as VAULT's");
+  run("UEUEU", set); CHECK(!has("HOTSPOT") && !has("WI-FI"), "no Wi-Fi rows in Advanced");
+  for (int m : {(int)MODE_NETWORK, (int)MODE_OFFLINE}) { n_mode = m; n_bt = -1; bool went = false; try { run("EDE", nos); } catch (Restarted&) { went = true; } CHECK(went && n_bt == 0 && deviceMode == m, "to a Wi-Fi mode, or Offline: saved, restart"); }
+  n_mode = MODE_BLUETOOTH; n_bt = -1; { bool went = false; try { run("EDE", nos); } catch (Restarted&) { went = true; } CHECK(went && n_bt == 1, "to Bluetooth: restart"); } n_mode = MODE_USB; n_bt = -1; run("EDE", nos); CHECK(n_bt == -1, "USB again changes nothing");
+  g_nostrUsbLife = false; effectiveMode = deviceMode = MODE_NETWORK; { bool went = false; try { run("EDDE", set); } catch (Restarted&) { went = true; } CHECK(went && n_bt == 2, "Wi-Fi to USB: saved, restart"); } g_nostrBtLife = true; n_bt = -1; { bool went = false; try { run("EDDE", nos); } catch (Restarted&) { went = true; } CHECK(went && n_bt == 2, "Bluetooth to USB: saved, restart"); } n_mode = -1;
 
   puts("Something else needs the screen: every page above lets go");
   for (const char* k : {"E", "UE", "UEE", "UEUE", "DE", "UEDDE"}) { g_script.clear(); for (const char* q = k; *q; q++) g_script.push_back({*q, ""}); g_polls = 0; nextState = ST_RELAYS; n_away = 0; bool out = false; try { runSettingsMenu(); out = true; } catch (ScriptOver&) {} n_away = -1; CHECK(out && nextState == ST_MENU, k); }
@@ -239,10 +256,11 @@ int main(int argc, char** argv){
     n = 0; yes = true; run("", ask); CHECK(!yes, "nothing to approve is a no"); }
   puts("An old password kept by CHANGE PASSWORD"); oldc::test();
   puts("NEW APP: the phone asks to let one more of its apps sign (#182)");
-  { const char* nm = ""; int got = 9; auto ask = [&](){ got = newAppAsk(nm); };
+  { const char* nm = ""; int got = 9; auto ask = [&](){ got = newAppAsk(nm, false); };
     const char* names[] = {"Amethyst", "Primal", "WWWWWWWWWWWWWWWWWWWWWWW", "Coracle Social for Nostr"}; const char* pages[] = {"newapp-amethyst", "newapp-primal", "newapp-widest", "newapp-long"};
     for (int k = 0; k < 4; k++) { char b[24]; snprintf(b, sizeof b, "%s", names[k]); nm = b; got = 9; run("E", ask); CHECK(got == 1, "ENTER lets it in"); CHECK((k == 2 || has(b)) && has("ALLOW") && has("DECLINE"), pages[k]); save(pages[k]);
       got = 9; run("B", ask); CHECK(got == 0, "BACK does not"); }
+    auto web = [&](){ got = newAppAsk(nm, true); }; nm = "coracle.social"; got = 9; run("E", web); CHECK(got == 1 && has("NEW WEBSITE") && has("It cannot read your messages."), "a website (#185)"); save("newapp-website"); run("B", web); CHECK(got == 0, "BACK does not");
     nm = "Amethyst"; wallet.unlocked = false; got = 9; run("", ask); CHECK(got == 0, "locked meanwhile: no"); wallet.unlocked = true; }
   puts("NEW APP: the name in the request");
   { char o[24]; auto p = [&](const char* s, int n = -1){ uint8_t b[40]; size_t l = strlen(s); b[0] = n < 0 ? (uint8_t)l : (uint8_t)n; memcpy(b + 1, s, l); return chan::parseMintName(b, l + 1, o); };

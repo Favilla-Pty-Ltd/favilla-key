@@ -51,6 +51,9 @@ struct Hooks {
   // 11aw: what the page shows for this sign-in (chan::FIELDS_*), told just
   // before request(). May be left null (every ask is then "both").
   void (*fields)(uint8_t fields);
+  // 11jl (#185): a website's request (C_NOSTR_INFO, C_NIP46...), whole and checked: the
+  // KEY answers it itself. Null outside the NOSTR USB life: refused with S_NOT_HERE.
+  void (*nostr)(int ci, const Req& r);
 };
 
 struct Key {
@@ -151,6 +154,11 @@ struct Key {
       memset(site, 0, sizeof site); memset(user, 0, sizeof user);
       uint8_t b = (uint8_t)s; reply(ci, R_ACK, r.ctr, &b, 1); return;
     }
+    if(isNostr(r.cmd)){   // 11jl
+      stats[4]++;
+      if(h.nostr && h.life() == L_NOSTR){ h.nostr(ci, r); return; }
+      stats[5]++; uint8_t b = S_NOT_HERE; reply(ci, R_ERR, r.ctr, &b, 1); return;
+    }
     if(r.cmd == C_CODE_TYPE){   // 11z
       stats[4]++;
       char site[FIELD_MAX + 1]; uint64_t t = 0; uint8_t fl = 0;
@@ -176,6 +184,7 @@ struct Key {
     sendErr(r.cmd, S_BAD_REQUEST);
   }
 
+  static bool isNostr(uint8_t c){ return c == C_NOSTR_INFO || c == C_NIP46 || c == C_NIP46_POLL || c == C_BUNKER_ACCEPT || c == C_BUNKER_MINT_RESULT || c == C_BUNKER_REVOKE; }
   static bool isSignIn(uint8_t c){ return c == C_SIGN_IN || c == C_AUTO_SIGN_IN || c == C_CODE_TYPE; }   // 11z: a code ask is replaceable too
   // 11ah: the camera read a favilla:pair QR while the code was on screen. True
   // when it was this attempt's key and nonce (the pairing is then accepted).

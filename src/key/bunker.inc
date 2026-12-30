@@ -153,7 +153,7 @@ static portMUX_TYPE g_btbInitMux = portMUX_INITIALIZER_UNLOCKED;
 static QueueHandle_t g_btbReqQ = nullptr;          // char* frames (PSRAM), app task -> main loop
 static volatile uint32_t g_btbTaken = 0, g_btbDone = 0;   // tickets: requests queued / run
 static volatile int g_btbJobs = 0;                 // worker jobs from the Bluetooth bunker in flight
-bool btbOn(){ return g_nostrBtLife && wallet.unlocked; }
+bool btbOn(){ return nostrCarried() && wallet.unlocked; }
 static bool btbInit(){
   if(g_btbMx && g_btbReqQ) return true;
   SemaphoreHandle_t m = xSemaphoreCreateMutex(); QueueHandle_t q = xQueueCreate(8, sizeof(char*));
@@ -320,9 +320,9 @@ static bool nip46BuildResponse(const char* req_id,const char* result,const char*
   relay_msg="[\"EVENT\","+pub+"]";
   id_hex_out = id_hex;
   // 10p (issue #11): one relay message must fit one R_NIP46 answer.
-  if(g_nostrBtLife && relay_msg.length() > BTB_MSG_MAX && !(err && err[0])){
-    LOG_NIP46("[BTB] reply %u bytes, over %u: answering \"too large for Bluetooth\" instead\n", (unsigned)relay_msg.length(), (unsigned)BTB_MSG_MAX);
-    relay_msg = String(); return nip46BuildResponse(req_id, "null", to_hex, "too large for Bluetooth", false, pumpWs, relay_msg, id_hex_out);
+  if(nostrCarried() && relay_msg.length() > BTB_MSG_MAX && !(err && err[0])){
+    LOG_NIP46("[BTB] reply %u bytes, over %u: answering \"too large for this link\" instead\n", (unsigned)relay_msg.length(), (unsigned)BTB_MSG_MAX);
+    relay_msg = String(); return nip46BuildResponse(req_id, "null", to_hex, "too large for this link", false, pumpWs, relay_msg, id_hex_out);
   }
   LOG_NIP46("[NIP46] Response event (first 300): %s\n", relay_msg.substring(0,300).c_str());
   LOG_NIP46("[NIP46] Response event (tags area): %s\n", relay_msg.substring(200,400).c_str());
@@ -342,7 +342,7 @@ static void nip46SendBuilt(const String& relay_msg, const String& id_hex, uint32
   g_ecdhHits = 0; g_ecdhMisses = 0;
   if(wsInitialised)  webSocket.sendTXT(relay_msg.c_str());
   if(ws2Initialised) webSocket2.sendTXT(relay_msg.c_str());
-  if(g_nostrBtLife){ btbOutAdd(relay_msg); btbReplyNudge(); }   // 10p: the phone collects it (R_NIP46); 11gl: nudged at once
+  if(nostrCarried()){ btbOutAdd(relay_msg); btbReplyNudge(); }   // 10p: the phone collects it (R_NIP46); 11gl: nudged at once
   // Mark "we're talking to a client right now" — drives the green B
   // indicator. Catches all NIP-46 method responses, including silent
   // reconnects where a returning client just sends get_public_key.
@@ -370,7 +370,7 @@ bool bpAcceptApp(const char* client, const char* label, const char* secret, uint
   toHex(r, 16, id);
   const int t = bpMintToken(BP_ROLE_SLAVE, label, tok);   // a link nobody sees: it carries the new bunker key to this app
   if(t < 0) return false;
-  if(g_nostrBtLife) g_btbBkAware = true;
+  if(nostrCarried()) g_btbBkAware = true;
   bkSignerHexFor(String(tok), h);
   bool ok = bpClientAdd(client, BP_ROLE_SLAVE, label) >= 0;
   if(ok){
@@ -506,7 +506,7 @@ void nip46ReplyPump(){
   Nip46Reply* r;
   while(g_nip46ReplyQ && xQueueReceive(g_nip46ReplyQ, &r, 0)==pdTRUE){
     if(!r) continue;
-    if(wsInitialised || ws2Initialised || g_nostrBtLife) nip46SendBuilt(String(r->relayMsg), String(r->idHex), r->t0);   // 10p: and the Bluetooth bunker
+    if(wsInitialised || ws2Initialised || nostrCarried()) nip46SendBuilt(String(r->relayMsg), String(r->idHex), r->t0);   // 10p: and the Bluetooth bunker
     free(r->relayMsg); free(r);
   }
   if(!bunkerActive && !wsStarted && !btbOn()) nip46WorkerStop();
@@ -572,7 +572,7 @@ static void nip46CryptExec(){
         strlcpy(j->id, pendingId, sizeof(j->id)); strlcpy(j->from, pendingFrom, sizeof(j->from));
         memcpy(j->their, their, 32);
         j->isDecrypt = isDecrypt; j->isNip04 = isNip04; j->oversize = g_nip46ReqNip44Oversize;
-        j->t0 = g_nip46ReqStartMs; j->payload = pc; j->bt = g_nostrBtLife;
+        j->t0 = g_nip46ReqStartMs; j->payload = pc; j->bt = nostrCarried();
         if(j->bt) g_btbJobs++;   // 10p: counted before the worker can finish it
         if(xQueueSend(g_nip46JobQ, &j, 0) == pdTRUE){
           // 11gl (#52, bench 28 Nov): the worker's G0 sign and its host check and
@@ -1147,7 +1147,7 @@ void processNip46Request(const char* payload){
       if(a.size() == 0) a.add("wss://relay.favillakey.io");
       String out; serializeJson(d, out);
       sendNip46Response(pendingId, out.c_str(), pendingFrom);
-      if(!g_nostrBtLife && ncSession.active) g_ncReturnAt = millis() + 4000;   // then the KEY goes back to its own
+      if(!nostrCarried() && ncSession.active) g_ncReturnAt = millis() + 4000;   // then the KEY goes back to its own
     } else
     sendNip46Response(pendingId,"null",pendingFrom);
   } else if(strcmp(method,"ping")==0){

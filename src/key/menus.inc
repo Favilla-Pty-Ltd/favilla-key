@@ -5,13 +5,14 @@
 // restart (Bluetooth or Wi-Fi is decided once, at boot: the controller choke
 // point and the "no Wi-Fi" guarantee are per boot). The door stays NOSTR across
 // the soft reset (doorSave, and the G0 holds it). ENTER restarts, BACK cancels.
-static bool nostrRadioRestartAsk(bool toBt){
+static bool nostrRadioRestartAsk(int to){   // MODE_BLUETOOTH, MODE_USB, or a Wi-Fi mode
+  const bool toBt = to == MODE_BLUETOOTH, toUsb = to == MODE_USB;
   spr.fillSprite(C_BG);
   uiHeader("CHANGE MODE", C_EB_BRASS);
   fSet(F_BODY);
-  spr.setTextColor(C_EB_INK); fDrawCentre(toBt ? "Restart in Bluetooth mode?" : "Restart in Wi-Fi mode?", 120, 92);
-  spr.setTextColor(C_MUTED);  fDrawCentre(toBt ? "Wi-Fi stays off. The Favilla" : "Bluetooth stays off until", 120, 120);
-                              fDrawCentre(toBt ? "app reaches the KEY instead." : "you switch back.", 120, 140);
+  spr.setTextColor(C_EB_INK); fDrawCentre(toUsb ? "Restart in USB mode?" : toBt ? "Restart in Bluetooth mode?" : "Restart in Wi-Fi mode?", 120, 92);
+  spr.setTextColor(C_MUTED);  fDrawCentre(toUsb ? "No Wi-Fi and no Bluetooth." : toBt ? "Wi-Fi stays off. The Favilla" : g_nostrUsbLife ? "Websites cannot ask over USB" : "Bluetooth stays off until", 120, 120);
+                              fDrawCentre(toUsb ? "Plug the KEY into the computer." : toBt ? "app reaches the KEY instead." : g_nostrUsbLife ? "until you switch back." : "you switch back.", 120, 140);
   fEnd();
   uiCornerAnswers("CANCEL", "RESTART");   // 11cw: the answers in the corners
   dispPush(); clearButtonPending();
@@ -765,7 +766,66 @@ static bool nostrPhoneBrowser(){
     return false;
 }
 // Apps. true = the status page has the screen (or something else needs it).
+#ifdef FAVILLA_NOSTR_USB
+static int chanPairedCount();              // passkey_life.inc
+static void runBrowsersPage(uint32_t& lp);
+static void browsersLine(char* d, size_t n){ const int c = chanPairedCount(); snprintf(d, n, c ? "%d paired" : "None paired", c); }
+// 11jl (#185): the websites and apps this KEY signs for. Each has its own switch for the
+// owner's messages (off for a website until it is turned on here) and can be removed.
+static bool nostrSites(){
+  int idx = 0;
+  while(true){
+    const char* names[BP_ALLOW_MAX]; const char* descs[BP_ALLOW_MAX]; uint8_t icons[BP_ALLOW_MAX]; char pub[BP_ALLOW_MAX][65]; int n = 0;
+    static char label[BP_ALLOW_MAX][BP_LABEL_MAX];
+    for(int i = 0; i < BP_ALLOW_MAX; i++) if(bpClients[i].pubHex[0] && bpClients[i].role == BP_ROLE_SLAVE){
+      strlcpy(pub[n], bpClients[i].pubHex, 65); strlcpy(label[n], bpClients[i].label[0] ? bpClients[i].label : "app", BP_LABEL_MAX);
+      names[n] = label[n]; descs[n] = bpDmOff(pub[n]) ? "Cannot read messages" : "Can read messages"; icons[n] = MI_BROWSER; n++; }
+    if(!n){
+      spr.fillSprite(C_BG);
+      uiHeaderIcon("Websites", C_EB_BRASS, MI_APPS);
+      fSet(F_HEAD); spr.setTextColor(C_EB_INK); fDrawCentre("None yet", 120, 76); fEnd();
+      fSet(F_BODY); spr.setTextColor(C_MUTED);
+      fDrawCentre("On the computer, choose", 120, 112); fDrawCentre("Sign in with extension.", 120, 130); fEnd();
+      uiCornerAnswers("BACK", "");
+      dispPush(); clearButtonPending();
+      while(true){
+        btn1.poll(); btn2.poll(); btn3.poll(); btn4.poll();
+        tickStatusBarInMenu(false); esp_task_wdt_reset();
+        if(btn4.isPressed() || btn2.isPressed()) return false;
+        tickAutoSignSubMenu(); if(subMenuShouldYieldForApi() || pendingApproval) return false;
+        delay(10);
+      }
+    }
+    const int k = menuPick("Websites", MI_APPS, names, descs, icons, n, idx);
+    if(k < 0) return k == PICK_AWAY;
+    int s = 0;
+    while(true){
+      const bool off = bpDmOff(pub[k]);
+      const char* const an[] = {"Messages", "Remove"};
+      const char* const ad[] = {off ? "Off. It cannot read them" : "On. It can read them", "It has to ask again"};
+      static const uint8_t ai[] = {MI_EYE, MI_TRASH};
+      const int a = menuPick(label[k], MI_BROWSER, an, ad, ai, 2, s, 1);
+      if(a == PICK_AWAY) return true;
+      if(a < 0) break;
+      if(a == 0){ if(!bpDmSet(pub[k], !off)){ dispError("Not saved"); errorPause(); } }
+      else {
+        static const char* const rn[] = {"Keep it", "Remove it"}; const char* const rd[] = {"Nothing changes", "It has to ask again"};
+        static const uint8_t ri[] = {MI_BROWSER, MI_TRASH}; int rs = 0;
+        drainButtonsAfterTransition();
+        const int c = menuPick(label[k], MI_BROWSER, rn, rd, ri, 2, rs, 1);
+        if(c == PICK_AWAY) return true;
+        if(c == 1){ bpRevokeSlaveByPubkey(pub[k]); LOG_NIP46("[BPAIR] \"%s\" removed on the KEY\n", label[k]); break; }
+      }
+      drainButtonsAfterTransition();
+    }
+    drainButtonsAfterTransition();
+  }
+}
+#endif
 static bool nostrApps(){
+#ifdef FAVILLA_NOSTR_USB
+  if(g_nostrUsbLife) return nostrSites();
+#endif
 #if defined(FAVILLA_PASSKEY_DOOR) && defined(FAVILLA_BLE_KBD)
   if(g_nostrBtLife){   // the phone carries the requests in this life
     spr.fillSprite(C_BG);
@@ -805,20 +865,23 @@ static bool nostrApps(){
 static void btPhonesLine(char* d, size_t n);   // passkey_life.inc: "1 paired"
 #endif
 void runNostrMenu(){
-  static const char* const names[] = {"Phone", "Apps", "My npub"};
-  static const uint8_t icons[] = {MI_PHONE, MI_APPS, MI_QR};
+  const char* const names[] = {g_nostrUsbLife ? "Browser" : "Phone", g_nostrUsbLife ? "Websites" : "Apps", "My npub"};
+  const uint8_t icons[] = {(uint8_t)(g_nostrUsbLife ? MI_BROWSER : MI_PHONE), MI_APPS, MI_QR};
   int idx = 0;
   while(true){
     char phone[24] = "In the phone's browser";
 #if defined(FAVILLA_PASSKEY_DOOR) && defined(FAVILLA_BLE_KBD)
     if(g_nostrBtLife) btPhonesLine(phone, sizeof phone);
 #endif
-    const char* const descs[] = {phone, "Sign for other apps", "Show it as a QR code"};
+#ifdef FAVILLA_NOSTR_USB
+    if(g_nostrUsbLife) browsersLine(phone, sizeof phone);
+#endif
+    const char* const descs[] = {phone, g_nostrUsbLife ? "The ones you allowed" : "Sign for other apps", "Show it as a QR code"};
     const int k = menuPick("Nostr", MI_NOSTR, names, descs, icons, 3, idx);
     if(k == PICK_BACK){ nextState = ST_MENU; return; }
     if(k == PICK_AWAY) return;
     if(k == 0){
-      if(g_nostrBtLife){ if(runNetworkMenu()) return; }
+      if(nostrCarried()){ if(runNetworkMenu()) return; }
       else if(nostrPhoneBrowser()) return;
     }
     else if(k == 1){ if(nostrApps()) return; }
@@ -1266,23 +1329,35 @@ static bool networkWifi(){
 // Change mode: Wi-Fi, offline or Bluetooth. Between Wi-Fi and Bluetooth is a restart. true = the KEY is restarting.
 static bool networkChangeMode(){
 #if defined(FAVILLA_PASSKEY_DOOR) && defined(FAVILLA_BLE_KBD)
-  if(g_nostrBtLife){
-    const int chosen = runModeSelection(true, true);
-    if(chosen < 0 || chosen == MODE_BLUETOOTH || !nostrRadioRestartAsk(false)) return false;
-    saveDeviceMode(chosen); nbtSave(false);
-    LOG_BOOT("[MODE] NOSTR Bluetooth -> %s: restarting (Bluetooth stays off)\n", modeName(chosen));
-    delay(120); cleanRestart(); return true;
-  }
-  const bool offerBt = blek::settingOn() && g_doorChoice == DOOR_NOSTR;   // 9p: the NOSTR Bluetooth life, where Bluetooth can start
+  const bool offerBt = g_nostrBtLife || (blek::settingOn() && g_doorChoice == DOOR_NOSTR);   // 9p: the NOSTR Bluetooth life, where Bluetooth can start
 #else
   const bool offerBt = false;
 #endif
-  const int chosen = runModeSelection(true, offerBt);   // BACK cancels
+#ifdef FAVILLA_NOSTR_USB
+  const bool offerUsb = g_nostrUsbLife || g_doorChoice == DOOR_NOSTR;   // 11jl (#185)
+#else
+  const bool offerUsb = false;
+#endif
+  const int chosen = runModeSelection(true, offerBt, offerUsb);   // BACK cancels
+#ifdef FAVILLA_NOSTR_USB
+  if(chosen == MODE_USB){
+    if(g_nostrUsbLife || !nostrRadioRestartAsk(MODE_USB)) return false;
+    nusSave();   // the Wi-Fi mode stays saved for the way back
+    LOG_BOOT("[MODE] -> NOSTR USB: restarting (no radio)\n");
+    delay(120); cleanRestart(); return true;
+  }
+#endif
 #if defined(FAVILLA_PASSKEY_DOOR) && defined(FAVILLA_BLE_KBD)
   if(chosen == MODE_BLUETOOTH){
-    if(!nostrRadioRestartAsk(true)) return false;
+    if(g_nostrBtLife || !nostrRadioRestartAsk(MODE_BLUETOOTH)) return false;
     nbtSave(true);   // the Wi-Fi mode stays saved for the way back
-    LOG_BOOT("[MODE] %s -> NOSTR Bluetooth: restarting (Wi-Fi stays off)\n", modeName(deviceMode));
+    LOG_BOOT("[MODE] %s -> NOSTR Bluetooth: restarting (Wi-Fi stays off)\n", g_nostrUsbLife ? "NOSTR USB" : modeName(deviceMode));
+    delay(120); cleanRestart(); return true;
+  }
+  if(chosen >= 0 && nostrCarried()){   // back to a Wi-Fi mode (or Offline) is a restart
+    if(!nostrRadioRestartAsk(chosen)) return false;
+    saveDeviceMode(chosen); nbtSave(false);
+    LOG_BOOT("[MODE] NOSTR %s -> %s: restarting\n", g_nostrUsbLife ? "USB" : "Bluetooth", modeName(chosen));
     delay(120); cleanRestart(); return true;
   }
 #endif
@@ -1293,10 +1368,26 @@ static bool networkChangeMode(){
 // Network on Wi-Fi. Also what NOSTR > Phone opens over Bluetooth. true = let go of the screen.
 bool runNetworkMenu(){
   int idx = 0;
+#ifdef FAVILLA_NOSTR_USB
+  if(g_nostrUsbLife){   // 11jl: no network in this life, only the cable
+    static const char* const names[] = {"Browsers", "Change mode"};
+    char line[24]; static const uint8_t icons[] = {MI_BROWSER, MI_RADIO};
+    while(true){
+      browsersLine(line, sizeof line);
+      const char* const descs[] = {line, "USB, Wi-Fi, Bluetooth"};
+      const int k = menuPick("USB", MI_USB, names, descs, icons, 2, idx);
+      if(k < 0) return k == PICK_AWAY;
+      uint32_t lp = millis();
+      if(k == 0) runBrowsersPage(lp);
+      else if(networkChangeMode()) return true;
+      drainButtonsAfterTransition();
+    }
+  }
+#endif
 #if defined(FAVILLA_PASSKEY_DOOR) && defined(FAVILLA_BLE_KBD)
   if(g_nostrBtLife){   // 9k: no Wi-Fi in this life
     static const char* const names[] = {"Pair a phone", "Forget phones", "Change mode"};
-    static const char* const descs[] = {"With the Favilla app", "They can pair again", "Bluetooth, Wi-Fi, offline"};
+    static const char* const descs[] = {"With the Favilla app", "They can pair again", "Bluetooth, Wi-Fi, USB"};
     static const uint8_t icons[] = {MI_PHONE, MI_FORGET, MI_RADIO};
     while(true){
       const int k = menuPick("Phones", MI_PHONE, names, descs, icons, 3, idx);
@@ -3095,7 +3186,7 @@ static bool runAdvancedMenu(){
   const char* names[MAXN]; const char* descs[MAXN]; uint8_t icons[MAXN], row[MAXN]; int n = 0, idx = 0;
   for(int i = 0; i < MAXN; i++){
     const AdvRow& r = kAdvRows[i];
-    if(r.wifiOnly && g_nostrBtLife) continue;   // Wi-Fi never starts in this life
+    if(r.wifiOnly && nostrCarried()) continue;   // Wi-Fi never starts in this life
     names[n] = r.name; descs[n] = r.desc; icons[n] = r.icon; row[n++] = (uint8_t)i;
   }
   while(true){
@@ -3347,6 +3438,9 @@ void runSettingsMenu(){
     const char* first = "Network"; char line[24] = "Wi-Fi, relays, mode"; uint8_t icon = MI_WIFI;
 #if defined(FAVILLA_PASSKEY_DOOR) && defined(FAVILLA_BLE_KBD)
     if(g_nostrBtLife){ first = "Phones"; icon = MI_PHONE; btPhonesLine(line, sizeof line); }   // no network in this life, only the phone
+#endif
+#ifdef FAVILLA_NOSTR_USB
+    if(g_nostrUsbLife){ first = "USB"; icon = MI_USB; strlcpy(line, "Browsers, mode", sizeof line); }   // 11jl
 #endif
     const char* const names[] = {first, "Security", "Signing", "Device"};
     const char* const descs[] = {line, "Locks, delete the key", "What it asks you about", "Screen, sound, sleep"};

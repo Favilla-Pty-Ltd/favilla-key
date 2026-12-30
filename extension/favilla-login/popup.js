@@ -199,7 +199,12 @@
     siteLine('Looking at your KEY…');
     D.request(Fc.C.HELLO, null).then(function(r){
       if(r.plain || r.type !== Fc.C.R_HELLO){ siteLine(''); stat(WHY[r.status] || 'Your KEY did not answer.', 'bad'); return; }
-      var l = r.body[1]; siteLine(l === 2 ? 'Ready to sign in' : l === 1 ? 'Enter the VAULT PIN on your KEY' : 'Restart your KEY and choose VAULT');
+      var l = r.body[1];
+      if(l === 3){   // 0.9.0 (#185): NOSTR mode over USB: this browser's Nostr websites, no passwords
+        siteLine('Your KEY is in NOSTR mode'); document.body.classList.add('nostrmode');
+        stat('For a saved password, restart your KEY and choose VAULT.'); return;
+      }
+      siteLine(l === 2 ? 'Ready to sign in' : l === 1 ? 'Enter the VAULT PIN on your KEY' : 'Restart your KEY and choose VAULT');
       if(l === 2) lastAsk();
     }).catch(function(e){ siteLine(''); stat(e.message, 'bad'); });
   }

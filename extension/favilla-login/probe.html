@@ -66,6 +66,14 @@
     </div>
   </section>
 
+  <section id="nostrpage" hidden>
+    <h3>Nostr</h3>
+    <div class="card">
+      <label class="r switchrow"><span class="t"><b>Sign in to Nostr websites</b><span>A site asks, its name shows on your KEY, and ENTER lets it in. The KEY has to be plugged in, in NOSTR mode over USB.</span></span><span class="switch"><input type="checkbox" id="nostron"></span></label>
+      <details class="r" id="nwrap" hidden><summary><span class="t"><b>Websites you allowed</b><span id="ncount"></span></span></summary><ul id="nlist" class="slist"></ul></details>
+    </div>
+  </section>
+
   <h3>Your phone</h3>
   <div class="card" id="linkcard">
     <label class="r switchrow" id="nextrow"><span class="t"><b>Scan with the phone's own camera</b><span>Turn this off if your Favilla app is an old one and refuses the code.</span></span><span class="switch"><input type="checkbox" id="linknext"></span></label>
@@ -79,6 +87,7 @@
         <li><b>By USB, a password never comes back to this browser.</b> Your KEY types it, as a keyboard does.</li>
         <li><b>Through your phone, the password comes here encrypted</b> and goes straight into the page. This browser keeps no password.</li>
         <li><b>The relays that carry it</b> see two one-time keys and the time, never the site, the username or the password.</li>
+        <li><b>A Nostr website never gets your private key.</b> It gets your public key and what your KEY signed. It can read your messages only if you turn that on on the KEY.</li>
         <li><b>With &ldquo;Ask my KEY on login pages&rdquo; on,</b> the extension learns whether your KEY has a login for each login page you open, never which username or password. Turn it off to ask only when you click.</li>
       </ul>
     </details>

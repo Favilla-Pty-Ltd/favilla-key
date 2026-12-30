@@ -635,8 +635,9 @@ int runDoorSelection(bool offerPasskey = true){
   // 9p (Josh, 8 Nov 2026): one NOSTR door. Wi-Fi or Bluetooth is a lasting
   // choice in Network > Change mode; the NOSTR card says which one it opens.
   const bool nostrBt = offerPasskey && blek::settingOn() && nbtLoad();
+  const bool nostrUsb = offerPasskey && nusLoad();   // 11jl
 #else
-  const bool nostrBt = false;
+  const bool nostrBt = false, nostrUsb = false;
 #endif
 #ifdef FAVILLA_PASSKEY_DOOR
   if(offerPasskey){ I2C_LOCK(); offerPasskey = favilla::se_passkey_ready(); I2C_UNLOCK(); }
@@ -673,9 +674,9 @@ int runDoorSelection(bool offerPasskey = true){
     // 9k: a fourth door (NOSTR BT) shows the three-high cards, three in view,
     // scrolling with the selection, and the scroll bar the lists use.
     struct DD { const char* name; const char* desc; uint16_t col; };
-    auto dd = [nostrBt](int door) -> DD {
+    auto dd = [nostrBt, nostrUsb](int door) -> DD {
       switch(door){
-        case DOOR_NOSTR:    return { "NOSTR",   nostrBt ? "Over Bluetooth" : "Online identity", C_PURPLE };
+        case DOOR_NOSTR:    return { "NOSTR",   nostrBt ? "Over Bluetooth" : nostrUsb ? "Over USB" : "Online identity", C_PURPLE };
         case DOOR_BTC:      return { "BITCOIN", "Offline signing", C_AMBER };   // Bitcoin orange (C_BTC_ACCENT is defined later, in bitcoin_menu.inc)
         case DOOR_PASSKEY:  return { "VAULT",   "Passkeys and passwords", C_CYAN };    // the header's accent; no radio in this life either
         default:            return { "NOSTR",   "Online identity", C_PURPLE };
@@ -722,15 +723,17 @@ int runDoorSelection(bool offerPasskey = true){
   }
 }
 
-int runModeSelection(bool allowBack=false, bool offerBt=false){
+int runModeSelection(bool allowBack=false, bool offerBt=false, bool offerUsb=false){
   // Display order: index into this array gives the MODE_* constant. 9p: Bluetooth
   // (the NOSTR Bluetooth life) last, only from Network > Change mode and only
   // where Bluetooth can start (a Bluetooth build with the setting on).
-  int modeOrder[5] = { MODE_AUTO, MODE_NETWORK, MODE_HOTSPOT, MODE_OFFLINE, MODE_BLUETOOTH };
-  const int N = offerBt ? 5 : 4, VIS = 4;
+  int modeOrder[6] = { MODE_AUTO, MODE_NETWORK, MODE_HOTSPOT, MODE_OFFLINE, 0, 0 };
+  int N = 4; const int VIS = 4;
+  if(offerBt) modeOrder[N++] = MODE_BLUETOOTH;
+  if(offerUsb) modeOrder[N++] = MODE_USB;   // 11jl (#185)
   // The mode in use: in the Bluetooth life deviceMode reads Offline (Wi-Fi never
   // starts), so the mark goes on Bluetooth instead.
-  const int inUse = g_nostrBtLife ? MODE_BLUETOOTH : deviceMode;
+  const int inUse = g_nostrBtLife ? MODE_BLUETOOTH : g_nostrUsbLife ? MODE_USB : deviceMode;
   int sel = 0;  // start on Auto (index 0), the recommended default
   clearButtonPending();
   // Local checkmark (square-capped) — marks the currently-active mode, matching

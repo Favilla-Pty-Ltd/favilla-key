@@ -31,8 +31,8 @@ div.r,label.r,.r>summary{display:flex;align-items:center;gap:16px}
 .code{text-align:center;background:var(--glow);border:1px solid var(--brass3);border-radius:14px;padding:18px;margin-top:18px}
 .code .num{font-size:52px;line-height:1.2;font-weight:700;letter-spacing:.05em;margin:6px 0;font-variant-numeric:tabular-nums}
 .code .sub{color:var(--grey);font-size:14px}
-#offlist{list-style:none;margin-top:8px}
-#offlist li{display:flex;justify-content:space-between;align-items:center;font-size:14px;overflow-wrap:anywhere}
+#offlist,.slist{list-style:none;margin-top:8px}
+#offlist li,.slist li{display:flex;justify-content:space-between;align-items:center;font-size:14px;overflow-wrap:anywhere}
 .plain{list-style:none;margin-top:12px;color:var(--grey);font-size:14px}
 .plain li{padding:6px 0}
 .plain b{color:var(--ink);font-weight:700}

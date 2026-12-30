@@ -1,4 +1,4 @@
-// usb_test.mjs - the pop-up and Settings with a KEY on USB (0.8.0). dev.js is replaced by a pretend KEY here
+// usb_test.mjs - the pop-up and Settings with a KEY on USB (0.8.0, 0.9.0). dev.js is replaced by a pretend KEY here
 // (WebHID needs real hardware); the pages, their words and what they ask for are the shipped code.
 //   NODE_PATH=$(npm root -g) node extension/tests/usb_test.mjs [folder for screenshots]
 import { createRequire } from 'node:module';
@@ -43,7 +43,8 @@ const T = (p, s) => p.textContent(s);
   await p.click('#uback'); await p.click('#knew'); await p.waitForTimeout(100); ok(await p.locator('#udo li').count() === 3, 'Save a new login: three steps');
   ok(await p.evaluate(() => JSON.stringify(window.__asked) === JSON.stringify([FavillaChan.C.HELLO, FavillaChan.C.SIGN_IN, FavillaChan.C.NEW_LOGIN])), 'and the KEY was asked those things only'); await p.close();
 }
-for (const [life, say] of [[1, 'Enter the VAULT PIN on your KEY'], [3, 'Restart your KEY and choose VAULT']]) { const p = await open('popup.html', { paired: true, here: true, life, answer: life === 1 ? 5 : 4 }, 340); ok(await T(p, '#sline') === say, 'mode ' + life + ': ' + say); await p.click('#kin'); await p.waitForTimeout(80); ok(await p.isVisible('#kstat.bad') && await p.isVisible('#kin'), 'and a refusal is said in place'); await shot(p, 'u7-mode' + life, 340); await p.close(); }
+for (const [life, say] of [[1, 'Enter the VAULT PIN on your KEY'], [4, 'Restart your KEY and choose VAULT']]) { const p = await open('popup.html', { paired: true, here: true, life, answer: life === 1 ? 5 : 4 }, 340); ok(await T(p, '#sline') === say, 'mode ' + life + ': ' + say); await p.click('#kin'); await p.waitForTimeout(80); ok(await p.isVisible('#kstat.bad') && await p.isVisible('#kin'), 'and a refusal is said in place'); await shot(p, 'u7-mode' + life, 340); await p.close(); }
+{ const p = await open('popup.html', { paired: true, here: true, life: 3 }, 340); ok(await T(p, '#sline') === 'Your KEY is in NOSTR mode' && /choose VAULT/.test(await T(p, '#kstat')) && !await p.isVisible('#kin') && !await p.isVisible('#user') && await p.isVisible('#phother'), 'NOSTR mode over USB: no password buttons that cannot work'); await shot(p, 'u10-nostr', 340); await p.close(); }
 { let p = await open('popup.html', { paired: true, here: false }, 340); ok(await T(p, '#plug') === 'Not plugged in' && await p.isVisible('#pgo') && !await p.isVisible('#setup'), 'paired, unplugged: the phone is the way'); await shot(p, 'u8-unplugged', 340); await p.close();
   p = await open('popup.html', { paired: false }, 340); ok(!await p.isVisible('#plug') && await p.isVisible('#setup'), 'never paired: a row to set it up'); await shot(p, 'u9-new', 340); await p.close();
   p = await open('popup.html', { hid: false }, 340); ok(!await p.isVisible('#setup') && await p.isVisible('#pgo'), 'a browser with no USB does not offer it'); await p.close(); }

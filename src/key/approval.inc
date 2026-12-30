@@ -184,10 +184,10 @@ void dispApproval(){
 // 11jg (30 Dec 2026, #182, the owner's ruling): the phone asks to let one more of its
 // apps sign (NIP-55). One press of ENTER lets it in; BACK or 60 s does not. The name is
 // the phone's word for the app. Returns 1 allowed, 0 declined (or the KEY locked), -1 nobody answered.
-int newAppAsk(const char* name){
+int newAppAsk(const char* name, bool web){   // web (11jl, #185): a website, through the browser over USB
   if(dimActive) idleDimWake();
   fEnd(); spr.fillSprite(C_BG);
-  uiTrackLabel("NEW APP", 120, 14, C_EB_BRASS);
+  uiTrackLabel(web ? "NEW WEBSITE" : "NEW APP", 120, 14, C_EB_BRASS);
   fEndHard(); spr.loadFont(FONT_Archivo_Bold_28_full);
   int y = 78;
   if(spr.textWidth(name) > 216){ fEndHard(); spr.loadFont(FONT_Archivo_Bold_20_full); y = 83; }
@@ -198,7 +198,7 @@ int newAppAsk(const char* name){
   spr.setTextColor(C_EB_INK);
   spr.drawString(name, 120 - spr.textWidth(name) / 2, y);
   fEndHard(); spr.loadFont(FONT_Archivo_Regular_13); spr.setTextColor(C_EB_GREY);
-  const char *l1 = "wants to sign as you and", *l2 = "read your messages.";
+  const char *l1 = web ? "wants to sign as you." : "wants to sign as you and", *l2 = web ? "It cannot read your messages." : "read your messages.";
   spr.drawString(l1, 120 - spr.textWidth(l1) / 2, 128); spr.drawString(l2, 120 - spr.textWidth(l2) / 2, 146);
   fEndHard();
   uiCornerAnswers("DECLINE", "ALLOW");

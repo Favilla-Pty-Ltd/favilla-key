@@ -5,7 +5,9 @@
   'use strict';
   var subtle = root.crypto.subtle;
   var C = { F_START: 0x10, F_CONT: 0x11, PAIR_COMMIT: 0x20, PAIR_REVEAL: 0x22, HELLO: 0x30, SIGN_IN: 0x31, NEW_LOGIN: 0x32, AUTO_SIGN_IN: 0x33, CODE_TYPE: 0x45,
-            R_PAIR_KEY: 0xA0, R_PAIR_DONE: 0xA1, R_HELLO: 0xB0, R_ACK: 0xB1, R_EVENT: 0xB2, R_ERR: 0xBF, MSG_MAX: 512 };
+            R_PAIR_KEY: 0xA0, R_PAIR_DONE: 0xA1, R_HELLO: 0xB0, R_ACK: 0xB1, R_EVENT: 0xB2, R_ERR: 0xBF, MSG_MAX: 512,
+            // 0.9.0 (issue #185): Nostr for websites, the KEY in NOSTR mode over USB
+            NIP46: 0x3B, NIP46_POLL: 0x3C, BUNKER_MINT_RESULT: 0x5D, BUNKER_REVOKE: 0x5E, BUNKER_ACCEPT: 0x5F, NOSTR_INFO: 0x61, R_NIP46: 0xB9, R_BUNKER_MINT: 0xC8, R_NOSTR_INFO: 0xC9 };
   var STATUS = ['ok', 'typed', 'cancelled', 'no-match', 'not-here', 'locked', 'busy', 'bad-request', 'not-paired', 'replay', 'pair-closed', 'pair-refused', 'full', 'saved', 'storage'];
   var enc = new TextEncoder();
   function cat(){ var n = 0, i; for(i = 0; i < arguments.length; i++) n += arguments[i].length; var o = new Uint8Array(n), off = 0; for(i = 0; i < arguments.length; i++){ o.set(arguments[i], off); off += arguments[i].length; } return o; }

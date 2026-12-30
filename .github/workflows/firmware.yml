@@ -127,6 +127,8 @@ jobs:
         run: python3 tools/g0_ramscan.py --selftest
       - name: Nostr key paths match NIP-06's test vector, old path unchanged (tools/nostr_old_key.py, 11fo)
         run: python3 tools/nostr_old_key.py --selftest
+      - name: KEY Nostr for websites over USB, its end of the channel builds on its own (usb_nostr.inc, 11jl)
+        run: g++ -std=c++17 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Wno-missing-field-initializers -fsanitize=address,undefined -Isrc harness/usb_nostr/key.cpp -lcrypto -o /tmp/un && echo 'S 110' | /tmp/un
       - name: KEY saved-login site matching (login_qr.h)
         run: g++ -std=c++17 -Wall -Wextra -fsanitize=address,undefined -I src tests/login_qr_test.cpp -o /tmp/lq && /tmp/lq
       - name: KEY one login, several websites (site_also.h, 11hs)

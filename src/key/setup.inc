@@ -979,6 +979,13 @@ void setup(){
     LOG_BOOT("[BOOT] NOSTR Bluetooth life: no Wi-Fi this power-on life; the app reaches the KEY over Bluetooth\n");
   }
 #endif
+#ifdef FAVILLA_NOSTR_USB
+  if(!g_nostrBtLife && g_doorChoice == DOOR_NOSTR && !g_ceremonyBoot && !g_coverDoorPending && s_bootKeyPresent && nusLoad()){   // 11jl (#185)
+    g_nostrUsbLife = true;
+    deviceMode = MODE_OFFLINE; effectiveMode = MODE_OFFLINE;   // this life only (not saved): no radio starts
+    LOG_BOOT("[BOOT] NOSTR USB life: no Wi-Fi and no Bluetooth this power-on life; websites ask over the cable\n");
+  }
+#endif
   // ── Check for provisioning flag (set from settings menu) ───────────────
 #ifdef FAVILLA_BLE_KBD
   blekLifeDecide();   // 4 Nov 2026: the door is known; before any radio bring-up below
@@ -1056,6 +1063,9 @@ void setup(){
       g_airgapLife = true;
       wifi_mode_t wm0 = WIFI_MODE_NULL; esp_err_t we0 = esp_wifi_get_mode(&wm0);
       LOG_BOOT("[AIRGAP] NOSTR air-gap life: radios refused until power-off | radio check: %s\n", we0 == ESP_ERR_WIFI_NOT_INIT ? "NOT_INIT (driver never initialised)" : esp_err_to_name(we0));
+#ifdef FAVILLA_NOSTR_USB
+      if(g_nostrUsbLife){ vchan::begin(); LOG_BOOT("[USB] the browser channel is on (internal free %u)\n", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL)); }   // 11jl: its task runs in this life and VAULT only
+#endif
 #if defined(FAVILLA_BLE_KBD) && defined(FAVILLA_PK_RESTORABLE) && defined(FAVILLA_PASSKEY_DOOR)
       if(g_nostrBtLife && g_btLife){   // 9k: Bluetooth and the app channel; the /api routes without a web server
         cameraRelease(); camReserveRelease("Bluetooth needs the RAM");   // as the PASSKEY life: Bluetooth gets the largest blocks

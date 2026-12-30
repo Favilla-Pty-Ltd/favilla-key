@@ -181,7 +181,7 @@ static bool bkShared(int i, const uint8_t peer[32], uint8_t shared[32]){
 static void bkSignerHexFor(const String& secret, char out[65]){
   toHex(wallet.pub, 32, out);
   if(secret.length() != 32 || !wallet.unlocked) return;
-  if(g_nostrBtLife && !g_btbBkAware){ LOG_NIP46("[BK] Bluetooth app has not asked for bunker keys: link uses the Nostr key\n"); return; }
+  if(nostrCarried() && !g_btbBkAware){ LOG_NIP46("[BK] Bluetooth app has not asked for bunker keys: link uses the Nostr key\n"); return; }
   int i = bkFindTok(secret.c_str());
   if(i < 0){
     for(int k = 0; k < BK_MAX && i < 0; k++) if(!g_bk[k].used) i = k;

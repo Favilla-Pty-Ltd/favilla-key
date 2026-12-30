@@ -3845,6 +3845,7 @@ static bool pairShow(uint32_t code, const uint8_t id[chan::ID]){   // under lock
   __atomic_store_n(&g_ui.kind, (uint8_t)1, __ATOMIC_RELEASE);
   return true;
 }
+static void (*g_nostrHook)(int ci, const chan::Req& r) = nullptr;   // 11jl: usb_nostr.inc sets it
 static uint8_t g_askFields = 0;   // 11aw: set by the fields hook just before request()
 static void fieldsHook(uint8_t f){ g_askFields = f; }
 static chan::Status request(uint8_t cmd, const char* site, const char* user){
@@ -3876,7 +3877,7 @@ static chan::Status codeRequest(const char* site, uint64_t t, uint8_t flags){
 static void send(const uint8_t* m, size_t n){ vchan::sendMsg(m, n); }
 static bool ecdh(const uint8_t peer[65], uint8_t z[32]){ return chanc_ecdh(peer, z); }
 static void hooks(){   // under lock
-  if(!g_key.h.hmac){ g_key.h = { chanc_hmac, chanc_mypub, ecdh, chanc_rng, save, life, window, pairShow, request, send, FAVILLA_BENCH_DROP, codeRequest }; g_key.h.fields = fieldsHook; }   // 11aw
+  if(!g_key.h.hmac){ g_key.h = { chanc_hmac, chanc_mypub, ecdh, chanc_rng, save, life, window, pairShow, request, send, FAVILLA_BENCH_DROP, codeRequest }; g_key.h.fields = fieldsHook; g_key.h.nostr = g_nostrHook; }   // 11aw
 }
 static void onMsg(const uint8_t* m, size_t n){
   lock();
@@ -4177,6 +4178,9 @@ static void chanExpire(){}
 
 #if defined(FAVILLA_BLE_KBD) && defined(FAVILLA_PK_RESTORABLE)
 #include "ble_app.inc"   // 9g: the Favilla app's channel over Bluetooth
+#ifdef FAVILLA_NOSTR_USB
+#include "usb_nostr.inc"   // 11jl (#185): websites, over USB
+#endif
 static bool appAskPending(){   // 11hc: see pkMenuLeave
   return ag::g_pwqOn == 1 || g_vlAskPin || ag::g_showIdx >= 0 || ag::g_impBegin == 1 || ag::g_otpOn == 1 || ag::g_listOn == 1 ||
          g_vpJob != 0;   // #131: a backup job from the app (a merge or a signature) runs on the home loop, never under a menu

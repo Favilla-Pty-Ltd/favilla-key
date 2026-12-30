@@ -808,7 +808,7 @@ void uiFooter(){
     // so in words; the slashed fan read as "Wi-Fi broken".
     spr.fillRect(12, glyphY, 90, FAN_FULL_H, C_BG);
     fSet(F_BRAND_B12); spr.setTextColor(mcol);
-    int x = 12; for(const char* q = "AIR-GAPPED"; *q; q++){ char c[2] = {*q, 0}; spr.drawString(c, x, footCY - 6); x += spr.textWidth(c) + 1; }
+    int x = 12; for(const char* q = g_nostrUsbLife ? "USB" : "AIR-GAPPED"; *q; q++){ char c[2] = {*q, 0}; spr.drawString(c, x, footCY - 6); x += spr.textWidth(c) + 1; }
     fEnd();
   }
   // Which door this power-on life is in (5 Oct 2026): mono grey, after the
