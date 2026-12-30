@@ -46,6 +46,7 @@
       var s = v.nsites && Object.prototype.hasOwnProperty.call(v.nsites, host) ? v.nsites[host] : null; if(!s) return;
       var n = npub(s.owner);
       $('nostr').hidden = false; $('npub').textContent = n.slice(0, 11) + '\u2026' + n.slice(-6);
+      if(s.off){ $('nmsg').hidden = false; $('nmsg').textContent = 'Private messages are off for this site. To turn them on, on your KEY: NOSTR, Apps, ' + host + ', Messages.'; }
       $('ncopy').addEventListener('click', function(){ navigator.clipboard.writeText(n).then(function(){ $('ncopy').textContent = 'Copied'; setTimeout(function(){ $('ncopy').textContent = 'Copy'; }, 1500); }); });
       $('nforget').addEventListener('click', function(){
         $('nforget').disabled = true;

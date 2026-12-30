@@ -8,7 +8,8 @@
   var HEX = /^[0-9a-f]{64}$/, enc = new TextEncoder(), dec = new TextDecoder();
   var PART = 440, EVENT_MAX = 32768, ASK_MS = 100000, OTHER_MS = 30000, PRESS_MS = 2600, POLL_MS = 250;
   var AUTH_MAX = 10, AUTH_WAIT_MS = 30000;   // relay sign-ins waiting for one site, and for how long
-  var T = { poll: POLL_MS, press: PRESS_MS, auth: AUTH_WAIT_MS };   // the tests shorten these
+  var ACT_MAX = 20, MSG_MAX = 60, OFF_MS = 15000;   // what a person did, messages to read; how long a KEY's "messages are off" is taken as said
+  var T = { poll: POLL_MS, press: PRESS_MS, auth: AUTH_WAIT_MS, off: OFF_MS };   // the tests shorten these
   var DROP_UNPAIRED = 1, DROP_UNAUTHORISED = 2;
   var FOLD = { ASKING: 0, DONE: 1, REFUSED: 2, TIMEOUT: 3 };
   function Say(text, quiet){ this.text = text; this.quiet = !!quiet; }   // what the owner and the page are told
@@ -107,7 +108,12 @@
         if(!e || e.pubkey !== s.key || e.kind !== 24133) continue;
         try { m = JSON.parse(N.nip44.v2.decrypt(e.content, conv)); } catch(x){ continue; }
         if(!m || m.id !== id) continue;
-        if(m.error) throw new Say(refusal(String(m.error), job.host));
+        if(m.error){
+          var off = /messages/i.test(String(m.error)), first = !s.off;   // a site tries over and over: its owner is told once, and the pop-up keeps a line about it
+          if(off){ s.off = Date.now(); await setSite(job.host, s); }
+          throw new Say(refusal(String(m.error), job.host), off && !first);
+        }
+        if(s.off && method !== 'sign_event'){ delete s.off; await setSite(job.host, s); }
         return { v: m.result };
       }
       for(k = 0; k < a.drops.length; k++) if(a.drops[k].id === ev.id.slice(0, 16)){
@@ -118,7 +124,7 @@
     throw new Say(method === 'sign_event' ? 'Nobody pressed ENTER on the KEY.' : 'Your KEY did not answer in time.', method === 'sign_event');
   }
   function refusal(t, host){
-    if(/messages/i.test(t)) return 'This site may not read your messages. To allow it, on your KEY: NOSTR, Apps, ' + label(host) + ', Messages.';
+    if(/messages/i.test(t)) return 'Private messages are off for this site. Everything else works. To turn them on, on your KEY: NOSTR, Apps, ' + label(host) + ', Messages.';
     if(/reject|declin|denied/i.test(t)) return 'Declined on your KEY.';
     return 'Your KEY said: ' + t.slice(0, 120);
   }
@@ -145,7 +151,7 @@
     var m = job.m, p = job.p, t = null, s = await site(job.host), v = await chrome.storage.local.get('nostr');
     if(v.nostr === false) throw new Say('Nostr websites are turned off in the Favilla settings.', true);
     if(m === 'sign_event'){ t = template(p[0]); if(!t) throw new Say('That is not a Nostr event.', true); job.what = words(t); job.text = [0, 3, 22242, 27235, 4, 13].indexOf(t.kind) < 0 ? t.content.slice(0, 280) : ''; }
-    else if(/^nip(04|44)_(en|de)crypt$/.test(m)){ if(typeof p[0] !== 'string' || !HEX.test(p[0]) || typeof p[1] !== 'string') throw new Say('That is not a message.', true); job.what = 'wants to use your messages'; }
+    else if(/^nip(04|44)_(en|de)crypt$/.test(m)){ if(typeof p[0] !== 'string' || !HEX.test(p[0]) || typeof p[1] !== 'string') throw new Say('That is not a message.', true); job.what = /decrypt/.test(m) ? 'wants to read your private messages' : 'wants to send a private message'; }
     else if(m !== 'get_public_key') throw new Say('That is not a Nostr request.', true);
     for(var go = 0; go < 2; go++){
       if(!s){
@@ -154,6 +160,7 @@
         s = await connect(job);
       }
       if(m === 'get_public_key') return s.owner;
+      if(!t && s.off && Date.now() - s.off < T.off) throw new Say(refusal('messages', job.host), true);   // a site asks for one message after another: the KEY is not asked each time
       var r = await rpc(job, s, m, t ? [JSON.stringify(t)] : [p[0], p[1]]);
       if(r.again){ s = null; continue; }
       if(!t) return typeof r.v === 'string' ? r.v : String(r.v);
@@ -173,7 +180,8 @@
   }
   // A site signs in to its relays by itself, dozens at once when it opens (the owner's bench, 31 Dec 2026: a line of
   // 1.3 s each, close to a minute long). What a person did goes ahead of those; a site has at most ten of them
-  // waiting, the newest for each relay, and one that waited 30 s is refused, not signed for nobody.
+  // waiting, the newest for each relay, and one that waited 30 s is refused, not signed for nobody. Messages to read
+  // (a site may ask for hundreds) stand in the same second line, with their own count: a note is never refused for them.
   function relayOf(m, p){
     if(m !== 'sign_event' || !p[0] || p[0].kind !== 22242) return null;
     var t = Array.isArray(p[0].tags) ? p[0].tags.find(function(x){ return Array.isArray(x) && x[0] === 'relay'; }) : null;
@@ -183,7 +191,7 @@
   function next(){
     var now = Date.now();
     queue = queue.filter(function(j){ if(j.relay === null || now - j.at < T.auth) return true; late(j); return false; });
-    var k = queue.findIndex(function(j){ return j.relay === null; });
+    var k = queue.findIndex(function(j){ return j.cls === 'act'; });
     return queue.splice(k < 0 ? 0 : k, 1)[0];
   }
   function clear(job){ chrome.storage.session.remove('nostrNow').catch(function(){}); chrome.action.setBadgeText({ text: '', tabId: job.tab }).catch(function(){}); }
@@ -206,14 +214,14 @@
     if(msg.type === 'favilla-nostr' && sender.tab && sender.frameId === 0){
       var host = hostOf(sender.tab.url || sender.url || '');
       if(!host || typeof msg.m !== 'string' || !Array.isArray(msg.p)){ reply({ ok: false, e: 'Favilla KEY: not on this page' }); return; }
-      var relay = relayOf(msg.m, msg.p), mine = queue.filter(function(j){ return j.host === host && (j.relay === null) === (relay === null); });
+      var relay = relayOf(msg.m, msg.p), cls = relay !== null ? 'auth' : /decrypt$/.test(msg.m) ? 'msg' : 'act', mine = queue.filter(function(j){ return j.host === host && j.cls === cls; });
       if(relay !== null){
         var old = relay && mine.find(function(j){ return j.relay === relay; });
         if(old){ queue.splice(queue.indexOf(old), 1); late(old); }
         else if(mine.length >= AUTH_MAX){ reply({ ok: false, e: 'Favilla KEY: too many relay sign-ins at once' }); return; }
       }
-      if(queue.length >= 60 || (relay === null && mine.length >= 20)){ reply({ ok: false, e: 'Favilla KEY: too many requests at once' }); return; }
-      queue.push({ m: msg.m, p: msg.p, host: host, tab: sender.tab.id, win: sender.tab.windowId, active: !!sender.tab.active, relay: relay, at: Date.now(), done: reply }); pump();
+      if(queue.length >= 200 || (cls === 'act' && mine.length >= ACT_MAX) || (cls === 'msg' && mine.length >= MSG_MAX)){ reply({ ok: false, e: 'Favilla KEY: too many requests at once' }); return; }
+      queue.push({ m: msg.m, p: msg.p, host: host, tab: sender.tab.id, win: sender.tab.windowId, active: !!sender.tab.active, relay: relay, cls: cls, at: Date.now(), done: reply }); pump();
       return true;
     }
     if(sender.tab && !(sender.url || '').startsWith(chrome.runtime.getURL(''))) return;   // the rest is for the extension's own pages
