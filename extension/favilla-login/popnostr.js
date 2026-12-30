@@ -50,7 +50,7 @@
       $('nforget').addEventListener('click', function(){
         $('nforget').disabled = true;
         chrome.runtime.sendMessage({ type: 'favilla-nostr-forget', host: host }).then(function(r){
-          $('nforget').hidden = true; $('nstat').textContent = r && r.key ? 'Disconnected, here and on your KEY.' : 'Disconnected here. Remove it on the KEY too: NOSTR, Websites.';
+          $('nforget').hidden = true; $('nstat').textContent = r && r.key ? 'Disconnected, here and on your KEY.' : 'Disconnected here. Remove it on the KEY too: NOSTR, Apps.';
         });
       });
     });

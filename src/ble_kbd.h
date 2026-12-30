@@ -953,9 +953,12 @@ static int appWrite(uint16_t conn, struct os_mbuf* om) {
   mbedtls_platform_zeroize(b, sizeof b);
   return rc;
 }
+static void (*s_appAlso)() = nullptr;   // 11jm (#185): the cable's requests, in the NOSTR Bluetooth life (vchan::drain)
+static void appWake() { if (s_aTask) xTaskNotifyGive(s_aTask); }
 static void appTask(void*) {
   for (;;) {
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    if (s_appAlso) s_appAlso();
     const size_t n = s_aMsgLen;
     if (!n) continue;
     if (s_appOnMsg) s_appOnMsg(s_aMsg, n);

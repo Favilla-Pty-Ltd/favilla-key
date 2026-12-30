@@ -1,18 +1,20 @@
 # Nostr for websites, over USB
 
-KEY 11jl, extension 0.9.0 (30 December 2026). **Tested on a computer, not yet on a board.**
+KEY 11jm, extension 0.9.1 (30 December 2026). **Tested on a computer, not yet on a board.**
 
 The browser extension gives a Nostr website `window.nostr` (NIP-07). Every request goes over the cable to a KEY in NOSTR
-mode over USB, and the KEY decides. The website and the browser never hold the owner's private key.
+mode with Bluetooth, beside the phone, and the KEY decides. The website and the browser never hold the owner's private key.
 
 ## What the owner does
 
 1. Pair the browser with the KEY once (Settings, Browsers). The same pairing serves VAULT and NOSTR mode.
-2. On the KEY, in NOSTR mode: Settings, Network, Change mode, USB. It restarts with no Wi-Fi and no Bluetooth.
+2. Have the KEY in NOSTR mode with Bluetooth (Settings, Network, Change mode, Bluetooth). There is nothing to switch for
+   the cable. Wi-Fi mode does not listen on it: there is not enough memory for both. An owner who keeps Bluetooth turned
+   off gets a USB choice there instead, with no radio.
 3. On the website: sign in with an extension. The KEY shows the website's name; ENTER lets it in.
 4. The KEY's own signing setting then applies: Auto signs, Manual shows the event and waits for ENTER.
 
-NOSTR, Websites on the KEY lists them. Each can be removed, and each has a Messages switch. It is **off** for a new
+NOSTR, Apps on the KEY lists them with the phone's apps. Each can be removed, and each has a Messages switch. It is **off** for a new
 website: `nip04` and `nip44` calls are refused until the owner turns it on, on the KEY.
 
 ## How it is built
@@ -20,6 +22,9 @@ website: `nip04` and `nip44` calls are refused until the owner turns it on, on t
 - Each website is one NIP-46 app of the KEY, with its own client key, kept in the extension's storage. A request is an
   ordinary kind 24133 event. It joins the queue the phone's requests use over Bluetooth, so the rules, the approval page
   and the signer are the same code. There is no second signing path.
+- In the Bluetooth life the app channel's own task reads the cable too (`vchan::beginShared`), so it costs no second
+  stack. A reply goes back the way its client came: the browser never gets the phone's, nor the phone the browser's
+  (`btbUsbClient` in `src/key/bunker.inc`).
 - `src/usb_nostr.inc` is the KEY's end. The commands are in `src/chan_proto.h` (`C_NOSTR_INFO` and what follows). Every
   message carries the browser's mac and counter (`src/chan_key.h`), and an event or a reply goes in parts.
 - `extension/favilla-login/nip07.js` runs in the page, `nip07cs.js` carries the calls, `nip07bg.js` does the work.
@@ -40,6 +45,7 @@ website: `nip04` and `nip44` calls are refused until the owner turns it on, on t
 
 - `NODE_PATH=$(npm root -g) node extension/tests/nostr_test.mjs`: the extension in a real Chromium against the KEY's own
   channel code (`harness/usb_nostr/key.cpp`). The cable and the signer are pretended.
+- `sh harness/usb_nostr/route.sh`: a phone and a browser at once, each its own replies.
 - `sh harness/screens/run.sh`: the KEY's pages.
 
 Chrome and Edge only: Firefox and Safari have no WebHID.

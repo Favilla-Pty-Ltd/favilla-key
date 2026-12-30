@@ -22,13 +22,13 @@
   function setSite(host, v){ return sites().then(function(s){ if(v) s[host] = v; else delete s[host]; return chrome.storage.local.set({ nsites: s }); }); }
 
   // ---- the KEY -------------------------------------------------------------------
-  var USB = 'On your KEY, in NOSTR mode: Settings, Network, Change mode, USB.';
-  var WHY = { 4: 'Your KEY is not in NOSTR mode over USB. Restart it and choose NOSTR. ' + USB, 5: 'Enter the NOSTR PIN on your KEY, then try again.', 6: 'Your KEY is busy. Finish what is on its screen, then try again.',
+  var USB = 'If it is in Wi-Fi mode it cannot hear the cable. On your KEY, in NOSTR mode: Settings, Network, Change mode, Bluetooth.';
+  var WHY = { 4: 'Your KEY is not in NOSTR mode. Restart it and choose NOSTR.', 5: 'Enter the NOSTR PIN on your KEY, then try again.', 6: 'Your KEY is busy. Finish what is on its screen, then try again.',
               7: 'Your KEY needs newer firmware for Nostr websites.', 8: 'This browser is not paired with that KEY. Pair it in Settings.', 9: 'Out of step with your KEY. Unpair and pair again in Settings.',
-              12: 'Your KEY already has 16 apps and websites. Remove one on the KEY: NOSTR, Websites.' };
+              12: 'Your KEY already has 16 apps and websites. Remove one on the KEY: NOSTR, Apps.' };
   function no(st){ return new Say(WHY[st] || 'Your KEY said no (' + st + ').'); }
   async function req(cmd, body, ms){
-    var r = await D.request(cmd, body, ms || 3000);
+    var r = await D.request(cmd, body, ms || 6000);
     if(r.plain || r.type === C.R_ERR) throw no(r.status);
     return r;
   }
@@ -117,7 +117,7 @@
     throw new Say(method === 'sign_event' ? 'Nobody pressed ENTER on the KEY.' : 'Your KEY did not answer in time.', method === 'sign_event');
   }
   function refusal(t, host){
-    if(/messages/i.test(t)) return 'This site may not read your messages. To allow it, on your KEY: NOSTR, Websites, ' + label(host) + ', Messages.';
+    if(/messages/i.test(t)) return 'This site may not read your messages. To allow it, on your KEY: NOSTR, Apps, ' + label(host) + ', Messages.';
     if(/reject|declin|denied/i.test(t)) return 'Declined on your KEY.';
     return 'Your KEY said: ' + t.slice(0, 120);
   }

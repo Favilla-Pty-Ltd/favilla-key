@@ -782,10 +782,11 @@ static bool nostrSites(){
       names[n] = label[n]; descs[n] = bpDmOff(pub[n]) ? "Cannot read messages" : "Can read messages"; icons[n] = MI_BROWSER; n++; }
     if(!n){
       spr.fillSprite(C_BG);
-      uiHeaderIcon("Websites", C_EB_BRASS, MI_APPS);
+      uiHeaderIcon("Apps", C_EB_BRASS, MI_APPS);
       fSet(F_HEAD); spr.setTextColor(C_EB_INK); fDrawCentre("None yet", 120, 76); fEnd();
       fSet(F_BODY); spr.setTextColor(C_MUTED);
-      fDrawCentre("On the computer, choose", 120, 112); fDrawCentre("Sign in with extension.", 120, 130); fEnd();
+      fDrawCentre("On a website, by USB: choose", 120, 112); fDrawCentre("Sign in with extension.", 120, 130);
+      if(g_nostrBtLife){ fDrawCentre("On your phone: the Favilla app,", 120, 158); fDrawCentre("Settings, Sign for other apps.", 120, 176); } fEnd();
       uiCornerAnswers("BACK", "");
       dispPush(); clearButtonPending();
       while(true){
@@ -796,7 +797,7 @@ static bool nostrSites(){
         delay(10);
       }
     }
-    const int k = menuPick("Websites", MI_APPS, names, descs, icons, n, idx);
+    const int k = menuPick("Apps", MI_APPS, names, descs, icons, n, idx);
     if(k < 0) return k == PICK_AWAY;
     int s = 0;
     while(true){
@@ -824,7 +825,7 @@ static bool nostrSites(){
 #endif
 static bool nostrApps(){
 #ifdef FAVILLA_NOSTR_USB
-  if(g_nostrUsbLife) return nostrSites();
+  if(nostrCarried()) return nostrSites();   // 11jm: the phone's apps and the websites, one list
 #endif
 #if defined(FAVILLA_PASSKEY_DOOR) && defined(FAVILLA_BLE_KBD)
   if(g_nostrBtLife){   // the phone carries the requests in this life
@@ -865,7 +866,7 @@ static bool nostrApps(){
 static void btPhonesLine(char* d, size_t n);   // passkey_life.inc: "1 paired"
 #endif
 void runNostrMenu(){
-  const char* const names[] = {g_nostrUsbLife ? "Browser" : "Phone", g_nostrUsbLife ? "Websites" : "Apps", "My npub"};
+  const char* const names[] = {g_nostrUsbLife ? "Browser" : "Phone", "Apps", "My npub"};
   const uint8_t icons[] = {(uint8_t)(g_nostrUsbLife ? MI_BROWSER : MI_PHONE), MI_APPS, MI_QR};
   int idx = 0;
   while(true){
@@ -876,7 +877,7 @@ void runNostrMenu(){
 #ifdef FAVILLA_NOSTR_USB
     if(g_nostrUsbLife) browsersLine(phone, sizeof phone);
 #endif
-    const char* const descs[] = {phone, g_nostrUsbLife ? "The ones you allowed" : "Sign for other apps", "Show it as a QR code"};
+    const char* const descs[] = {phone, nostrCarried() ? "Websites and phone apps" : "Sign for other apps", "Show it as a QR code"};
     const int k = menuPick("Nostr", MI_NOSTR, names, descs, icons, 3, idx);
     if(k == PICK_BACK){ nextState = ST_MENU; return; }
     if(k == PICK_AWAY) return;
@@ -1334,7 +1335,7 @@ static bool networkChangeMode(){
   const bool offerBt = false;
 #endif
 #ifdef FAVILLA_NOSTR_USB
-  const bool offerUsb = g_nostrUsbLife || g_doorChoice == DOOR_NOSTR;   // 11jl (#185)
+  const bool offerUsb = g_nostrUsbLife || (g_doorChoice == DOOR_NOSTR && !blek::settingOn());   // 11jm (#185): Bluetooth mode has the cable too, so this is only for an owner who keeps Bluetooth off
 #else
   const bool offerUsb = false;
 #endif
@@ -1386,15 +1387,30 @@ bool runNetworkMenu(){
 #endif
 #if defined(FAVILLA_PASSKEY_DOOR) && defined(FAVILLA_BLE_KBD)
   if(g_nostrBtLife){   // 9k: no Wi-Fi in this life
+#ifdef FAVILLA_NOSTR_USB
+    char bl[24]; const int N = 4;
+    static const char* const names[] = {"Pair a phone", "Forget phones", "Browsers", "Change mode"};
+    static const uint8_t icons[] = {MI_PHONE, MI_FORGET, MI_BROWSER, MI_RADIO};
+#else
+    const int N = 3;
     static const char* const names[] = {"Pair a phone", "Forget phones", "Change mode"};
-    static const char* const descs[] = {"With the Favilla app", "They can pair again", "Bluetooth, Wi-Fi, USB"};
     static const uint8_t icons[] = {MI_PHONE, MI_FORGET, MI_RADIO};
+#endif
     while(true){
-      const int k = menuPick("Phones", MI_PHONE, names, descs, icons, 3, idx);
+#ifdef FAVILLA_NOSTR_USB
+      browsersLine(bl, sizeof bl);   // 11jm: the computer's browser, by USB
+      const char* const descs[] = {"With the Favilla app", "They can pair again", bl, "Bluetooth, Wi-Fi, offline"};
+#else
+      static const char* const descs[] = {"With the Favilla app", "They can pair again", "Bluetooth, Wi-Fi, offline"};
+#endif
+      const int k = menuPick("Phones", MI_PHONE, names, descs, icons, N, idx);
       if(k < 0) return k == PICK_AWAY;
       uint32_t lp = millis();
       if(k == 0) btPairScreen(lp);
       else if(k == 1) btForgetScreen(lp);
+#ifdef FAVILLA_NOSTR_USB
+      else if(k == 2) runBrowsersPage(lp);
+#endif
       else if(networkChangeMode()) return true;
       drainButtonsAfterTransition();
     }

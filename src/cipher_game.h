@@ -4316,7 +4316,7 @@ static bool cipherBuildSigned1888(char* out, size_t outn, int replayRaw);
 static bool cipherShareNote(const char* eid, char* uj, size_t ujn);
 #if defined(FAVILLA_BLE_KBD) && defined(FAVILLA_PK_RESTORABLE)
 extern volatile uint32_t g_btbHanded;
-static void btbOutAdd(const String& m);
+static void btbOutAdd(const String& m, const char* to);
 bool cipherShareBtAvailable() {
   return !deadShared && score > 0 && wallet.exists && wallet.unlocked &&
          g_nostrBtLife && !wifiConnected && ag::appLinkUp() && se_attest_exists();

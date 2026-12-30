@@ -392,7 +392,7 @@ const char* modeName(int m){
 }
 const char* modeDesc(int m){
   if(m==MODE_USB) return "Websites on a computer.";
-  if(m==MODE_BLUETOOTH) return "Phone app only. No Wi-Fi.";
+  if(m==MODE_BLUETOOTH) return "Phone app, and USB websites.";
   if(m==MODE_OFFLINE) return "Air-gapped. QR signing only.";
   if(m==MODE_HOTSPOT) return "Device is AP. Phone uses cell.";
   if(m==MODE_AUTO)    return "Network at home, AP on the go.";

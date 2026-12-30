@@ -126,7 +126,7 @@ static bool g_nip46ReqNip44Oversize = false;   // set per request in processNip4
 #define BTB_OUT_MAX 8
 #define BTB_MSG_MAX 32768          // one relay message; a bigger reply becomes an error
 #define BTB_KEEP_MS 60000UL
-struct BtbOut { char* msg; uint32_t len, at; };
+struct BtbOut { char* msg; uint32_t len, at; bool usb; };   // usb (11jm): for the browser on the cable, never the phone
 static BtbOut g_btbOut[BTB_OUT_MAX];
 static SemaphoreHandle_t g_btbMx = nullptr;
 // 11gj (#52): requests from the phone that the KEY dropped on purpose, so the
@@ -135,12 +135,24 @@ static SemaphoreHandle_t g_btbMx = nullptr;
 // answer (flags bit1), at most 8, each reported once.
 enum : uint8_t { BTB_DROP_UNPAIRED = 1, BTB_DROP_UNAUTHORISED = 2, BTB_DROP_DUPLICATE = 3, BTB_DROP_STALE = 4,
                  BTB_DROP_THROTTLED = 5, BTB_DROP_BAD = 6, BTB_DROP_LOWMEM = 7 };
-struct BtbDrop { uint8_t id[8]; uint8_t why; };
+struct BtbDrop { uint8_t id[8]; uint8_t why; bool usb; };
 static BtbDrop g_btbDrops[8]; static uint8_t g_btbDropN = 0;
+// 11jm (#185): the client keys the browser has brought requests from (the first 8 bytes; one
+// for each of the 16 app places). A reply goes back the way its client came.
+static uint8_t g_btbUsb[16][8]; static uint8_t g_btbUsbN = 0;
+static bool btbUsbKey(const char* hex, uint8_t k[8]){ for(int i = 0; i < 8; i++){ if(!isxdigit((uint8_t)hex[2*i]) || !isxdigit((uint8_t)hex[2*i+1])) return false; char h[3] = { hex[2*i], hex[2*i+1], 0 }; k[i] = (uint8_t)strtoul(h, nullptr, 16); } return true; }
+static bool btbIsUsb(const char* hex){ uint8_t k[8]; if(!hex || !btbUsbKey(hex, k)) return false; for(int i = 0; i < 16; i++) if(i < g_btbUsbN && !memcmp(g_btbUsb[i], k, 8)) return true; return false; }
+void btbUsbClient(const char* hex){
+  uint8_t k[8]; if(!hex || btbIsUsb(hex) || !btbUsbKey(hex, k)) return;
+  if(g_btbUsbN == 16){ memmove(g_btbUsb, g_btbUsb + 1, 15 * 8); g_btbUsbN = 15; }
+  memcpy(g_btbUsb[g_btbUsbN], k, 8); g_btbUsbN = g_btbUsbN + 1;
+}
+static const char* btbPubOf(const char* json){ const char* p = strstr(json, "\"pubkey\":\""); return p && strnlen(p + 10, 64) == 64 ? p + 10 : nullptr; }
+static bool g_btbCurUsb = false;   // the request being run came over the cable
 static const char* g_btbCurId = nullptr;   // event id (hex) of the phone's request being run, else null
 static void btbNoteDropId(const char* idHex, uint8_t why){
   if(!idHex || !g_btbMx) return;
-  BtbDrop d = {}; d.why = why;
+  BtbDrop d = {}; d.why = why; d.usb = g_btbCurUsb;
   for(int i = 0; i < 8 && idHex[2*i] && idHex[2*i+1]; i++){ char h[3] = { idHex[2*i], idHex[2*i+1], 0 }; d.id[i] = (uint8_t)strtoul(h, nullptr, 16); }
   xSemaphoreTake(g_btbMx, portMAX_DELAY);
   if(g_btbDropN == 8){ memmove(g_btbDrops, g_btbDrops + 1, sizeof(BtbDrop) * 7); g_btbDropN = 7; }
@@ -171,7 +183,7 @@ static void btbExpireLocked(){
     free(g_btbOut[i].msg); g_btbOut[i] = {};
   }
 }
-static void btbOutAdd(const String& m){
+static void btbOutAdd(const String& m, const char* to = nullptr){
   if(!btbInit()) return;
   char* c = (char*)heap_caps_malloc(m.length() + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   if(!c){ LOG_NIP46("[BTB] no PSRAM for a %u-byte reply: dropped\n", (unsigned)m.length()); return; }
@@ -184,10 +196,10 @@ static void btbOutAdd(const String& m){
     else if(oldest < 0 || (int32_t)(g_btbOut[i].at - g_btbOut[oldest].at) < 0) oldest = i;
   }
   if(slot < 0){ LOG_NIP46("[BTB] outbox full: the oldest reply (%u bytes) dropped\n", (unsigned)g_btbOut[oldest].len); free(g_btbOut[oldest].msg); g_btbOut[oldest] = {}; slot = oldest; }
-  g_btbOut[slot].msg = c; g_btbOut[slot].len = m.length(); g_btbOut[slot].at = millis();
+  g_btbOut[slot].msg = c; g_btbOut[slot].len = m.length(); g_btbOut[slot].at = millis(); g_btbOut[slot].usb = btbIsUsb(to);
   int n = 0; for(int i = 0; i < BTB_OUT_MAX; i++) if(g_btbOut[i].msg) n++;
   xSemaphoreGive(g_btbMx);
-  LOG_NIP46("[BTB] reply ready for the phone: %u bytes (%d waiting)\n", (unsigned)m.length(), n);
+  LOG_NIP46("[BTB] reply ready for the %s: %u bytes (%d waiting)\n", btbIsUsb(to) ? "browser" : "phone", (unsigned)m.length(), n);
 }
 void sendNip46Response(const char* req_id,const char* result,const char* to_hex,const char* err=nullptr);
 // Build the signed kind:24133 reply event without touching the WebSocket.
@@ -342,7 +354,9 @@ static void nip46SendBuilt(const String& relay_msg, const String& id_hex, uint32
   g_ecdhHits = 0; g_ecdhMisses = 0;
   if(wsInitialised)  webSocket.sendTXT(relay_msg.c_str());
   if(ws2Initialised) webSocket2.sendTXT(relay_msg.c_str());
-  if(nostrCarried()){ btbOutAdd(relay_msg); btbReplyNudge(); }   // 10p: the phone collects it (R_NIP46); 11gl: nudged at once
+  if(nostrCarried()){
+    const int t = relay_msg.indexOf("[[\"p\",\""); const char* to = t >= 0 ? relay_msg.c_str() + t + 7 : nullptr;   // the client it is for
+    btbOutAdd(relay_msg, to); if(!btbIsUsb(to)) btbReplyNudge(); }   // 10p: the phone collects it (R_NIP46); 11gl: nudged at once
   // Mark "we're talking to a client right now" — drives the green B
   // indicator. Catches all NIP-46 method responses, including silent
   // reconnects where a returning client just sends get_public_key.
@@ -1575,6 +1589,7 @@ void btbPump(){
   if(xQueueReceive(g_btbReqQ, &f, 0) != pdTRUE || !f) return;
   if(btbOn()){
     String evid; const char* p = strstr(f, "\"id\":\"");
+    g_btbCurUsb = btbIsUsb(btbPubOf(f));
     if(p){ p += 6; const char* q = strchr(p, '"'); if(q && q - p <= 64){ evid.concat(p, (unsigned)(q - p)); } }
     if(evid.length() && isDup(evid)){ LOG_NIP46("[BTB] request %.12s already seen: skipped\n", evid.c_str()); btbNoteDropId(evid.c_str(), BTB_DROP_DUPLICATE); }
     else {
@@ -1617,7 +1632,7 @@ const char* btbBusyWhy(){
 // Build an R_NIP46 body in out (cap bytes): [flags][count] then [len u16 LE][msg]
 // per reply, oldest first, as many as fit. taken[] gets the messages carried,
 // for btbCommit once the answer has gone.
-size_t btbBuild(uint8_t* out, size_t cap, char* taken[BTB_OUT_MAX]){
+size_t btbBuild(uint8_t* out, size_t cap, char* taken[BTB_OUT_MAX], bool usb = false){   // usb: what the browser on the cable is owed, else the phone
   for(int i = 0; i < BTB_OUT_MAX; i++) taken[i] = nullptr;
   if(cap < 2) return 0;
   size_t n = 2; uint8_t count = 0; bool left = false, dropsOut = false;
@@ -1627,7 +1642,7 @@ size_t btbBuild(uint8_t* out, size_t cap, char* taken[BTB_OUT_MAX]){
     bool used[BTB_OUT_MAX] = {};
     for(;;){
       int pick = -1;
-      for(int i = 0; i < BTB_OUT_MAX; i++) if(g_btbOut[i].msg && !used[i] && (pick < 0 || (int32_t)(g_btbOut[i].at - g_btbOut[pick].at) < 0)) pick = i;
+      for(int i = 0; i < BTB_OUT_MAX; i++) if(g_btbOut[i].msg && g_btbOut[i].usb == usb && !used[i] && (pick < 0 || (int32_t)(g_btbOut[i].at - g_btbOut[pick].at) < 0)) pick = i;
       if(pick < 0) break;
       used[pick] = true;
       const uint32_t L = g_btbOut[pick].len;
@@ -1636,10 +1651,13 @@ size_t btbBuild(uint8_t* out, size_t cap, char* taken[BTB_OUT_MAX]){
       taken[count++] = g_btbOut[pick].msg;
     }
     // 11gj (#52): the dropped requests after the replies, flags bit1
-    if(g_btbDropN && n + 1 + 9u * g_btbDropN <= cap){
-      out[n++] = g_btbDropN;
-      for(int i = 0; i < g_btbDropN; i++){ memcpy(out + n, g_btbDrops[i].id, 8); out[n + 8] = g_btbDrops[i].why; n += 9; }
-      g_btbDropN = 0; dropsOut = true;
+    int dn = 0; for(int i = 0; i < g_btbDropN; i++) dn += g_btbDrops[i].usb == usb;
+    if(dn && n + 1 + 9u * dn <= cap){
+      out[n++] = (uint8_t)dn; int keep = 0;
+      for(int i = 0; i < g_btbDropN; i++){
+        if(g_btbDrops[i].usb != usb){ g_btbDrops[keep++] = g_btbDrops[i]; continue; }
+        memcpy(out + n, g_btbDrops[i].id, 8); out[n + 8] = g_btbDrops[i].why; n += 9; }
+      g_btbDropN = (uint8_t)keep; dropsOut = true;
     }
     xSemaphoreGive(g_btbMx);
   }
@@ -1658,7 +1676,7 @@ void btbCommit(char* taken[BTB_OUT_MAX]){
 size_t btbWaiting(){
   if(!g_btbMx) return 0;
   size_t n = 0; xSemaphoreTake(g_btbMx, portMAX_DELAY);
-  for(int i = 0; i < BTB_OUT_MAX; i++) if(g_btbOut[i].msg) n++;
+  for(int i = 0; i < BTB_OUT_MAX; i++) if(g_btbOut[i].msg && !g_btbOut[i].usb) n++;
   xSemaphoreGive(g_btbMx); return n;
 }
 // BUNKER_INFO 0xBA body: [pubkey 32][relay count 1] then [len 1][host] per relay,

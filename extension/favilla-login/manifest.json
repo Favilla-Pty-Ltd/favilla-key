@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Favilla KEY",
   "short_name": "Favilla KEY",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "description": "Sign in to websites and to Nostr with your Favilla KEY. Nothing happens until you press ENTER on the KEY.",
   "action": {
     "default_title": "Favilla KEY",

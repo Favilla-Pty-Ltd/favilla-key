@@ -27,7 +27,7 @@ static bool n_npub = true, n_net = true, n_restart = true; static int n_mode = -
 static bool dispNpub(){ g_opened += "npub;"; return n_npub; } static bool nostrPhoneBrowser(){ g_opened += "browser;"; return false; }
 static void dispBunkerStatus(){ g_opened += "status;"; } static bool bunkerActivateNonBlocking(){ return n_net; }
 static bool nostrCarried(){ return g_nostrBtLife || g_nostrUsbLife; }
-static bool networkWifi(){ g_opened += "wifi;"; return false; } static int runModeSelection(bool, bool bt, bool usb){ g_opened += bt ? "modes+bt;" : "modes;"; if (!usb) g_opened += "no usb;"; return n_mode; }
+static bool networkWifi(){ g_opened += "wifi;"; return false; } static int runModeSelection(bool, bool bt, bool usb){ g_opened += bt ? "modes+bt;" : "modes;"; if (usb) g_opened += "usb;"; return n_mode; }
 static bool nostrRadioRestartAsk(int){ return n_restart; } static void saveDeviceMode(int m){ deviceMode = m; } static int n_bt = -1; static void nbtSave(bool b){ n_bt = b; } static void nusSave(){ n_bt = 2; }
 static const char* modeName(int){ return ""; } static void applyModeChange(int m){ g_opened += "applied;"; deviceMode = m; }
 #define PAGE(f) static void f(){ g_opened += #f ";"; }

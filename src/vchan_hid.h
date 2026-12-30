@@ -48,6 +48,7 @@
 
 #include "kbd_hid.h"   // the other app driver, handed over together below
 
+#include <freertos/idf_additions.h>   // 11jm: xQueueCreateWithCaps
 namespace vchan {
 
 static const uint8_t REPORT_DESC[] = {
@@ -258,27 +259,37 @@ inline bool sendMsg(const uint8_t* m, size_t n) {
   xSemaphoreGive(s_txMx);
   return ok;
 }
-static void task(void*) {
+static void handle(const Rep& p) {
   static chan::Reasm ra;
-  Rep p;
-  for (;;) {
-    if (xQueueReceive(s_q, &p, portMAX_DELAY) != pdTRUE) continue;
-    if (p.b[0] == CMD_PING) {
-      s_pings++;
-      uint8_t t[64] = {0};
-      t[0] = RSP_PING; memcpy(t + 1, "FAVILLA", 7); t[8] = PROTO;
-      memcpy(t + 9, p.b + 1, 8);   // the host's nonce, echoed
-      strncpy((char*)t + 17, FAVILLA_BENCH_DROP, 8);
-      uint32_t c = s_pings; memcpy(t + 25, &c, 4);
-      if (s_txMx) { xSemaphoreTake(s_txMx, portMAX_DELAY); sendReport(t); xSemaphoreGive(s_txMx); }
-      continue;
-    }
-    int n = ra.feed(p.b);
-    if (n < 0) { s_frameErr++; continue; }
-    if (n == 0) { if (p.b[0] != chan::F_START && p.b[0] != chan::F_CONT) s_unknown++; continue; }
-    s_msgs++;
-    if (g_onMsg) g_onMsg(ra.buf, (size_t)n);
+  if (p.b[0] == CMD_PING) {
+    s_pings++;
+    uint8_t t[64] = {0};
+    t[0] = RSP_PING; memcpy(t + 1, "FAVILLA", 7); t[8] = PROTO;
+    memcpy(t + 9, p.b + 1, 8);   // the host's nonce, echoed
+    strncpy((char*)t + 17, FAVILLA_BENCH_DROP, 8);
+    uint32_t c = s_pings; memcpy(t + 25, &c, 4);
+    if (s_txMx) { xSemaphoreTake(s_txMx, portMAX_DELAY); sendReport(t); xSemaphoreGive(s_txMx); }
+    return;
   }
+  int n = ra.feed(p.b);
+  if (n < 0) { s_frameErr++; return; }
+  if (n == 0) { if (p.b[0] != chan::F_START && p.b[0] != chan::F_CONT) s_unknown++; return; }
+  s_msgs++;
+  if (g_onMsg) g_onMsg(ra.buf, (size_t)n);
+}
+static void task(void*) { Rep p; for (;;) if (xQueueReceive(s_q, &p, portMAX_DELAY) == pdTRUE) handle(p); }
+// 11jm (30 Dec 2026, #185, the owner: "why can't it do USB and Bluetooth at the same time,
+// like VAULT does"): the NOSTR Bluetooth life has about 26 KB of internal RAM free and its
+// own floor at 16 KB, so a second task's stack does not fit. There the Bluetooth app
+// channel's task, which does the same kind of work, reads the cable too: drain() is called
+// by it, g_wake tells it a report came. The queue is in PSRAM: no internal RAM to speak of.
+static void (*g_wake)() = nullptr;
+static void drain() { Rep p; while (s_q && xQueueReceive(s_q, &p, 0) == pdTRUE) handle(p); }
+static bool beginShared(void (*wake)()) {
+  if (s_q) return true;
+  s_txMx = xSemaphoreCreateMutex(); g_wake = wake;
+  s_q = xQueueCreateWithCaps(24, sizeof(Rep), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  return s_q && s_txMx;
 }
 static void begin() {
   if (s_q) return;
@@ -358,6 +369,7 @@ static bool drvXfer(uint8_t rhport, uint8_t ep, xfer_result_t res, uint32_t n) {
 #endif
     Rep p; memset(p.b, 0, 64); memcpy(p.b, s_rx, n > 64 ? 64 : n);
     if (!s_q || xQueueSend(s_q, &p, 0) != pdTRUE) s_qDrop++;   // never block the USB task
+    else if (g_wake) g_wake();   // 11jm
   }
   primeOut(rhport);
   return true;

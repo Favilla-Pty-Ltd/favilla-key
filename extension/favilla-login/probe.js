@@ -10,7 +10,7 @@
   var WHY = { 4: 'Your KEY is not in VAULT mode. Restart it and choose VAULT.', 5: 'Enter the VAULT PIN on your KEY first.', 6: 'Your KEY is busy. Finish what is on its screen.',
               8: 'This browser is not paired with that KEY.', 9: 'Out of step with your KEY. Unpair and pair again.', 10: 'Your KEY is not ready to pair. On the KEY: Settings, Browsers, Pair a browser. Then click Connect my KEY again.',
               11: 'Refused on the KEY. Nothing was saved.', 12: 'Your KEY already has 4 browsers. Remove one in Settings, Browsers on the KEY.' };
-  var LIFE = { 1: 'VAULT mode, PIN not entered yet', 2: 'VAULT mode, ready', 3: 'NOSTR mode over USB, for Nostr websites', 4: 'another mode' };
+  var LIFE = { 1: 'VAULT mode, PIN not entered yet', 2: 'VAULT mode, ready', 3: 'NOSTR mode, for Nostr websites', 4: 'another mode' };
 
   function refresh(){
     return D.getPair().then(function(p){
@@ -105,7 +105,7 @@
       list.forEach(function(h){
         var li = document.createElement('li'), sp = document.createElement('span'), b = document.createElement('button');
         sp.textContent = h; b.textContent = 'Disconnect'; b.className = 'act';
-        b.addEventListener('click', function(){ b.disabled = true; chrome.runtime.sendMessage({ type: 'favilla-nostr-forget', host: h }).then(function(r){ say(r && r.key ? 'Disconnected, here and on your KEY.' : 'Disconnected here. Remove it on the KEY too: NOSTR, Websites.'); return loadNostr(); }); });
+        b.addEventListener('click', function(){ b.disabled = true; chrome.runtime.sendMessage({ type: 'favilla-nostr-forget', host: h }).then(function(r){ say(r && r.key ? 'Disconnected, here and on your KEY.' : 'Disconnected here. Remove it on the KEY too: NOSTR, Apps.'); return loadNostr(); }); });
         li.appendChild(sp); li.appendChild(b); ul.appendChild(li);
       });
     });

@@ -32,7 +32,8 @@ static bool g_nostrUsbLife = true, pendingApproval = false; enum { ST_MENU, ST_A
 static bool btbOn(){ return g_nostrUsbLife && wallet.unlocked; }
 static uint32_t btbSubmit(const uint8_t* ev, size_t n){ printf("E %s\n", hx(ev, n).c_str()); return 1; }
 static std::deque<std::string> outq; static std::string drops; static int nDrops = 0;
-static size_t btbBuild(uint8_t* out, size_t cap, char* taken[8]){ for (int i = 0; i < 8; i++) taken[i] = nullptr; size_t n = 2; uint8_t c = 0;
+static bool nostrCarried(){ return g_nostrUsbLife; } static void btbUsbClient(const char* h){ if (strlen(h) != 64) abort(); }
+static size_t btbBuild(uint8_t* out, size_t cap, char* taken[8], bool usb){ if (!usb) abort(); for (int i = 0; i < 8; i++) taken[i] = nullptr; size_t n = 2; uint8_t c = 0;
   while (!outq.empty()) { const std::string& m = outq.front(); if (n + 2 + m.size() > cap) break; out[n] = (uint8_t)m.size(); out[n + 1] = (uint8_t)(m.size() >> 8); memcpy(out + n + 2, m.data(), m.size()); n += 2 + m.size(); c++; outq.pop_front(); }
   out[0] = outq.empty() ? 0 : 1; if (nDrops) { out[0] |= 2; out[n++] = (uint8_t)nDrops; memcpy(out + n, drops.data(), drops.size()); n += drops.size(); nDrops = 0; drops.clear(); } out[1] = c; return n; }
 static void btbCommit(char**){}

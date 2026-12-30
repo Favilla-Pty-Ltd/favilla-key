@@ -1071,6 +1071,10 @@ void setup(){
         cameraRelease(); camReserveRelease("Bluetooth needs the RAM");   // as the PASSKEY life: Bluetooth gets the largest blocks
         apiServerBegin_register();   // the routes only (camServer.begin never runs: no Wi-Fi)
         blek::setNostrLife(true);
+#ifdef FAVILLA_NOSTR_USB
+        blek::s_appAlso = vchan::drain;   // 11jm (#185): websites over the cable, beside the phone
+        if(!vchan::beginShared(blek::appWake)) LOG_BOOT("[USB] the browser channel could not start (no memory)\n");
+#endif
         LOG_BOOT("[BT] before start: internal free %u, largest %u\n", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
         ag::init();
         g_bootRadioPending |= BR_BT;   // 22 Nov 2026 (#55): blek::startAsync after the G0 door commit
