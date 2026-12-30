@@ -215,7 +215,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build
-        run: sudo apt-get install -y -qq libmbedtls-dev clang > /dev/null && sh fuzz/build.sh 2>&1 | tail -4
+        run: sudo apt-get install -y -qq libmbedtls-dev clang > /dev/null; set -o pipefail; sh fuzz/build.sh 2>&1 | tail -4
       - name: A minute each (10 on the weekly run)
         run: sh fuzz/run_all.sh ${{ github.event_name == 'schedule' && '600' || '60' }} 4
       - uses: actions/upload-artifact@v4
