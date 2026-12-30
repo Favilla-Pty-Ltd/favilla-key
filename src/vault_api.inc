@@ -235,6 +235,7 @@ static void vaDoSave(){
     if(r){ favilla::rk_pw_wipe(o); free(o); vaJobEnd(r, vaErrOf(r)); return; }
     if(g_vj.keepPass) strlcpy(e->pass, o->pass, sizeof e->pass);
     if(g_vj.keepNote) strlcpy(e->note, o->note, sizeof e->note);
+    if(g_vj.keepNote && pwIsOld(o->site) && !pwIsOld(e->site) && pwOldNote(e->note)) e->note[0] = 0;   // 11ji: an old copy made the login again loses CHANGE PASSWORD's note
     strlcpy(e->also, o->also, sizeof e->also);   // 11hs: an edit keeps the login's websites (PW_ALSO and PW_MERGE change them)
     e->created = o->created;
     e->policy = g_vj.keepPass ? (o->policy & ~pwgen::POLICY_PENDING) : 0;   // a typed-in password has no generator policy

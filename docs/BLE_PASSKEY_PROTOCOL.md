@@ -1070,6 +1070,13 @@ No bytes changed on the app channel. What the app sees:
   the copy. The app can do the first with `PW_DELETE` on the copy's id. Put
   back needs the old password, which the app does not hold, so it is done on
   the KEY.
+- When the login itself is gone (no entry with the copy's name less ` (old)`
+  and the same username), the copy holds the only password. PUT THIS ONE BACK
+  then takes the tag off its name (11ji). The app can do that itself, on older
+  KEYs too, with an ordinary edit: `PW_SAVE` on the copy's id with the site
+  less ` (old)`, the same username, an empty `pass` (keeps the password) and an
+  empty `note`. 11ji then drops CHANGE PASSWORD's own note; an older KEY keeps
+  it. Never offer "new one works" there: it would delete the only password.
 - The full screen rules are in `docs/PASSWORD_SCREENS.md`.
 
 ### New passwords from iPhone AutoFill (11bi, 17 Nov 2026, issue #38)

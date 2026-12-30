@@ -62,6 +62,7 @@ template <class F> static void run(const char* keys, F f, const char* code = nul
 // The gap between the words and the scroll bar (x 235 to 237), rows only.
 static bool barClear(){ for (int y = 46; y < 186; y++) if (spr.px[y][233] != C_BG) return false; return true; }
 
+#include "test_old.h"
 int main(int argc, char** argv){
   if (argc > 1) g_out = argv[1];
   static ms_store_t st; ms_store_init(&st); g_ms = &st; g_ms_scratch = (uint8_t*)malloc(UR_MAX_MESSAGE);
@@ -236,6 +237,7 @@ int main(int argc, char** argv){
     r_arm = false; yes = true; run("", ask); CHECK(!yes, "a signer that will not take the list: no"); r_arm = true;
     r_otherTask = true; yes = true; run("", ask); CHECK(!yes, "only the screen's own task may ask"); r_otherTask = false;
     n = 0; yes = true; run("", ask); CHECK(!yes, "nothing to approve is a no"); }
+  puts("An old password kept by CHANGE PASSWORD"); oldc::test();
   puts("NEW APP: the phone asks to let one more of its apps sign (#182)");
   { const char* nm = ""; int got = 9; auto ask = [&](){ got = newAppAsk(nm); };
     const char* names[] = {"Amethyst", "Primal", "WWWWWWWWWWWWWWWWWWWWWWW", "Coracle Social for Nostr"}; const char* pages[] = {"newapp-amethyst", "newapp-primal", "newapp-widest", "newapp-long"};

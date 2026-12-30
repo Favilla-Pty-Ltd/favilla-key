@@ -86,9 +86,12 @@ the site's logins.)
   - DOWN, when the KEY could not tell about a confirm box: types the new one
     again.
 - **Finishing later.** MORE on an OLD copy has:
-  - NEW ONE WORKS: deletes the copy.
+  - NEW ONE WORKS: deletes the copy. Not offered when the new login is no
+    longer on the KEY, since the copy is then the only password (11ji).
   - PUT THIS ONE BACK: the login gets the old password again (two record
-    opens), then the copy is deleted.
+    opens), then the copy is deleted. If the new login is no longer on the KEY
+    (deleted or renamed), the copy itself becomes the login again: the tag comes
+    off its name, and nothing is deleted (11ji).
   - NOTE and DELETE.
 - One change at a time: while an OLD copy waits, CHANGE PASSWORD on that login
   says so and points to the copy.
