@@ -1,72 +1,83 @@
-// Options page: connect the KEY over WebHID, pair this browser (6-digit
+// Settings: connect the KEY over WebHID, pair this browser (6-digit
 // comparison), test it, unpair. Vault phase 5 stage 2 (4 Nov 2026).
 (function(){
   'use strict';
   var F = window.FavillaChan, D = window.FavillaDev;
   var $ = function(id){ return document.getElementById(id); };
-  var log = $('log');
-  function say(t){ log.textContent += t + '\n'; }
-  var WHY = { 4: 'The KEY is not in VAULT mode. Restart it and choose VAULT.', 5: 'Enter the VAULT PIN on the KEY first.', 6: 'The KEY is busy. Finish what is on its screen.',
-              8: 'This browser is not paired with that KEY.', 9: 'Out of step with the KEY. Unpair and pair again.', 10: 'On the KEY: Settings, Browsers, PAIR A BROWSER, then try again.',
-              11: 'Refused on the KEY. Nothing was saved.', 12: 'The KEY already has 4 browsers. Remove one in Settings, Browsers.' };
+  var log = $('log'), msgT = 0;
+  // the page's one line, and the list under Advanced
+  function say(t, bad){ log.textContent += t + '\n'; $('msg').textContent = t; $('msg').className = bad ? 'msg bad' : 'msg'; clearTimeout(msgT); if(!bad) msgT = setTimeout(function(){ $('msg').textContent = ''; }, 12000); }
+  var WHY = { 4: 'Your KEY is not in VAULT mode. Restart it and choose VAULT.', 5: 'Enter the VAULT PIN on your KEY first.', 6: 'Your KEY is busy. Finish what is on its screen.',
+              8: 'This browser is not paired with that KEY.', 9: 'Out of step with your KEY. Unpair and pair again.', 10: 'Your KEY is not ready to pair. On the KEY: Settings, Browsers, Pair a browser. Then click Connect my KEY again.',
+              11: 'Refused on the KEY. Nothing was saved.', 12: 'Your KEY already has 4 browsers. Remove one in Settings, Browsers on the KEY.' };
   var LIFE = { 1: 'VAULT mode, PIN not entered yet', 2: 'VAULT mode, ready', 3: 'NOSTR mode (sign-in works in VAULT mode only)', 4: 'another mode' };
 
-  function setState(html){ $('state').innerHTML = html; }
   function refresh(){
     return D.getPair().then(function(p){
-      var d = D.device();
-      $('pair').disabled = !d; $('test').disabled = !d || !p; $('ping10').disabled = !d;
-      $('flash').disabled = !d; $('con').disabled = !d; $('klogClear').disabled = !d;
+      var d = D.device(), hid = D.hasHid();
+      ['ping10', 'flash', 'con', 'klogClear'].forEach(function(x){ $(x).disabled = !d; });
+      $('test').disabled = !d || !p;
       if(d) klogStart(); else klogStop();
-      $('forget').hidden = !p;
-      if(!D.hasHid()){ setState('<span class="bad">This browser has no WebHID. Use Chrome or Edge.</span>'); $('connect').disabled = true; return; }
-      var who = p ? 'Paired as <b>Browser ' + p.keyId.slice(0, 6).toUpperCase() + '</b>.' : 'Not paired yet.';
-      setState(who + (d ? ' KEY connected.' : ' KEY not connected.'));
+      $('title').textContent = p || !hid ? 'Settings' : 'Pair this browser';
+      $('pairpage').hidden = !!p || !hid; $('keypage').hidden = !p && hid; $('signpage').hidden = !p;
+      if(!hid){ $('state').textContent = 'No USB in this browser'; $('statesub').textContent = 'Use Chrome or Edge to plug your KEY in. Signing in with your phone works here.'; $('connect').hidden = $('forget').hidden = true; return; }
+      if(!p) return;
+      $('state').textContent = d ? 'Paired and plugged in' : 'Paired, not plugged in';
+      $('statesub').textContent = (d ? 'This browser can ask your KEY to sign in.' : 'Plug your KEY in. If it is, click Connect.') + ' On the KEY this is Browser ' + p.keyId.slice(0, 6).toUpperCase() + '.';
+      $('connect').hidden = !!d; $('forget').hidden = false;
     });
   }
   D.find().then(refresh, refresh);
   // 0.5.13: the page used to reload itself here, which emptied the Bench log at
   // the very moment it mattered (a KEY reset). Now it drops the handle, stops
   // pulling, and polls for the KEY to come back, keeping everything on screen.
+  navigator.hid && navigator.hid.addEventListener('connect', function(){ D.find().then(refresh, function(){}); });
   navigator.hid && navigator.hid.addEventListener('disconnect', function(e){
-    D.drop(e.device); klogStop(); say('KEY gone (reset or unplugged); waiting for it to come back.');
+    D.drop(e.device); klogStop(); say('Your KEY was unplugged or restarted.');
     refresh();
     var tries = 0, t = setInterval(function(){
-      D.find().then(function(d){ if(d){ clearInterval(t); say('KEY back.'); refresh(); } else if(++tries > 240){ clearInterval(t); } }, function(){});
+      D.find().then(function(d){ if(d){ clearInterval(t); say('Your KEY is back.'); refresh(); } else if(++tries > 240){ clearInterval(t); } }, function(){});
     }, 500);
   });
 
-  $('connect').addEventListener('click', function(){
-    D.choose().then(function(d){ if(!d) say('Nothing picked. Is the KEY plugged in?'); else say('Connected: ' + (d.productName || 'KEY')); return refresh(); })
-      .catch(function(e){ say('Connect failed: ' + e.message); });
-  });
+  function pick(){
+    return D.choose().then(function(d){ if(!d) say('Nothing picked. Is your KEY plugged in?', true); return refresh().then(function(){ return d; }); });
+  }
+  $('connect').addEventListener('click', function(){ pick().catch(function(e){ say('Could not connect: ' + e.message, true); }); });
 
+  // one button: pick the KEY if this browser does not know it yet, then pair
   $('pair').addEventListener('click', function(){
-    $('pair').disabled = true;
-    D.pair().then(function(r){
-      if(r.error !== undefined){ say(WHY[r.error] || ('The KEY said no (' + r.error + ').')); $('pair').disabled = false; return; }
-      $('code').textContent = r.code.slice(0, 3) + ' ' + r.code.slice(3);
-      $('codeBox').hidden = false;
-      say('Compare ' + r.code + ' with the KEY, then press ENTER there.');
-      return r.done.then(function(st){
-        $('codeBox').hidden = true;
-        if(st === 0) say('Paired. This browser can now ask the KEY to sign in.');
-        else say(WHY[st] || ('Not paired (' + st + ').'));
-        $('pair').disabled = false; return refresh();
+    var b = $('pair'); b.disabled = true; $('msg').textContent = '';
+    (D.device() ? Promise.resolve(D.device()) : pick()).then(function(d){
+      if(!d) return;
+      return D.pair().then(function(r){
+        if(r.error !== undefined){ say(WHY[r.error] || ('Your KEY said no (' + r.error + ').'), true); return; }
+        $('code').textContent = r.code.slice(0, 3) + ' ' + r.code.slice(3);
+        $('codeBox').hidden = false; $('codeBox').scrollIntoView({ block: 'center' });
+        return r.done.then(function(st){
+          if(st === 0) say('Paired. You can now sign in with one press on your KEY.');
+          else say(WHY[st] || ('Not paired (' + st + ').'), true);
+          return refresh();
+        });
       });
-    }).catch(function(e){ $('codeBox').hidden = true; say('Pairing stopped: ' + e.message); $('pair').disabled = false; });
+    }).catch(function(e){ say('Pairing stopped: ' + e.message, true); }).then(function(){ $('codeBox').hidden = true; b.disabled = false; });
   });
 
   $('test').addEventListener('click', function(){
     D.request(F.C.HELLO, null).then(function(r){
-      if(r.plain || r.type !== F.C.R_HELLO){ say(WHY[r.status] || ('The KEY said no (' + r.status + ').')); return; }
+      if(r.plain || r.type !== F.C.R_HELLO){ say(WHY[r.status] || ('Your KEY said no (' + r.status + ').'), true); return; }
       var drop = new TextDecoder().decode(r.body.subarray(2, 10)).replace(/\0.*$/, '');   // 11ah: HELLO now carries 8 more bytes (the pair id) after the drop name
       say('Paired and answering: ' + (LIFE[r.body[1]] || 'unknown mode') + ', firmware drop ' + drop + '.');
-    }).catch(function(e){ say('Test failed: ' + e.message); });
+    }).catch(function(e){ say('Test failed: ' + e.message, true); });
   });
 
+  // two clicks, the second within 5 s
+  var sure = 0;
   $('forget').addEventListener('click', function(){
-    D.forget().then(function(){ say('Unpaired here. Remove it on the KEY too: Settings, Browsers.'); return refresh(); });
+    var b = $('forget');
+    if(!sure){ b.textContent = 'Click again to unpair'; sure = setTimeout(function(){ sure = 0; b.textContent = 'Unpair'; }, 5000); return; }
+    clearTimeout(sure); sure = 0; b.textContent = 'Unpair';
+    D.forget().then(function(){ return refresh(); }).then(function(){ say('Unpaired here. Remove it on the KEY too: Settings, Browsers.'); });
   });
 
   // automatic asks (on by default) and the sites they are off for
@@ -74,17 +85,18 @@
     return chrome.storage.local.get(['auto', 'noAuto']).then(function(v){
       $('auto').checked = v.auto !== false;
       var list = Array.isArray(v.noAuto) ? v.noAuto : [], ul = $('offlist'); ul.textContent = '';
-      $('offwrap').hidden = !list.length;
+      $('offwrap').hidden = !list.length; $('offcount').textContent = list.length + (list.length === 1 ? ' site' : ' sites');
       list.forEach(function(h){
         var li = document.createElement('li'), sp = document.createElement('span'), b = document.createElement('button');
-        sp.textContent = h; b.textContent = 'Ask again'; b.className = 'ghost';
+        sp.textContent = h; b.textContent = 'Ask again'; b.className = 'act';
         b.addEventListener('click', function(){ chrome.storage.local.set({ noAuto: list.filter(function(x){ return x !== h; }) }).then(loadAuto); });
         li.appendChild(sp); li.appendChild(b); ul.appendChild(li);
       });
     });
   }
-  $('auto').addEventListener('change', function(){ chrome.storage.local.set({ auto: $('auto').checked }); say($('auto').checked ? 'Automatic asks on.' : 'Automatic asks off. Use the Favilla button in the login box.'); });
+  $('auto').addEventListener('change', function(){ chrome.storage.local.set({ auto: $('auto').checked }); say($('auto').checked ? 'Your KEY is asked on login pages.' : 'Your KEY is asked only when you click Favilla.'); });
   loadAuto();
+  $('ver').textContent = 'Version ' + chrome.runtime.getManifest().version;
 
   // 11u: the KEY's log and console over the channel (bench builds only; the
   // KEY ignores LOG and CON otherwise). LOG: [0x02][cursor u32 LE][want u8],

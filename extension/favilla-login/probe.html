@@ -2,7 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>Favilla KEY connection</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Favilla KEY settings</title>
 <link rel="stylesheet" href="popup.css">
 <link rel="stylesheet" href="probe.css">
 </head>
@@ -16,58 +17,89 @@
       <path d="M43 43h14v14H43z" fill="#F4F2EE"/>
     </svg>
     <span class="wordmark"><b>FAVILLA</b><span>KEY</span></span>
-    <span class="tag">Connection</span>
   </header>
 
-  <h1>Pair this browser</h1>
-  <p class="lede">Once paired, the extension notices login pages and asks your KEY, and the popup can ask it to sign in or save a new login, with no QR. The KEY still shows every request and types only after you press ENTER on it. Over USB, passwords never come back to this browser.</p>
+  <h1 id="title">Settings</h1>
 
-  <div class="card">
-    <div class="state" id="state">Checking&hellip;</div>
-    <div class="row">
-      <button id="connect">Connect KEY</button>
-      <button id="pair" disabled>Pair</button>
-      <button id="test" class="ghost" disabled>Test</button>
-      <button id="forget" class="ghost" hidden>Unpair</button>
-    </div>
-    <div class="code" id="codeBox" hidden>
-      <div class="lbl">Check the KEY shows the same number</div>
-      <div class="num" id="code">000 000</div>
-      <div class="sub">Press ENTER on the KEY if it matches. BACK if it does not.</div>
-    </div>
+  <!-- not paired yet: one page, one button -->
+  <section id="pairpage" hidden>
+    <p class="lede">Do it once. Then sign in with one press on your KEY.</p>
+    <ol class="do">
+      <li>Plug your KEY in by USB</li>
+      <li>On the KEY, in VAULT mode: Settings, Browsers, Pair a browser</li>
+      <li>Click the button here, then pick your KEY if the browser asks</li>
+      <li>Check both show the same 6 digits, then press ENTER on the KEY</li>
+    </ol>
+    <button id="pair" class="btn">Connect my KEY</button>
+    <p class="lede after">No cable? You do not have to pair. Use your phone from the Favilla button.</p>
+  </section>
+
+  <!-- paired -->
+  <section id="keypage" hidden>
+    <h3>Your KEY</h3>
+    <div class="card"><div class="r">
+      <div class="tile"><svg class="mark" viewBox="0 0 100 100" shape-rendering="crispEdges" aria-hidden="true">
+      <path d="M7 7h14v14H7zM25 7h14v14H25zM61 7h14v14H61zM79 7h14v14H79zM7 25h14v14H7zM79 25h14v14H79zM7 61h14v14H7zM79 61h14v14H79zM7 79h14v14H7zM25 79h14v14H25zM61 79h14v14H61zM79 79h14v14H79z" fill="#262626"/>
+      <path d="M43 7h14v14H43zM43 79h14v14H43zM7 43h14v14H7zM79 43h14v14H79z" fill="#5C4A2C"/>
+      <path d="M25 25h14v14H25zM61 25h14v14H61zM25 61h14v14H25zM61 61h14v14H61z" fill="#7A6238"/>
+      <path d="M43 25h14v14H43zM43 61h14v14H43zM25 43h14v14H25zM61 43h14v14H61z" fill="#C9A45C"/>
+      <path d="M43 43h14v14H43z" fill="#F4F2EE"/>
+    </svg></div>
+      <div class="t"><b id="state">Checking&hellip;</b><span id="statesub"></span></div>
+      <button id="connect" class="act" hidden>Connect</button>
+      <button id="forget" class="act">Unpair</button>
+    </div></div>
+  </section>
+
+  <div class="code" id="codeBox" hidden>
+    <p>Does your KEY show the same number?</p>
+    <div class="num" id="code">000 000</div>
+    <p class="sub">Yes: press ENTER on the KEY. No: press BACK.</p>
   </div>
+  <p class="msg" id="msg" role="status"></p>
 
-  <div class="card">
-    <label class="tog"><input type="checkbox" id="auto"> <span><b>Ask the KEY automatically on login pages</b><br>
-      When a page has a login form, the extension asks the KEY by itself. The KEY lights up only if it holds a login for that exact site, and still types only after you press ENTER on it.
-      <em>The trade-off: the extension learns whether each login page you open has a saved login on the KEY (never which username or password). Turn this off to ask only with the Favilla button.</em></span></label>
-    <div class="off" id="offwrap" hidden><div class="lbl">Not asked automatically on</div><ul id="offlist"></ul></div>
-  </div>
+  <section id="signpage" hidden>
+    <h3>Signing in</h3>
+    <div class="card">
+      <label class="r switchrow"><span class="t"><b>Ask my KEY on login pages</b><span>Your KEY lights up when it holds a login for the site. It types only after ENTER.</span></span><span class="switch"><input type="checkbox" id="auto"></span></label>
+      <details class="r" id="offwrap" hidden><summary><span class="t"><b>Never ask on</b><span id="offcount"></span></span></summary><ul id="offlist"></ul></details>
+    </div>
+  </section>
 
-  <ol class="steps">
-    <li>On the KEY, in VAULT mode: <b>Settings</b>, <b>Browsers</b>, <b>PAIR A BROWSER</b>.</li>
-    <li>Here: <b>Connect KEY</b> (pick it in the list once), then <b>Pair</b>.</li>
-    <li>Check the 6 digits match on both screens, then press ENTER on the KEY.</li>
-  </ol>
-
+  <h3>Your phone</h3>
   <div class="card" id="linkcard">
-    <div class="state"><b>Phone link</b></div>
-    <p class="ltext">For a computer the KEY is not plugged into. The Favilla button shows a code, the Favilla app scans it and asks your KEY, and the password comes back here encrypted and goes straight into the page. This browser keeps no password.</p>
-    <label for="relays">Relays that carry the answer, one per line, 4 at most</label>
-    <textarea id="relays" rows="4" spellcheck="false" autocomplete="off"></textarea>
-    <div class="hint" id="relayhint">A relay sees two one-time keys and the time, never the site, the username or the password.</div>
-    <label class="tog" id="nextrow"><input type="checkbox" id="linknext"> <span><b>My phone has the new Favilla app</b><br>Scan with the phone's own camera, and sign in on sites that ask for the email and the password on separate pages with one scan. An older app refuses these codes: turn this off if yours does, or update the app.</span></label>
-    <div class="row"><button id="relaysave">Save relays</button><button id="relayreset" class="ghost">Use the defaults</button><button id="linkforget" class="ghost">Reset phone pairing</button></div>
+    <label class="r switchrow" id="nextrow"><span class="t"><b>Scan with the phone's own camera</b><span>Turn this off if your Favilla app is an old one and refuses the code.</span></span><span class="switch"><input type="checkbox" id="linknext"></span></label>
+    <div class="r"><div class="t"><b>Forget paired phones</b><span id="forgethint">Your phone will ask to pair with this browser again.</span></div><button id="linkforget" class="act">Reset</button></div>
   </div>
 
-  <details class="bench">
-    <summary>Bench: USB ping, the KEY's log, console, Flash mode</summary>
-    <div class="row"><button id="ping10" class="ghost" disabled>Ping x10</button> <button id="flash" class="ghost" disabled>Flash mode</button> <button id="klogCopy" class="ghost">Copy log</button> <button id="klogClear" class="ghost" disabled>Clear log</button></div>
-    <p class="hint">The log and console are in bench builds only. Flash mode restarts the KEY on its flashing port, where <code>pio run -t upload</code> finds it; power it off and on to cancel.</p>
-    <pre id="klog" class="klog" aria-live="off"></pre>
-    <form id="conForm" class="con"><span class="prompt">&gt;</span><input id="con" type="text" autocomplete="off" spellcheck="false" placeholder="fido status, bt status, pm, wdt last ..." disabled></form>
-  </details>
-  <pre id="log" aria-live="polite"></pre>
+  <h3>More</h3>
+  <div class="card">
+    <details class="r" id="privacy"><summary><span class="t"><b>Privacy</b><span>What this extension can and cannot see</span></span></summary>
+      <ul class="plain">
+        <li><b>By USB, a password never comes back to this browser.</b> Your KEY types it, as a keyboard does.</li>
+        <li><b>Through your phone, the password comes here encrypted</b> and goes straight into the page. This browser keeps no password.</li>
+        <li><b>The relays that carry it</b> see two one-time keys and the time, never the site, the username or the password.</li>
+        <li><b>With &ldquo;Ask my KEY on login pages&rdquo; on,</b> the extension learns whether your KEY has a login for each login page you open, never which username or password. Turn it off to ask only when you click.</li>
+      </ul>
+    </details>
+    <details class="r" id="advanced"><summary><span class="t"><b>Advanced</b><span>Relays, the KEY's log and Flash mode</span></span></summary>
+      <h4>Relays</h4>
+      <p class="hint">They carry the encrypted answer from your phone. One on each line, 4 at most.</p>
+      <textarea id="relays" rows="4" spellcheck="false" autocomplete="off" aria-label="Relays"></textarea>
+      <div class="hint" id="relayhint"></div>
+      <div class="row"><button id="relaysave" class="small">Save relays</button><button id="relayreset" class="small ghost">Use the defaults</button></div>
+      <h4>The KEY's log</h4>
+      <p class="hint">The log and the console are in test firmware only.</p>
+      <div class="row"><button id="klogCopy" class="small ghost">Copy log</button><button id="klogClear" class="small ghost" disabled>Clear log</button><button id="test" class="small ghost" disabled>Test the link</button><button id="ping10" class="small ghost" disabled>Ping 10 times</button></div>
+      <pre id="klog" class="klog" aria-live="off"></pre>
+      <form id="conForm" class="con"><span class="prompt">&gt;</span><input id="con" type="text" autocomplete="off" spellcheck="false" placeholder="fido status, bt status, pm, wdt last ..." aria-label="Console" disabled></form>
+      <h4>Flash mode</h4>
+      <p class="hint">Restarts the KEY so new firmware can be put on it. Turn it off and on again to cancel.</p>
+      <div class="row"><button id="flash" class="small ghost" disabled>Flash mode</button></div>
+      <pre id="log" aria-live="off"></pre>
+    </details>
+  </div>
+  <p class="ver" id="ver"></p>
   <script src="chan.js"></script>
   <script src="dev.js"></script>
   <script src="nostr.js"></script>

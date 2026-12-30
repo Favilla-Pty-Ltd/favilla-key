@@ -15,51 +15,54 @@
       <path d="M43 43h14v14H43z" fill="#F4F2EE"/>
     </svg>
     <span class="wordmark"><b>FAVILLA</b><span>KEY</span></span>
+    <span class="plug" id="plug" hidden></span>
+    <button class="gear" id="opts" title="Settings" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.3 3.6c.4-1.5 3-1.5 3.4 0a1.8 1.8 0 0 0 2.6 1.1c1.4-.8 3.1.9 2.3 2.3a1.8 1.8 0 0 0 1.1 2.6c1.5.4 1.5 2.5 0 2.9a1.8 1.8 0 0 0-1.1 2.6c.8 1.4-.9 3.1-2.3 2.3a1.8 1.8 0 0 0-2.6 1.1c-.4 1.5-3 1.5-3.4 0a1.8 1.8 0 0 0-2.6-1.1c-1.4.8-3.1-.9-2.3-2.3a1.8 1.8 0 0 0-1.1-2.6c-1.5-.4-1.5-2.5 0-2.9a1.8 1.8 0 0 0 1.1-2.6c-.8-1.4.9-3.1 2.3-2.3a1.8 1.8 0 0 0 2.6-1.1z"/><circle cx="12" cy="11" r="3"/></svg></button>
   </header>
 
   <div id="home">
-  <div class="phost">For <b id="phost">this page</b></div>
+  <div class="site"><div class="fav" id="fav" aria-hidden="true"></div><div class="sname"><b id="phost">This page</b><span id="sline"></span></div></div>
+
   <div id="ublock">
-  <label for="user">Username <em id="uneed">optional</em> <span class="count" id="uc"></span></label>
-  <input type="text" id="user" maxlength="100" spellcheck="false" autocomplete="off">
+  <div class="field"><label for="user">Username <em id="uneed">optional</em></label>
+  <input type="text" id="user" maxlength="100" spellcheck="false" autocomplete="off"></div>
   <div class="hint" id="uh"></div>
   </div>
 
-  <div class="keyact" id="keyact" hidden>
-    <button id="kin">Sign in with KEY</button>
-    <button id="knew" class="ghost">Save new login with KEY</button>
-    <div class="kstat" id="kstat"></div>
-    <label class="siteauto"><input type="checkbox" id="siteauto"> Ask the KEY automatically on this site</label>
-    <button id="showqr" class="link">Use a QR instead</button>
+  <!-- the KEY is on this computer's USB and paired -->
+  <div id="keyact" hidden>
+    <button id="kin" class="btn"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="M11 12l8-8M16 7l3 3"/></svg>Sign in</button>
+    <button id="knew" class="btn ghost"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Save a new login</button>
+    <div class="kstat" id="kstat" role="status"></div>
+    <label class="switch"><span>Ask my KEY when I open this site</span><input type="checkbox" id="siteauto"></label>
   </div>
 
   <!-- 0.6.0 (issue #136): the phone link, for a computer the KEY is not plugged into -->
-  <div class="phone" id="phone">
-    <div class="pother">KEY not plugged in here?</div>
-    <button id="pgo">Sign in</button>
+  <button class="lrow" id="phother" aria-expanded="false" aria-controls="pbody"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="3" width="10" height="18" rx="2.5"/><path d="M11 18h2"/></svg>Use my phone instead</button>
+  <div class="phone" id="phone"><div id="pbody">
+    <button id="pgo" class="btn"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="3" width="10" height="18" rx="2.5"/><path d="M11 18h2"/></svg><span id="pname">Sign in with my phone</span></button>
     <div class="hint" id="pnote"></div>
-    <div class="pops" id="pops"><span>Or:</span><button id="pop1">Make a password</button><button id="pop2">Change the password</button><button id="pop3">Sign in</button></div>
-  </div>
+    <div class="tiles" id="pops"><button id="pop1"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Make a new password</button><button id="pop2"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10a8 8 0 0 1 14-4l2 2M20 14a8 8 0 0 1-14 4l-2-2M20 4v4h-4M4 20v-4h4"/></svg>Change password</button><button id="pop3"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="3" width="10" height="18" rx="2.5"/><path d="M11 18h2"/></svg>Sign in</button></div>
+  </div></div>
+
+  <button class="lrow" id="setup" hidden><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3v6M16 3v6M6 9h12v3a6 6 0 0 1-12 0zM12 18v3"/></svg>Use my KEY by USB on this computer</button>
 
   <details class="keyqr" id="keyqr">
-  <summary>No phone? Use the KEY's camera</summary>
+  <summary class="lrow"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 18h2v2h-2zM18 14h2M14 18v2"/></svg>More options</summary>
+  <p class="mtext" id="how"><b>Scan with the KEY's own camera.</b> On the KEY, in VAULT mode: <b>Passwords</b> then <b>Sign in by QR</b>, or <b>New password</b> then <b>Scan QR</b>. Then click the username box on the page and press ENTER on the KEY.</p>
   <div class="qr" id="qrbox">
     <canvas id="qr" width="232" height="232" aria-label="Login QR code" hidden></canvas>
     <div id="empty" class="empty">Type a site to make the code</div>
   </div>
-
-  <label for="site">Site or app <span class="count" id="sc"></span></label>
-  <input type="text" id="site" maxlength="100" spellcheck="false" autocomplete="off">
+  <div class="field"><label for="site">Site or app</label>
+  <input type="text" id="site" maxlength="100" spellcheck="false" autocomplete="off"></div>
   <div class="hint" id="sh"></div>
-
-
 
   <!-- 11x (11 Nov 2026): a site that shows the two-step setup key as letters instead
        of a QR. Typed here, the QR above becomes the otpauth code the KEY scans
        (VAULT, Codes, ADD BY QR). Nothing leaves this computer. -->
   <details class="otp" id="otpwrap">
-    <summary>Two-step setup key (when the site shows letters, not a QR)</summary>
-    <label for="otpkey">Setup key <span class="count" id="oc"></span></label>
+    <summary>Two-step setup key</summary>
+    <label for="otpkey">The letters the site shows instead of a QR</label>
     <input type="text" id="otpkey" maxlength="140" spellcheck="false" autocomplete="off" placeholder="e.g. JBSW Y3DP EHPK 3PXP">
     <div class="hint" id="oh"></div>
     <div class="row2"><select id="otpdigits"><option value="6" selected>6 digits</option><option value="7">7 digits</option><option value="8">8 digits</option></select><select id="otpperiod"><option value="30" selected>every 30 s</option><option value="60">every 60 s</option></select></div>
@@ -67,49 +70,46 @@
 
   <!-- 11aa: the site's recovery codes as a QR for the KEY (PASSWORD, UP, UP, ENTER TO ADD BY QR) -->
   <details class="otp" id="rcwrap">
-    <summary>Recovery codes (the backup codes the site gave you)</summary>
-    <label for="rccodes">Codes, one per line <span class="count" id="rcc"></span></label>
+    <summary>Recovery codes</summary>
+    <label for="rccodes">The backup codes, one per line</label>
     <textarea id="rccodes" rows="4" spellcheck="false" autocomplete="off" placeholder="abcde-12345&#10;fghij-67890"></textarea>
     <div class="hint" id="rch"></div>
   </details>
-
-  <ol class="how" id="how">
-    <li><b>New account:</b> on the KEY, <b>New password</b>, pick a length, <b>Name the site</b>, <b>SCAN QR</b>.</li>
-    <li><b>Signing in:</b> on the KEY, <b>Passwords</b>, <b>SIGN IN BY QR</b>.</li>
-    <li>Click the username box on this page and press <b>ENTER</b> on the KEY.</li>
-  </ol>
-  <p class="foot" id="foot">No password in the QR. Nothing leaves this computer. <a href="#" id="pairlink">Pair your KEY</a> for one-press sign-in.</p>
+  <p class="foot" id="foot">There is no password in this code, and nothing leaves this computer.</p>
   </details>
   </div>
 
+  <!-- asked over USB: what to do now. This window closes when the page is clicked. -->
+  <div id="usb" hidden>
+    <div class="site"><div class="fav" id="fav2" aria-hidden="true"></div><div class="sname"><b id="uhost"></b><span id="uline" role="status">Waiting for your KEY</span></div></div>
+    <ol class="do" id="udo"></ol>
+    <p class="hint" id="uclose">This window closes when you click the page. That is fine.</p>
+    <button id="uback" class="btn ghost">Back</button>
+  </div>
+
   <div id="run" hidden>
-    <div class="rhead"><b id="rwhat"></b><span id="rsite"></span></div>
+    <div class="rhead"><span id="rwhat"></span> &middot; <span id="rsite"></span></div>
     <div id="rwait" class="rwait">Getting the code ready&hellip;</div>
     <div id="rqr" hidden>
+      <h2>Scan with your phone</h2>
+      <p class="rsub" id="how2" hidden>Use the phone's own camera, then tap the link.</p>
+      <p class="rsub" id="how1">In the Favilla app: VAULT, then <b>+</b> on iPhone or <b>Computers</b> on Android, then <b>Sign in on a computer</b>.</p>
       <div class="rqrbox"><canvas id="pqr" width="1" height="1" aria-label="Code for the Favilla app"></canvas></div>
       <div class="rleft" id="rleft"></div>
-      <ol class="how" id="how2" hidden>
-        <li>Point your phone's <b>camera</b> at this code.</li>
-        <li>Tap the link to open the <b>Favilla</b> app.</li>
-      </ol>
-      <ol class="how" id="how1">
-        <li>On your phone: <b>Favilla</b> app, <b>VAULT</b>.</li>
-        <li>iPhone: <b>+</b>. Android: <b>Computers</b>.</li>
-        <li><b>Sign in on a computer</b>, then scan this code.</li>
-      </ol>
     </div>
     <div id="rcode" hidden>
-      <div class="rlbl">Your phone must show the same number</div>
+      <h2>Same number on your phone?</h2>
       <div class="rnum" id="rnum">000 000</div>
       <p class="rtext" id="rphone"></p>
       <p class="rkeep">Different number? Stop here and on the phone. <span id="rkeep2">Keep this window open until the page is filled.</span></p>
     </div>
     <div id="rend" hidden>
+      <div class="rok" aria-hidden="true"><svg viewBox="0 0 24 24"><path class="yes" d="M5 13l5 5L19 7"/><path class="no" d="M12 6v8M12 18v.01"/></svg></div>
       <div class="rtitle" id="rtitle" role="status"></div>
       <p class="rtext" id="rtext"></p>
-      <button id="ragain" class="pill">Try again</button>
+      <button id="ragain" class="btn">Try again</button>
     </div>
-    <button id="rcancel" class="pill ghost">Cancel</button>
+    <button id="rcancel" class="btn ghost">Cancel</button>
   </div>
 
   <script src="qrcode.js"></script>

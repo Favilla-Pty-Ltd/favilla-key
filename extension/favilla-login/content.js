@@ -14,7 +14,7 @@
   var prev = window.__favillaContent;
   // 0.6.1 (bench 22 Dec): new files on disk without a reload of the extension: the pop-up was new and
   // this script, still running, was old and alive. A copy of another version is replaced too.
-  var VER = '0.7.3';
+  var VER = '0.8.0';
   if(prev && prev.ver === VER && typeof prev.alive === 'function' && prev.alive()) return;
   if(prev && typeof prev.stop === 'function'){ try { prev.stop(); } catch(e){} }
   if(prev === true){   // a 0.5.4 or older copy: take its button off the page
@@ -133,7 +133,7 @@
         if(r.why === 'phone') return;
         if(r.toolbar){ chip('Click Favilla in the toolbar'); return; }
         if(r.ok){ try { box.focus(); box.select(); } catch(e){} if(explicitAsk) chip('Check the KEY'); }
-        else if(explicitAsk) chip(r.why === 'unpaired' ? 'Pair the KEY first (extension Options)' : r.why === 'nokey' ? 'KEY not connected' :
+        else if(explicitAsk) chip(r.why === 'unpaired' ? 'Pair the KEY first (Favilla settings)' : r.why === 'nokey' ? 'KEY not connected' :
                                   r.status === 4 ? 'KEY not in VAULT mode' : r.status === 5 ? 'Enter the PIN on the KEY' : r.status === 6 ? 'The KEY is busy' : r.status === 3 ? 'No code for this site on the KEY' : 'The KEY could not take it');
       });
     } catch(e){}
@@ -281,7 +281,7 @@
         dbg('new-login ask: ' + (r.ok ? 'on the KEY' : 'not sent: ' + (r.why || ('status ' + r.status))));
         if(r.ok){ var t = f.lead || f.pw; try { t.focus(); t.select(); } catch(e){} chip(f.change ? 'Change it on the KEY' : f.lead ? 'Make it on the KEY' : 'Set it on the KEY'); }
         else if(r.why === 'phone') return;   // 0.6.2: the pop-up is open on the phone's QR
-        else chip(r.toolbar ? 'Click Favilla in the toolbar' : r.why === 'unpaired' ? 'Pair the KEY first (extension Options)' : r.why === 'nokey' ? 'KEY not connected' :
+        else chip(r.toolbar ? 'Click Favilla in the toolbar' : r.why === 'unpaired' ? 'Pair the KEY first (Favilla settings)' : r.why === 'nokey' ? 'KEY not connected' :
                   r.status === 4 ? 'KEY not in VAULT mode' : r.status === 5 ? 'Enter the PIN on the KEY' : r.status === 6 ? 'The KEY is busy' : 'The KEY could not take it');
       });
     } catch(e){}
@@ -307,7 +307,7 @@
           var h = location.href, n = retries[h] || 0;
           if(n < 3){ retries[h] = n + 1; setTimeout(function(){ if(asked === h) asked = ''; soon(); }, 3000); }
         }
-        else if(explicitAsk) chip(r.why === 'unpaired' ? 'Pair the KEY first (extension Options)' : r.why === 'nokey' ? 'KEY not connected' :
+        else if(explicitAsk) chip(r.why === 'unpaired' ? 'Pair the KEY first (Favilla settings)' : r.why === 'nokey' ? 'KEY not connected' :
                                   r.status === 4 ? 'KEY not in VAULT mode' : r.status === 5 ? 'Enter the PIN on the KEY' : r.status === 6 ? 'The KEY is busy' : 'The KEY could not take it');
       });
     } catch(e){}

@@ -37,7 +37,7 @@ const errs = [];
 async function open(url) {
   const tab = await ctx.newPage(); await tab.goto(url); await tab.waitForTimeout(700);
   const tid = await sw.evaluate(async u => (await chrome.tabs.query({})).find(t => t.url === u).id, url);
-  const pop = await ctx.newPage(); await pop.setViewportSize({ width: 324, height: 600 });
+  const pop = await ctx.newPage(); await pop.setViewportSize({ width: 340, height: 600 });
   pop.on('pageerror', e => errs.push(e.message)); pop.on('console', m => { if (m.type() === 'error' && !/WebSocket/.test(m.text())) errs.push(m.text()); });
   await pop.addInitScript(t => { const q = chrome.tabs.query.bind(chrome.tabs); chrome.tabs.query = async o => o && o.active ? [await chrome.tabs.get(t)] : q(o); const d = window.CanvasRenderingContext2D; void d; }, tid);
   await pop.goto(`chrome-extension://${id}/popup.html`); await pop.waitForTimeout(600);
@@ -45,7 +45,7 @@ async function open(url) {
   await pop.evaluate(() => { const mk = window.qrcode; window.qrcode = function (a, b) { const q = mk(a, b), add = q.addData.bind(q); q.addData = (t, m) => { window.__qr = t; add(t, m); }; return q; }; for (const k in mk) window.qrcode[k] = mk[k]; });
   return { tab, pop };
 }
-const shot = async (p, n) => { if (shots) { const h = await p.evaluate(() => Math.ceil(document.body.getBoundingClientRect().height)); await p.setViewportSize({ width: 324, height: Math.min(600, Math.max(h, 100)) }); await p.screenshot({ path: path.join(shots, n + '.png') }); } };
+const shot = async (p, n) => { if (shots) { const h = await p.evaluate(() => Math.ceil(document.body.getBoundingClientRect().height)); await p.setViewportSize({ width: 340, height: Math.min(600, Math.max(h, 100)) }); await p.screenshot({ path: path.join(shots, n + '.png') }); } };
 const scan = async pop => { await pop.waitForSelector('#rqr:not([hidden])', { timeout: 9000 }); const f = L.readQr(await pop.evaluate(() => window.__qr), now()); const sk = N.generateSecretKey(); return { f, sk, say: b => relay(L.seal(sk, f.e, b, now())) }; };
 const close = async o => { await o.pop.close(); await o.tab.close(); subs = []; };
 const val = (t, s) => t.locator(s).inputValue();
@@ -53,7 +53,7 @@ const PW = 'Vk7#mTq2-xLw9!pRz4', OLD = 'old-Pass-1';
 
 { // a sign-up
   const o = await open(at('signup.html')); const { tab, pop } = o;
-  ok(await pop.textContent('#pgo') === 'Make a password' && await pop.isVisible('#user'), 'a sign-up page offers Make a password, with the username box'); await shot(pop, '1-home');
+  ok(await pop.textContent('#pgo') === 'Make a new password' && await pop.isVisible('#user'), 'a sign-up page offers Make a new password, with the username box'); await shot(pop, '1-home');
   await pop.click('#pgo'); ok(/username or email/.test(await pop.textContent('#pnote')), 'a new login needs a username first');
   await pop.fill('#user', 'me@example.com'); await pop.click('#pgo');
   const ph = await scan(pop); await shot(pop, '2-qr');
@@ -74,7 +74,7 @@ const PW = 'Vk7#mTq2-xLw9!pRz4', OLD = 'old-Pass-1';
 }
 { // a change
   const o = await open(at('change.html')); const { tab, pop } = o;
-  ok(await pop.textContent('#pgo') === 'Change the password' && await val(pop, '#user') === 'favilla-test', 'a change page offers Change the password, with the username it carries');
+  ok(await pop.textContent('#pgo') === 'Change password' && await val(pop, '#user') === 'favilla-test', 'a change page offers Change password, with the username it carries');
   await pop.click('#pgo'); const ph = await scan(pop); ok(ph.f.op === 2 && ph.f.b === globalThis.b1, 'op 2, the same browser key as before');
   ph.say({ t: 'hello', v: 1 }); await pop.waitForSelector('#rcode:not([hidden])'); await shot(pop, '5-change');
   ph.say({ t: 'result', ok: true, p: PW, c: OLD }); await pop.waitForSelector('#rend:not([hidden])');
@@ -82,7 +82,7 @@ const PW = 'Vk7#mTq2-xLw9!pRz4', OLD = 'old-Pass-1';
 }
 { // a sign-in, the KEY's username replacing what was there; one relay down
   down = new Set(['nos.lol']); const o = await open(at('signin.html')); const { tab, pop } = o; await tab.fill('#email', 'wrong');
-  ok(await pop.textContent('#pgo') === 'Sign in' && !await pop.isVisible('#user'), 'a sign-in page offers Sign in and asks for no username'); await pop.click('#pgo'); const ph = await scan(pop);
+  ok(await pop.textContent('#pgo') === 'Sign in with my phone' && !await pop.isVisible('#user'), 'a sign-in page offers Sign in and asks for no username'); await pop.click('#pgo'); const ph = await scan(pop);
   ok(ph.f.op === 3 && ph.f.relays.join() === 'relay.damus.io,relay.primal.net', 'a relay that is down is left out of the QR');
   ph.say({ t: 'hello', v: 1 }); ph.say({ t: 'result', ok: true, u: 'right@example.com', p: PW }); await pop.waitForSelector('#rend:not([hidden])');
   ok(await val(tab, '#email') === 'right@example.com' && await val(tab, '#pw') === PW, 'username and password are filled'); await close(o); down = new Set();
@@ -113,7 +113,7 @@ const PW = 'Vk7#mTq2-xLw9!pRz4', OLD = 'old-Pass-1';
 { // the bench of 22 Dec: an older page script, still alive, in the tab
   const o = await open(at('signup.html')); const tid = await sw.evaluate(async u => (await chrome.tabs.query({})).find(t => t.url === u).id, at('signup.html'));
   await sw.evaluate(id => chrome.scripting.executeScript({ target: { tabId: id }, func: () => { window.__favillaContent.stop(); window.__favillaContent = { alive: () => true, stop() {} }; } }), tid);
-  await o.pop.reload(); await o.pop.waitForTimeout(600); ok(await o.pop.isEnabled('#pgo') && await o.pop.textContent('#pgo') === 'Make a password', 'an old page script is replaced, the boxes are found');
+  await o.pop.reload(); await o.pop.waitForTimeout(600); ok(await o.pop.isEnabled('#pgo') && await o.pop.textContent('#pgo') === 'Make a new password', 'an old page script is replaced, the boxes are found');
   ok(await o.tab.locator('div[data-favilla]').count() === 1, 'and there is one Favilla button in the page'); await close(o);
   ok(JSON.parse(fs.readFileSync(path.join(ext, 'manifest.json'))).version === /var VER = '([^']+)'/.exec(fs.readFileSync(path.join(ext, 'content.js'), 'utf8'))[1], 'content.js carries the manifest\'s version');
 }
@@ -124,7 +124,7 @@ const PW = 'Vk7#mTq2-xLw9!pRz4', OLD = 'old-Pass-1';
     const url = at(page), tab = await ctx.newPage(); await tab.goto(url); await tab.waitForTimeout(700); if (user) await tab.fill('#email', user);
     const n = await sw.evaluate(() => self.__opened); await press(tab); ok(await sw.evaluate(() => self.__opened) === n + 1, page + ': the button in the box opens the pop-up');
     const tid = await sw.evaluate(async u => (await chrome.tabs.query({})).find(t => t.url === u).id, url);
-    const pop = await ctx.newPage(); await pop.setViewportSize({ width: 324, height: 600 });
+    const pop = await ctx.newPage(); await pop.setViewportSize({ width: 340, height: 600 });
     await pop.addInitScript(t => { const q = chrome.tabs.query.bind(chrome.tabs); chrome.tabs.query = async o => o && o.active ? [await chrome.tabs.get(t)] : q(o); let f; Object.defineProperty(window, 'qrcode', { configurable: true, get: () => f, set: mk => { f = Object.assign(function (a, b) { const x = mk(a, b), add = x.addData.bind(x); x.addData = (s, m) => { window.__qr = s; add(s, m); }; return x; }, mk); } }); }, tid);
     await pop.goto(`chrome-extension://${id}/popup.html`); await pop.waitForSelector('#rqr:not([hidden])', { timeout: 9000 }).catch(() => {});
     ok(await pop.isVisible('#pqr'), page + ': and it is on the QR with no more clicks');
@@ -146,7 +146,7 @@ const PW = 'Vk7#mTq2-xLw9!pRz4', OLD = 'old-Pass-1';
   down = new Set(['nos.lol', 'relay.damus.io', 'relay.primal.net']); const o = await open(at('signin.html')); await o.pop.click('#pgo'); await o.pop.waitForSelector('#rend:not([hidden])', { timeout: 13000 });
   ok(await o.pop.textContent('#rtitle') === 'No connection', 'no relay: no QR, and it says so'); await close(o); down = new Set();
   const p = await ctx.newPage(); await p.setViewportSize({ width: 700, height: 1100 }); await p.goto(`chrome-extension://${id}/probe.html`); await p.waitForTimeout(300);
-  await p.fill('#relays', 'wss://Relay.Example.com/\nnos.lol'); await p.click('#relaysave'); await p.waitForTimeout(150);
+  await p.click('#advanced>summary'); await p.fill('#relays', 'wss://Relay.Example.com/\nnos.lol'); await p.click('#relaysave'); await p.waitForTimeout(150);
   ok((await val(p, '#relays')) === 'relay.example.com\nnos.lol', 'Options tidies and keeps the relays'); await p.fill('#relays', 'http://x/y'); await p.click('#relaysave'); ok(/Not a relay/.test(await p.textContent('#relayhint')), 'and refuses a bad one'); await p.click('#relayreset');
   if (shots) await p.screenshot({ path: path.join(shots, '9-options.png'), fullPage: true });
   await p.click('#linkforget'); await p.waitForTimeout(150); ok(!(await sw.evaluate(() => chrome.storage.local.get('linkKey'))).linkKey, 'Reset phone pairing drops the browser key');

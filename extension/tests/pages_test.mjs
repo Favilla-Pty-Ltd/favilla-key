@@ -41,7 +41,7 @@ async function begin(url, typed) {
   const tab = await ctx.newPage(); await tab.goto(url); await wait(700); if (typed) { await tab.fill('#email', typed); }
   const tid = await sw.evaluate(async u => (await chrome.tabs.query({})).find(t => t.url === u).id, url);
   const init = t => { const q = chrome.tabs.query.bind(chrome.tabs); chrome.tabs.query = async o => o && o.active ? [await chrome.tabs.get(t)] : q(o); let f; Object.defineProperty(window, 'qrcode', { configurable: true, get: () => f, set: mk => { f = Object.assign(function (a, b) { const x = mk(a, b), add = x.addData.bind(x); x.addData = (s, m) => { if (/link/.test(s)) window.__qr = s; add(s, m); }; return x; }, mk); } }); };
-  const popup = async () => { const p = await ctx.newPage(); await p.setViewportSize({ width: 324, height: 600 }); await p.addInitScript(init, tid); await p.goto(`chrome-extension://${id}/popup.html`); await wait(600); return p; };
+  const popup = async () => { const p = await ctx.newPage(); await p.setViewportSize({ width: 340, height: 600 }); await p.addInitScript(init, tid); await p.goto(`chrome-extension://${id}/popup.html`); await wait(600); return p; };
   const pop = await popup(); return { tab, pop, popup, tid };
 }
 let shotQr = false;

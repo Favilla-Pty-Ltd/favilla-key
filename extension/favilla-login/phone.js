@@ -12,7 +12,7 @@
   var RELAYS = ['nos.lol', 'relay.damus.io', 'relay.primal.net'];
   var $ = function(id){ return document.getElementById(id); };
   var OP = L.OPS;
-  var NAME = {}; NAME[OP.NEW] = 'Make a password'; NAME[OP.CHANGE] = 'Change the password'; NAME[OP.FILL] = 'Sign in';
+  var NAME = {}; NAME[OP.NEW] = 'Make a new password'; NAME[OP.CHANGE] = 'Change password'; NAME[OP.FILL] = 'Sign in';
   var WHY = {
     'declined': 'Cancelled on the phone or the KEY. Nothing was filled.',
     'locked': 'The KEY is locked. Enter the VAULT PIN on it, then try again.',
@@ -68,7 +68,7 @@
 
   // ---- the screen ----
   function setOp(o){
-    op = o; $('pgo').textContent = NAME[o];
+    op = o; $('pname').textContent = o === OP.FILL ? 'Sign in with my phone' : NAME[o];
     [OP.NEW, OP.CHANGE, OP.FILL].forEach(function(x){ $('pop' + x).hidden = x === o; });
     $('uneed').textContent = o === OP.NEW ? 'needed' : 'optional';
     ublock();
@@ -77,18 +77,19 @@
   // The username box is for a new login, whose name the KEY cannot know. For a saved one the KEY
   // sends the username itself (owner, 22 Dec 2026). The KEY's camera and the USB buttons use it too.
   function ublock(){ $('ublock').hidden = !(op === OP.NEW || $('keyqr').open || $('phone').classList.contains('second')); }
-  function note(t, bad){ $('pnote').textContent = t || (first ? 'One scan, then ENTER on the KEY for each page. New here? Type your email on the page first.' : 'Your phone asks the KEY. The password goes straight into this page.'); $('pnote').classList.toggle('bad', !!bad); }
+  function note(t, bad){ $('pnote').textContent = t || (first ? 'One scan, then ENTER on the KEY for each page. New here? Type your email on the page first.' : 'Your phone asks the KEY. The password goes straight into the page.'); $('pnote').classList.toggle('bad', !!bad); }
   function off(t){ $('pgo').disabled = true; $('pops').hidden = true; note(t); }
   function show(part){   // which part of the running session is on screen
     $('home').hidden = part !== 'home'; $('run').hidden = part === 'home';
     ['rwait', 'rqr', 'rcode', 'rend'].forEach(function(x){ $(x).hidden = x !== part; });
     if(part !== 'home') window.scrollTo(0, 0);
+    if(part !== 'rend') $('rcancel').className = 'btn ghost';
   }
   function end(good, title, text, again){
     $('rend').className = good ? 'good' : 'bad';
     $('rtitle').textContent = title; $('rtext').textContent = text;
     $('ragain').hidden = !again; show('rend');
-    $('rcancel').textContent = 'Back';
+    $('rcancel').textContent = good ? 'Done' : 'Back'; $('rcancel').className = good ? 'btn' : 'btn ghost';
   }
   function draw(text){
     var qr = window.qrcode(0, 'L'); qr.addData(text, 'Byte'); qr.make();
@@ -137,7 +138,7 @@
       });
       r.wait = setTimeout(function(){
         if(r.over || r.session) return;
-        stop(); end(false, 'No connection', 'None of the relays that carry the answer could be reached. Check this computer\u2019s internet, or change the relays in Options.', true);
+        stop(); end(false, 'No connection', 'None of the relays that carry the answer could be reached. Check this computer\u2019s internet, or change the relays in Settings.', true);
       }, 10000);
     }).catch(function(){ if(!r.over){ stop(); end(false, 'That did not work', 'The code could not be made. Try again.', true); } });
 
@@ -189,7 +190,7 @@
       $('rnum').textContent = a.code.slice(0, 3) + ' ' + a.code.slice(3);
       $('rphone').textContent = r.op === OP.CHANGE ? 'If they match, follow your phone. The KEY asks twice: press ENTER to send the current password, then hold ENTER to save the new one.'
         : r.op === OP.NEW ? 'If they match, follow your phone, then hold ENTER on the KEY to save it.' : 'If they match, follow your phone, then press ENTER on the KEY.';
-      show('rcode'); return;
+      $('rcancel').textContent = 'Stop'; show('rcode'); return;
     }
     if(a.failed){ stop(); end(false, 'Not filled', WHY[a.failed] || WHY.error, true); return; }
     if(a.fill){
@@ -219,7 +220,7 @@
   // ---- start-up ----
   $('pgo').addEventListener('click', start);
   $('ragain').addEventListener('click', start);
-  $('rcancel').addEventListener('click', function(){ if(far){ far = false; drawn = ''; clearInterval(left); chrome.runtime.sendMessage({ type: 'ls-stop' }).catch(function(){}); } stop(); show('home'); });
+  $('rcancel').addEventListener('click', function(){ if($('rcancel').textContent === 'Done' && !far){ window.close(); return; } if(far){ far = false; drawn = ''; clearInterval(left); chrome.runtime.sendMessage({ type: 'ls-stop' }).catch(function(){}); } stop(); show('home'); });
   [OP.NEW, OP.CHANGE, OP.FILL].forEach(function(x){ $('pop' + x).addEventListener('click', function(){ setOp(x); }); });
   $('user').addEventListener('input', function(){ if(!$('pgo').disabled) note(''); });
   $('keyqr').addEventListener('toggle', ublock);
@@ -245,7 +246,7 @@
     tab = tabs && tabs[0]; var h = tab ? hostFor(tab.url || '') : {};
     if(h.plain){ off('This page is not secure (http), so Favilla will not put a password in it.'); return; }
     if(!h.host){ off('Open the site\u2019s sign-in or sign-up page, then click Favilla again.'); return; }
-    host = h.host; $('phost').textContent = host;
+    host = h.host; $('phost').textContent = host; $('fav').textContent = host.charAt(0);
     if(host.length > 100){ off('This site\u2019s address is too long for the KEY.'); return; }
     return look().then(function(i){
       if(!i){ off('Refresh this page, then click Favilla again.'); return; }

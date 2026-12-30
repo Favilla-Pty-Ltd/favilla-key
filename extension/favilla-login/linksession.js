@@ -50,7 +50,7 @@
         if(ready().length === o.relays.length) go(); else if(!c.more) c.more = setTimeout(go, 800);
       }, function(ev){ if(cur === c && c.s) heard(c, c.s.feed(ev, now())); }));
     });
-    c.wait = setTimeout(function(){ if(cur === c && !c.s){ c.bad = true; stop('None of the relays that carry the answer could be reached. Check this computer\u2019s internet, or change the relays in Options.'); } }, 10000);
+    c.wait = setTimeout(function(){ if(cur === c && !c.s){ c.bad = true; stop('None of the relays that carry the answer could be reached. Check this computer\u2019s internet, or change the relays in Settings.'); } }, 10000);
     // the worker must stay up while a session is open: any extension call counts as activity
     c.live = setInterval(function(){
       if(cur !== c) return;

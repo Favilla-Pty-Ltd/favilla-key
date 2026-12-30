@@ -1,4 +1,4 @@
-// linkopts.js - Options: the phone link's relays, and forgetting this browser's link key (issue #136).
+// linkopts.js - Settings: the phone link's relays, and forgetting this browser's link key (issue #136).
 (function(){
   'use strict';
   var DEF = ['nos.lol', 'relay.damus.io', 'relay.primal.net'], $ = function(id){ return document.getElementById(id); };
@@ -15,7 +15,7 @@
   });
   $('relayreset').addEventListener('click', function(){ chrome.storage.local.remove('linkRelays').then(load).then(function(){ say('Back to the defaults.'); }); });
   $('linkforget').addEventListener('click', function(){
-    chrome.storage.local.remove('linkKey').then(function(){ say('Done. Your phone will see this browser as a new one. On the phone, forget the old one: Paired browsers.'); });
+    chrome.storage.local.remove('linkKey').then(function(){ $('forgethint').textContent = 'Done. Your phone will see this browser as a new one. On the phone, forget the old one: Paired browsers.'; });
   });
   window.FavillaLink.next().then(function(v){ $('linknext').checked = v; });
   $('linknext').addEventListener('change', function(){ chrome.storage.local.set({ linkNext: $('linknext').checked }); });
