@@ -24,7 +24,7 @@
 // Speed: 0 = the driver's (16 MHz inside, about 8 pictures a second), 1 = 32 MHz, about 16, 2 = 40 MHz and shorter
 // lines, about 21. The pixel clock on the wires stays at 8 MHz at every speed. 1 and 2 always use the in-range clock.
 #define CAM5640_SPEEDS 3
-struct Cam5640Set { int16_t focus = 300; int8_t light = -1; uint8_t turn = 3; uint8_t sig = CAM5640_SIG_FIRST; uint8_t speed = 0; bool sigSeen = false; };   // turn: bit 0 mirror, bit 1 upside down
+struct Cam5640Set { int16_t focus = 300; int8_t light = -2; uint8_t turn = 1; uint8_t sig = CAM5640_SIG_FIRST; uint8_t speed = 0; bool sigSeen = false; };   // turn: bit 0 mirror, bit 1 upside down
 
 static inline uint8_t cam5640Reg3603(int f) { f = f < 0 ? 0 : f > CAM5640_FOCUS_MAX ? CAM5640_FOCUS_MAX : f; return (uint8_t)(f >> 4 & 0x3F); }
 static inline uint8_t cam5640Reg3602(int f) { f = f < 0 ? 0 : f > CAM5640_FOCUS_MAX ? CAM5640_FOCUS_MAX : f; return (uint8_t)((f & 15) << 4 | 0x0A); }   // 0x0A: in large steps, then small ones
