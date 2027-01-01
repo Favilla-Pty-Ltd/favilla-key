@@ -24,6 +24,7 @@ int bip39CountPrefix(const char* prefix){
 
 // Enter one word using BTN1=next letter, BTN2=confirm/cycle
 // Returns true and sets word_out on success, false to cancel
+static const char* g_wordTitle = "RESTORE SEED";   // the page's title: PASSPHRASE when a passphrase card's word is fixed
 bool enterOneWord(int word_num, int total_words, char* word_out){
   char confirmedPrefix[9]={0};
   int confirmedLen=0;
@@ -53,7 +54,7 @@ bool enterOneWord(int word_num, int total_words, char* word_out){
 
     // ── Draw ─────────────────────────────────────────────────────
     spr.fillSprite(C_BG);
-    uiHeader("RESTORE SEED",C_EB_BRASS);
+    uiHeader(g_wordTitle,C_EB_BRASS);
     char wc[16]; snprintf(wc,16,"Word %d / %d",word_num,total_words);
     fSet(F_BODY); spr.setTextColor(C_DIM); fDrawCentre(wc,120,34); fEnd();
     uiRule(48,C_VDIM);

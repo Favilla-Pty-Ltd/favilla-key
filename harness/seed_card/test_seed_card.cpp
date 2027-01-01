@@ -64,6 +64,24 @@ int main(int argc, char** argv) {
     for (int w = 0; w < 6; w++) { scPickWord(w, w * 4); printf("  row %d: boxes %s  word %-10s margin %u\n", w + 1, g_sc->reads[w], BIP39_WORDS[g_sc->words[w]], g_sc->margin[w]); }
     return 0;
   }
+  // --pass <dir>: the passphrase card, 7 rows of 4, and the text it gives
+  if (argc > 2 && !strcmp(argv[1], "--pass")) {
+    char p[256], w[7][12]; snprintf(p, sizeof p, "%s/pass.txt", argv[2]); FILE* f = fopen(p, "r"); if (!f) return 2;
+    for (int i = 0; i < 7; i++) if (fscanf(f, "%11s", w[i]) != 1) return 2;
+    fclose(f); snprintf(p, sizeof p, "%s/pass.pgm", argv[2]); if (!loadPgm(p, fr)) return 2;
+    static const int lay[7] = { 4, 4, 4, 4, 4, 4, 4 };
+    scThreshold(fr); scFindBoxes(); int right = 0;
+    if (!scLayoutOk(7, lay)) { printf("%s: %d boxes in %d rows, 0 of 7\n", argv[2], g_sc->nbox, g_sc->nrows); return 1; }
+    for (int i = 0; i < 28; i++) scCell(i);
+    for (int i = 0; i < 7; i++) { scPickWord(i, i * 4); right += !strcmp(BIP39_WORDS[g_sc->words[i]], w[i]) && !scRowEmpty(i * 4); }
+    char got[101], full[128] = ""; for (int i = 0; i < 7; i++) { if (i) strcat(full, " "); strcat(full, w[i]); }
+    bool same = scJoin(g_sc->words, 7, got, sizeof got) && !strcmp(got, full);
+    for (int c = 0; c < 2; c++) g_sc->blank[c] = true;
+    if (!scRowEmpty(0)) { printf("an empty row must not become a word\n"); return 1; }
+    char tiny[20]; if (scJoin(g_sc->words, 7, tiny, sizeof tiny) || tiny[0]) { printf("a short buffer must be refused\n"); return 1; }
+    int16_t none[7]; memcpy(none, g_sc->words, sizeof none); none[3] = -1; if (scJoin(none, 7, got, sizeof got) || got[0]) { printf("a missing word must be refused\n"); return 1; }
+    printf("%s: %d of 7 words right, text %s\n", argv[2], right, same ? "right" : "WRONG"); return right == 7 && same ? 0 : 1;
+  }
   char want[24][12]; FILE* wf; char p[256]; snprintf(p, sizeof p, "%s/words.txt", dir); wf = fopen(p, "r");
   for (int i = 0; i < 24; i++) if (fscanf(wf, "%11s", want[i]) != 1) return 2;
   fclose(wf);

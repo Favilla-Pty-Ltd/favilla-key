@@ -37,6 +37,8 @@ struct Spr {
   void fillSprite(uint16_t c){ fillRect(0, 0, 240, 240, c); right = 0; words.clear(); }
   void fillRect(int x, int y, int w, int h, uint16_t c){ for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) put(x + i, y + j, c); }
   void fillRoundRect(int x, int y, int w, int h, int, uint16_t c){ fillRect(x, y, w, h, c); }
+  void drawRect(int x, int y, int w, int h, uint16_t c){ fillRect(x, y, w, 1, c); fillRect(x, y + h - 1, w, 1, c); fillRect(x, y, 1, h, c); fillRect(x + w - 1, y, 1, h, c); }
+  void drawRoundRect(int x, int y, int w, int h, int, uint16_t c){ drawRect(x, y, w, h, c); }
   void drawFastHLine(int x, int y, int w, uint16_t c){ fillRect(x, y, w, 1, c); }
   void drawFastVLine(int x, int y, int h, uint16_t c){ fillRect(x, y, 1, h, c); }
   void drawWideLine(float x0, float y0, float x1, float y1, float w, uint16_t c);

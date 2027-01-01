@@ -23,10 +23,15 @@ SETUP = [("passphrase.h", ["=static const uint8_t PP_ICON_NEWWALLET_A4[", "=stat
          ("key/brand.inc", ["holdBarBegin", "holdBarDrawn", "holdBarTick", "verifyFade", "verifyHoldIcon", "pinVerifyChord"])]
 # An old password kept by CHANGE PASSWORD: its menu and its two answers (test_old.h has a pretend vault around them).
 OLD = [("key/passkeys.inc", ["pkFitText"]), ("passkey_life.inc", ["pwRowsPick", "pwIsOld", "pwOldBase", "pwOldNote", "pwLiveOf", "pwOldRestore", "pwOldResolve", "pwMore"])]
+# Where a passphrase is asked for, and the card with its seven words (test_pass.h has a pretend camera around them).
+PASS = [("key/radio_power.inc", ["uiAsk"]),
+        ("passphrase.h", ["=static const uint8_t PP_ICON_DOOR_A4[", "ppIconWords", "ppIconKeys", "ppIconQr", "ppIconCard", "ppIconDoor", "ppCard", "ppEntryMethod", "ppCheckNow", "ppCollectDoor"]),
+        ("seed_card_core.h", ["scJoin"]),
+        ("seed_card_test.h", ["scWaitKey", "scRows", "scSideName", "scRealPage", "scRealReview", "scPassFromCard"])]
 # The NOSTR page and Settings (test_nostr.h has what is around them). "=" is a table or a struct, copied to its closing };
 NOSTR = [("key/menus.inc", ["menuPick", "browsersLine", "nostrSites", "nostrApps", "runNostrMenu", "networkChangeMode", "runNetworkMenu", "runScreenMenu", "runSoundMenu", "runSleepMenu",
                             "=struct AdvRow", "=static const AdvRow kAdvRows[]", "drawRcmMark", "regTracked", "regDraw", "runAdvancedMenu", "runDeviceMenu", "runSecurityMenu", "runSettingsMenu"])]
-for path, names in (OLD if "old" in sys.argv[2:] else SETUP if "setup" in sys.argv[2:] else PRESS if "press" in sys.argv[2:] else VAULT if "vault" in sys.argv[2:] else NOSTR if "nostr" in sys.argv[2:] else WANT):
+for path, names in (PASS if "pass" in sys.argv[2:] else OLD if "old" in sys.argv[2:] else SETUP if "setup" in sys.argv[2:] else PRESS if "press" in sys.argv[2:] else VAULT if "vault" in sys.argv[2:] else NOSTR if "nostr" in sys.argv[2:] else WANT):
     text = open(os.path.join(src, path), encoding="utf-8").read()
     for n in names:
         if n[0] == "=":

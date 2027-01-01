@@ -424,6 +424,10 @@ static void ppIconQr(int x, int y, uint16_t c, uint16_t){         // plain QR, n
   spr.fillRect(x + 13, y + 19, 3, 3, c); spr.fillRect(x + 19, y + 19, 3, 3, c);
   spr.fillRect(x + 11, y + 13, 1, 3, c); spr.fillRect(x + 13, y + 11, 3, 1, c);
 }
+static void ppIconCard(int x, int y, uint16_t c, uint16_t){       // a card: its outline and two rows of boxes
+  spr.drawRoundRect(x, y + 2, 22, 18, 2, c);
+  for(int r = 0; r < 2; r++) for(int k = 0; k < 3; k++) spr.drawRect(x + 3 + k*6, y + 5 + r*7, 4, 5, c);
+}
 static void ppIconRedo(int x, int y, uint16_t c, uint16_t bg){ blitA4(PP_ICON_REDO_A4, PP_ICON_N, PP_ICON_N, PP_ICON_RB, x + 11, y + 11, c, bg); }
 static void ppIconTick(int x, int y, uint16_t c, uint16_t bg){ blitA4(PP_ICON_TICK_A4, PP_ICON_N, PP_ICON_N, PP_ICON_RB, x + 11, y + 11, c, bg); }
 static void ppIconKey (int x, int y, uint16_t c, uint16_t bg){ blitA4(PP_ICON_KEY_A4,  PP_ICON_N, PP_ICON_N, PP_ICON_RB, x + 11, y + 11, c, bg); }
@@ -838,7 +842,7 @@ static int ppModeChoice(bool restoreMode){
     else            uiAsk("Add a passphrase?", "Optional - most owners skip this");
     ppCard(46, 62, "NONE",         restoreMode ? "Just the words" : "Recommended", sel==0, C_EB_BRASS, ppIconWords);
     // 29 Oct 2026: the names say the trade - stored on the KEY, or never stored.
-    ppCard(114,62, "STORE IT",      "Type it once only",            sel==1, C_EB_BRASS, ppIconLock);
+    ppCard(114,62, "STORE IT",      "Enter it once only",           sel==1, C_EB_BRASS, ppIconLock);
     ppCard(182,56, "ASK EACH TIME", "Never stored on the KEY",                    sel==2, C_EB_BRASS, ppIconDoor);
     dispPush();
     while(true){
@@ -871,12 +875,13 @@ static int ppEntryMethod(char* out, size_t cap, bool allowSkip){
         ppCard(114,62, "SCAN TO CHECK",  "From a QR you made",            sel==1, C_EB_BRASS, ppIconQr);
         ppCard(182,56, "SKIP THE CHECK", "Check at the Bitcoin door",     sel==2, C_EB_BRASS, ppIconDoor);
       } else {
-        uiAsk("Enter the passphrase", "Type it, or scan a QR");
+        uiAsk("Enter the passphrase", "Type it, or scan it");
         ppCard(46, 62, "TYPE",    "With the buttons",          sel==0, C_EB_BRASS, ppIconKeys);
         ppCard(114,62, "SCAN QR", "Made with a QR generator",  sel==1, C_EB_BRASS, ppIconQr);
+        ppCard(182,56, "SCAN CARD", "Your 7 written words",    sel==2, C_EB_BRASS, ppIconCard);
       }
       dispPush();
-      int n = allowSkip ? 3 : 2;
+      const int n = 3;
       while(true){
         btn1.poll(); btn2.poll(); btn3.poll(); btn4.poll();
         if(btn1.isPressed()){ sel=(sel+1)%n; break; }
@@ -888,8 +893,8 @@ static int ppEntryMethod(char* out, size_t cap, bool allowSkip){
       delay(180);
     }
     clearButtonPending();
-    if(sel==2){ out[0]=0; return 0; }
-    bool ok = (sel==0) ? ppTypeTwice(out, cap) : ppScan(out, cap);
+    if(allowSkip && sel==2){ out[0]=0; return 0; }
+    bool ok = (sel==0) ? ppTypeTwice(out, cap) : (sel==1) ? ppScan(out, cap) : scPassFromCard(out, cap);
     if(ok) return 1;
     sel=0;
   }
@@ -897,9 +902,9 @@ static int ppEntryMethod(char* out, size_t cap, bool allowSkip){
 
 // 23 Nov 2026 (Josh: "are pics 2 and 3 really good UX?"): ASK EACH TIME is one
 // screen, not a notice and then a three-way choice. It says what the mode
-// means and offers the one useful thing now, typing it once to see the
-// fingerprint. SKIP (BACK) and TYPE (ENTER) in the corners. Scanning a
-// passphrase QR stays at the Bitcoin door, where it is used.
+// means and offers the one useful thing now, entering it once to see the
+// fingerprint. SKIP (BACK) and ENTER IT (ENTER) in the corners. 1 Jan 2027: that
+// opens the same three ways in as STORE IT, so a card can be tried here too.
 // Returns 1 typed (out holds it), 0 skipped.
 static int ppCheckNow(char* out, size_t cap){
   while(true){
@@ -908,14 +913,14 @@ static int ppCheckNow(char* out, size_t cap){
     fEndHard(); spr.loadFont(FONT_Archivo_Bold_28_full); spr.setTextColor(C_EB_INK);
     spr.drawString("Check it now", 120 - spr.textWidth("Check it now") / 2, 44);
     fEndHard(); spr.loadFont(FONT_Archivo_Regular_13); spr.setTextColor(C_EB_GREY);
-    static const char* const L[3] = { "You type it at the Bitcoin door", "after every power on. Type it", "once now to see its fingerprint." };
+    static const char* const L[3] = { "You enter it at the Bitcoin door", "after every power on. Enter it", "once now to see its fingerprint." };
     for(int i = 0; i < 3; i++) spr.drawString(L[i], 120 - spr.textWidth(L[i]) / 2, 92 + 18 * i);
     fEndHard();
     fSet(F_BODY); spr.setTextColor(C_EB_GREY);
     fDrawCentre("Nostr only needs the words.", 120, 154);
     fDrawCentre("Changing it later: wipe and restore.", 120, 170);
     fEnd();
-    uiCornerAnswers("SKIP", "TYPE");
+    uiCornerAnswers("SKIP", "ENTER IT");
     dispPush(); clearButtonPending();
     while(true){
       btn1.poll(); btn2.poll(); btn3.poll(); btn4.poll();
@@ -923,7 +928,7 @@ static int ppCheckNow(char* out, size_t cap){
       if(btn2.isPressed()){ clearButtonPending(); break; }
       esp_task_wdt_reset(); delay(10);
     }
-    if(ppTypeTwice(out, cap)) return 1;   // BACK while typing comes back here
+    if(ppEntryMethod(out, cap, false) == 1) return 1;   // type, QR or card (1 Jan 2027); BACK comes back here
   }
 }
 
@@ -972,14 +977,15 @@ static int ppCollectDoor(char* out, size_t cap){
     while(!decided){
       spr.fillSprite(C_BG);
       uiAsk("Passphrase", "Each passphrase is its own wallet");
-      ppCard(46, 62, "NONE",    "Words only, no passphrase", sel==0, C_EB_BRASS, ppIconWords);
-      ppCard(114,62, "TYPE",    "Enter it with the buttons", sel==1, C_EB_BRASS, ppIconKeys);
-      ppCard(182,56, "SCAN QR", "Made with a QR generator",     sel==2, C_EB_BRASS, ppIconQr);
+      ppCard(50, 44, "NONE",      "Words only, no passphrase", sel==0, C_EB_BRASS, ppIconWords);
+      ppCard(97, 44, "TYPE",      "Enter it with the buttons", sel==1, C_EB_BRASS, ppIconKeys);
+      ppCard(144,44, "SCAN QR",   "Made with a QR generator",  sel==2, C_EB_BRASS, ppIconQr);
+      ppCard(191,44, "SCAN CARD", "Your 7 written words",      sel==3, C_EB_BRASS, ppIconCard);
       dispPush();
       while(true){
         btn1.poll(); btn2.poll(); btn3.poll(); btn4.poll();
-        if(btn1.isPressed()){ sel=(sel+1)%3; break; }
-        if(btn3.isPressed()){ sel=(sel+2)%3; break; }
+        if(btn1.isPressed()){ sel=(sel+1)%4; break; }
+        if(btn3.isPressed()){ sel=(sel+3)%4; break; }
         if(btn2.isPressed()){ decided=true; break; }
         if(btn4.isPressed()){ clearButtonPending(); return -1; }
         esp_task_wdt_reset(); delay(10);
@@ -988,7 +994,7 @@ static int ppCollectDoor(char* out, size_t cap){
     }
     clearButtonPending();
     if(sel==0){ out[0]=0; return 0; }
-    bool ok = (sel==1) ? ppTypeTwice(out, cap) : ppScan(out, cap);
+    bool ok = (sel==1) ? ppTypeTwice(out, cap) : (sel==2) ? ppScan(out, cap) : scPassFromCard(out, cap);
     if(ok) return 1;
     sel=0;
   }

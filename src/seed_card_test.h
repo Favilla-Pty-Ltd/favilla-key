@@ -8,6 +8,10 @@
 //     down the same road as typed words (passphrase, fingerprint, npub). They are
 //     never logged, the picture never leaves RAM, and every buffer that held a
 //     picture, a letter or a word is wiped on every way out.
+//   PASSPHRASE (1 Jan 2027): the same card with seven rows (tools/make_passphrase_card.py),
+//     offered wherever the KEY asks for a passphrase. The seven words in full, one
+//     space between, are the passphrase (scJoin). It has no checksum: the owner
+//     checks the words, and the fingerprint after them. The same wipes, no log.
 //   TEST (18 Dec 2026, bench builds, FAVILLA_BENCH_PROBES): Settings > Device >
 //     Seed card test. Test words only: its frame save writes the picture to the log.
 //     That save does not exist on the restore path.
@@ -295,10 +299,17 @@ static void scClose(uint8_t* frame) {
   scFree();
 }
 
-// ── Restore from a seed card ─────────────────────────────────────────────────
+// ── Restore from a seed card, or a passphrase from its card ──────────────────
+static bool g_scPass = false;      // the passphrase card: one side, seven rows
+#define SC_PASS_WORDS 7
+static int scRows() { return g_scPass ? SC_PASS_WORDS : 6; }
+static void scSideName(char* t, size_t cap, int part) {
+  if (g_scPass) snprintf(t, cap, "PASSPHRASE");
+  else snprintf(t, cap, "WORDS %d TO %d", part * 6 + 1, part * 6 + 6);
+}
 static void scRealPage(const char* head, const char* l1, const char* l2, const char* l3, const char* no, const char* yes) {
   fEnd(); spr.fillSprite(C_BG);
-  uiTrackLabel("SEED CARD", 120, 14, C_EB_BRASS);
+  uiTrackLabel(g_scPass ? "PASSPHRASE CARD" : "SEED CARD", 120, 14, C_EB_BRASS);
   fEndHard(); spr.loadFont(FONT_Archivo_Bold_20_full); spr.setTextColor(C_EB_INK);
   spr.drawString(head, 120 - spr.textWidth(head) / 2, 62);
   fEndHard(); spr.loadFont(FONT_Archivo_Regular_13); spr.setTextColor(C_EB_GREY);
@@ -308,26 +319,32 @@ static void scRealPage(const char* head, const char* l1, const char* l2, const c
   if (yes) uiCornerAnswers(no, yes);
   dispPush();
 }
-// Scan one side (6 words) into idx and margin. false = BACK.
+// Scan one side (6 words, 7 on a passphrase card) into idx and margin. false = BACK.
 static bool scRealScan(uint8_t* frame, int part, int n, int16_t* idx, uint16_t* margin) {
-  static const int lay[6] = { 4, 4, 4, 4, 4, 4 };
-  char top[32]; snprintf(top, sizeof top, "WORDS %d TO %d", part * 6 + 1, part * 6 + 6);
+  static const int lay[SC_PASS_WORDS] = { 4, 4, 4, 4, 4, 4, 4 };
+  const int rows = scRows(), want = rows * 4;
+  char top[32]; scSideName(top, sizeof top, part);
   for (;;) {
     if (!scCapture(frame, top)) return false;
     scThreshold(frame); scFindBoxes();
-    if (!scLayoutOk(6, lay)) {
+    if (!scLayoutOk(rows, lay)) {
       char m[40];
-      if (g_sc->nbox == 24) snprintf(m, sizeof m, "Hold it straighter and try again");
-      else snprintf(m, sizeof m, "Saw %d of 24 boxes, try again", g_sc->nbox > 24 ? 24 : g_sc->nbox);
-      if (g_sc->nbox > 24) snprintf(m, sizeof m, "More than one side in view");
-      LOG_BOOT("[SEEDCARD] restore: %d boxes in %d rows, not used\n", g_sc->nbox, g_sc->nrows);
+      if (g_scPass && g_sc->nbox == 24 && g_sc->nrows == 6) snprintf(m, sizeof m, "6 rows: is this a seed card?");
+      else if (g_sc->nbox == want) snprintf(m, sizeof m, "Hold it straighter and try again");
+      else snprintf(m, sizeof m, "Saw %d of %d boxes, try again", g_sc->nbox > want ? want : g_sc->nbox, want);
+      if (g_sc->nbox > want) snprintf(m, sizeof m, g_scPass ? "More than one card in view" : "More than one side in view");
+      LOG_BOOT("[SEEDCARD] %d boxes in %d rows, not used\n", g_sc->nbox, g_sc->nrows);
       scRealDraw(frame, top, m, true); dispPush();
       const uint32_t t0 = millis(); while (millis() - t0 < 1800) { esp_task_wdt_reset(); delay(20); }
       clearButtonPending();
       continue;
     }
-    for (int i = 0; i < 24; i++) { esp_task_wdt_reset(); scCell(i); }
-    for (int w = 0; w < 6; w++) { esp_task_wdt_reset(); scPickWord(w, w * 4); idx[part * 6 + w] = g_sc->words[w]; margin[part * 6 + w] = g_sc->margin[w]; }
+    for (int i = 0; i < want; i++) { esp_task_wdt_reset(); scCell(i); }
+    for (int w = 0; w < rows; w++) { esp_task_wdt_reset(); scPickWord(w, w * 4); idx[part * 6 + w] = g_sc->words[w]; margin[part * 6 + w] = g_sc->margin[w]; }
+    if (g_scPass) {   // one side only. No checksum would catch a word made up for an empty row, so it stays unread: the owner fixes it
+      for (int w = 0; w < rows; w++) if (scRowEmpty(w * 4)) { idx[w] = -1; margin[w] = 0; }
+      return true;
+    }
     // A side scanned twice (the card not turned over) reads as the same six words.
     for (int q = 0; q < n / 6; q++) if (q != part) {
       int same = 0; for (int w = 0; w < 6; w++) same += idx[q * 6 + w] >= 0 && idx[q * 6 + w] == idx[part * 6 + w];
@@ -342,16 +359,17 @@ static bool scRealScan(uint8_t* frame, int part, int n, int16_t* idx, uint16_t* 
 again:;
   }
 }
-// Six words to check. 1 = right, go on; 0 = scan this side again.
+// One side's words to check. 1 = right, go on; 0 = scan this side again.
 static int scRealReview(int part, int n, int16_t* idx, uint16_t* margin) {
+  const int rows = scRows(), pitch = rows > 6 ? 23 : 27;   // seven rows sit closer
   int sel = -1;   // none: ENTER goes on
   for (;;) {
     fEnd(); spr.fillSprite(C_BG);
-    { char t[32]; snprintf(t, sizeof t, "WORDS %d TO %d", part * 6 + 1, part * 6 + 6); uiTrackLabel(t, 120, 11, C_EB_BRASS); }
+    { char t[32]; scSideName(t, sizeof t, part); uiTrackLabel(t, 120, 11, C_EB_BRASS); }
     fEndHard(); spr.loadFont(FONT_Archivo_Regular_13); spr.setTextColor(C_EB_GREY);
     { const char* h = sel < 0 ? "Check every word. Scroll to fix one." : "FIX opens the word."; spr.drawString(h, 120 - spr.textWidth(h) / 2, 30); }
-    for (int i = 0; i < 6; i++) {
-      const int k = part * 6 + i, y = 51 + i * 27; char num[4]; snprintf(num, sizeof num, "%d", k + 1);
+    for (int i = 0; i < rows; i++) {
+      const int k = part * 6 + i, y = 51 + i * pitch; char num[4]; snprintf(num, sizeof num, "%d", k + 1);
       fEndHard(); spr.loadFont(FONT_Archivo_Regular_13); spr.setTextColor(C_EB_GREY);
       spr.drawString(num, 44 - spr.textWidth(num), y + 5);
       if (margin[k] < 3000) { spr.setTextColor(C_EB_BRASS); spr.drawString("not sure", 228 - spr.textWidth("not sure"), y + 5); }   // the next best word was close
@@ -360,16 +378,19 @@ static int scRealReview(int part, int n, int16_t* idx, uint16_t* margin) {
       if (sel == i) spr.fillRect(12, y, 2, 20, C_EB_BRASS);
     }
     fEndHard();
-    uiCornerAnswers("RESCAN", sel < 0 ? "NEXT" : "FIX");
+    uiCornerAnswers("RESCAN", sel >= 0 ? "FIX" : g_scPass ? "USE IT" : "NEXT");
     dispPush();
     const int key = scWaitKey();
     if (key == 4) return 0;
-    if (key == 1) sel = sel == 5 ? -1 : sel + 1;
-    else if (key == 3) sel = sel == -1 ? 5 : sel - 1;
+    if (key == 1) sel = sel == rows - 1 ? -1 : sel + 1;
+    else if (key == 3) sel = sel == -1 ? rows - 1 : sel - 1;
     else if (sel < 0) return 1;
     else {
       const int k = part * 6 + sel; char w[12] = {0};
-      if (enterOneWord(k + 1, n, w)) for (int i = 0; i < 2048; i++) if (!strcmp(BIP39_WORDS[i], w)) { idx[k] = (int16_t)i; margin[k] = 65535; break; }   // the owner's word: sure
+      g_wordTitle = g_scPass ? "PASSPHRASE" : "RESTORE SEED";
+      const bool got = enterOneWord(k + 1, n, w);
+      g_wordTitle = "RESTORE SEED";
+      if (got) for (int i = 0; i < 2048; i++) if (!strcmp(BIP39_WORDS[i], w)) { idx[k] = (int16_t)i; margin[k] = 65535; break; }   // the owner's word: sure
       mbedtls_platform_zeroize(w, sizeof w);
       sel = -1;
     }
@@ -408,6 +429,37 @@ static bool scRestoreFromCard(int n, char out[24][12]) {
   return ok;
 }
 
+// A passphrase from its card. true: out holds it, every word seen by the owner.
+// No checksum to fail: any seven words are a passphrase, and a wrong one is a
+// different wallet. So a word that could not be read must be fixed, and the
+// fingerprint is the check.
+static bool scPassFromCard(char* out, size_t cap) {
+  if (cap) out[0] = 0;
+  g_scPass = true;
+  struct Off { ~Off() { g_scPass = false; g_scReal = false; } } _off;
+  scRealPage("Scan your card", "Lay the card flat, in good light.", "All 28 boxes in view.", "ENTER reads it.", "BACK", "START");
+  if (scWaitKey() != 2) return false;
+  scRealPage("Starting the camera", "This can take 20 seconds.", nullptr, nullptr, nullptr, nullptr);
+  int16_t idx[24]; uint16_t margin[24]; bool ok = false;
+  for (int i = 0; i < 24; i++) { idx[i] = -1; margin[i] = 0; }
+  uint8_t* frame = scOpen();
+  if (!frame) return false;
+  g_scReal = true;
+  while (!ok && scRealScan(frame, 0, SC_PASS_WORDS, idx, margin)) {
+    while (scRealReview(0, SC_PASS_WORDS, idx, margin)) {
+      if ((ok = scJoin(idx, SC_PASS_WORDS, out, cap))) break;
+      scRealPage("A word is missing", "Fix the word marked ?", nullptr, nullptr, "BACK", "CHECK");
+      scWaitKey();
+    }
+  }
+  mbedtls_platform_zeroize(idx, sizeof idx); mbedtls_platform_zeroize(margin, sizeof margin);
+  scRealPage(ok ? "Words read" : "Stopped", "Clearing the pictures.", nullptr, nullptr, nullptr, nullptr);
+  scClose(frame);
+  LOG_BOOT("[SEEDCARD] passphrase card: %s\n", ok ? "read" : "stopped");
+  clearButtonPending();
+  return ok;
+}
+
 #ifdef FAVILLA_BENCH_PROBES
 static void runSeedCardTest() {
   scMessage("SEED CARD", "Test words only", "Never scan your real words.", "ENTER to start");
@@ -417,11 +469,19 @@ static void runSeedCardTest() {
   g_scReal = false;
   uint8_t* frame = scOpen();
   if (!frame) return;
-  static const char* items[] = { "Read 12 words", "Read 24 words" };
-  static const char* descs[] = { "Two parts of 6", "Four parts of 6" };
+  static const char* items[] = { "Read 12 words", "Read 24 words", "Passphrase card" };
+  static const char* descs[] = { "Two parts of 6", "Four parts of 6", "7 words, as the KEY asks" };
   for (;;) {
-    int pick = msPickFrom("Seed card", items, 2, descs);
+    int pick = msPickFrom("Seed card", items, 3, descs);
     if (pick < 0) break;
+    if (pick == 2) {   // the real pages, start to finish, with nothing done with the answer
+      scClose(frame);
+      char pass[PP_MAX + 1] = {0}, l[40]; const bool got = scPassFromCard(pass, sizeof pass);
+      snprintf(l, sizeof l, "%d characters, spaces counted", (int)strlen(pass)); mbedtls_platform_zeroize(pass, sizeof pass);
+      if (got) { scMessage("PASSPHRASE CARD", "It was read", l, "Not used and not kept."); scWaitKey(); }
+      frame = scOpen(); if (!frame) return;
+      continue;
+    }
     scRead(frame, pick == 0 ? 12 : 24);
     drainButtonsAfterTransition();
   }

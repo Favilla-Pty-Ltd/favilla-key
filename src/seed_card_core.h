@@ -348,3 +348,22 @@ static bool scLayoutOk(int rows, const int* per) {
   for (int r = 0; r < rows; r++) if (g_sc->rowN[r] != per[r]) return false;
   return true;
 }
+
+// Nothing to read a word from: a word has at least 3 letters, so a row with two
+// or more empty boxes was left blank, or its pen did not show.
+static bool scRowEmpty(int base) { int n = 0; for (int c = 0; c < 4; c++) n += g_sc->blank[base + c]; return n >= 2; }
+
+// The passphrase a card's words make: the full words in small letters, one
+// space between, nothing before or after. That exact text is the passphrase,
+// here and in any other wallet. Empty and false if a word is missing or it does
+// not fit.
+static bool scJoin(const int16_t* idx, int n, char* out, size_t cap) {
+  size_t at = 0; if (!cap) return false; out[0] = 0;
+  for (int i = 0; i < n; i++) {
+    const size_t len = idx[i] >= 0 && idx[i] < 2048 ? strlen(BIP39_WORDS[idx[i]]) : 0;
+    if (!len || at + (i ? 1 : 0) + len + 1 > cap) { memset(out, 0, cap); return false; }
+    if (i) out[at++] = ' ';
+    memcpy(out + at, BIP39_WORDS[idx[i]], len); at += len; out[at] = 0;
+  }
+  return n > 0;
+}

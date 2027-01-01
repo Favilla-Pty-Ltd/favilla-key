@@ -63,6 +63,7 @@ template <class F> static void run(const char* keys, F f, const char* code = nul
 static bool barClear(){ for (int y = 46; y < 186; y++) if (spr.px[y][233] != C_BG) return false; return true; }
 
 #include "test_old.h"
+#include "test_pass.h"
 int main(int argc, char** argv){
   if (argc > 1) g_out = argv[1];
   static ms_store_t st; ms_store_init(&st); g_ms = &st; g_ms_scratch = (uint8_t*)malloc(UR_MAX_MESSAGE);
@@ -101,6 +102,8 @@ int main(int argc, char** argv){
   run("B", setupPages); CHECK(has("Is it genuine?") && g_opened.empty(), "BACK does not skip it");
   run("DEE", setupPages); CHECK(s_choice == 0, "as new is first"); run("DEDE", setupPages); CHECK(s_choice == 1, "restore is second"); run("DEB", setupPages); CHECK(has("Is it genuine?"), "BACK goes to the question before");
   run("", []{ obFinishPage("ALL SET", "KEY ready", "Set up, backed up and checked.", nullptr, "ENTER TO START"); }); save("setup-ready");
+
+  puts("The passphrase card"); passc::test();
 
   puts("ENTER and BACK held on a PIN screen");
   g_script.clear(); g_polls = 0; CHECK(!holdBoth(70) && g_opened.empty() && s_fades == 0, "a fumble shows nothing");
