@@ -1471,6 +1471,11 @@ What happens, in order:
   relay `[len][url]`, `wss://` only, as the code named them.
 - The same answer is given again for 5 minutes, so a lost one costs nothing. The first
   one sent ends the nudge's bit.
+- Since 11kf the KEY puts its answer to the app back in the outbox each time it gives `0x01`
+  (within those 5 minutes), so the `0x3C` poll after it finds it even when an earlier poll took
+  it. It says CONNECTED only once that answer has been collected, and undoes the pairing if it
+  has not been in 40 s. A poll that fails or comes back empty: ask again, for 20 s at least,
+  before telling the owner it was not taken.
 
 Then, as after BUNKER_ACCEPT:
 - Publish every event tagged to that client **on those relays**. The first is the answer

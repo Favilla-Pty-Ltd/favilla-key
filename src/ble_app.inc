@@ -745,7 +745,7 @@ static void bunkerRevokeRequest(int ci, const chan::Req& r){
 // and its answer is in the outbox, 3 the phone has the relays. Written by the main loop.
 static volatile uint8_t g_scanOn = 0; static int g_scanCi = -1; static uint32_t g_scanAt = 0;
 static uint8_t g_scanBody[chan::SCANNED_MAX]; static size_t g_scanLen = 0;
-static void scanWipe(){ lock(); g_scanOn = 0; g_scanAsk = false; g_scanCi = -1; g_scanLen = 0; memset(g_scanBody, 0, sizeof g_scanBody); unlock(); }
+static void scanWipe(){ btbHoldDrop(); lock(); g_scanOn = 0; g_scanAsk = false; g_scanCi = -1; g_scanLen = 0; memset(g_scanBody, 0, sizeof g_scanBody); unlock(); }
 static void scannedRequest(int ci, const chan::Req& r){
   if(r.bodyLen != 0){ pwAck(ci, r.ctr, chan::S_BAD_REQUEST); return; }
   uint8_t b[chan::SCANNED_MAX]; size_t bl = 1;
@@ -753,6 +753,7 @@ static void scannedRequest(int ci, const chan::Req& r){
   const uint8_t on = g_scanOn; const bool mine = on >= 2 && g_scanCi == ci && millis() - g_scanAt <= 300000UL;
   if(mine){ bl = g_scanLen; memcpy(b, g_scanBody, bl); } else b[0] = on == 1 ? chan::FOLD_ASKING : chan::FOLD_NONE;
   unlock();
+  if(mine) btbHoldAgain();   // before the relays go out: the poll that follows must find the answer
   const bool ok = answer(ci, chan::R_BUNKER_SCANNED, r.ctr, b, bl, true);
   if(mine && ok){ lock(); if(g_scanOn == 2){ g_scanOn = 3; g_scanAsk = false; } unlock(); }
   LOG_BOOT("[APP] BUNKER_SCANNED: %s%s\n", mine ? "the scanned app and its relays" : on == 1 ? "not ready yet" : "nothing", ok ? "" : " (NOT sent)");
@@ -1794,7 +1795,8 @@ void scannedAppTick(){
     { BgSpin _s(C_EB_BRASS); pwrHoldAtLeast(1500);
       ag::lock(); ag::g_scanCi = ag::g_nudgeCi; ag::g_scanAsk = true; ag::unlock();   // before the answer is in the outbox, so its nudge has the bit
       made = fromHex(ncSession.clientPubkey, client, 32) && chan::buildScanned(ncSession.name, client, bunker, rl, body, sizeof body) &&
-             bpAcceptApp(ncSession.clientPubkey, ncSession.name, ncSession.secret, bunker);
+             (btbHoldNext(true), bpAcceptApp(ncSession.clientPubkey, ncSession.name, ncSession.secret, bunker));
+      btbHoldNext(false);
       if(made) n = chan::buildScanned(ncSession.name, client, bunker, rl, body, sizeof body); }
     mbedtls_platform_zeroize(ncSession.secret, sizeof ncSession.secret);
     if(!made || !n){ ag::scanWipe(); scanDrop(); dispFailureFor("Not allowed", "Make a new code"); home(); return; }
@@ -1802,6 +1804,11 @@ void scannedAppTick(){
     g_scanHeldAt = millis() | 1; asked = millis(); ag::nudgeNow(); home(); return;
   }
   bool ok = on == 3;
+  if(on == 3 && btbHoldWaiting()){   // the phone has the relays and not yet the answer: CONNECTED would not be true
+    if(millis() - g_scanHeldAt < 40000UL){ if(millis() - asked > 3000UL){ asked = millis(); ag::nudgeNow(); } return; }
+    LOG_BOOT("[APP] scanned app: the phone took its relays and never the answer: pairing undone\n");
+    bpRevokeSlaveByPubkey(ncSession.clientPubkey); ag::scanWipe(); scanDrop(); dispFailureFor("Not finished", "Scan the code again"); home(); return;
+  }
   if(on == 2){
     if(millis() - asked > 3000UL){ asked = millis(); ag::nudgeNow(); }
     if(millis() - g_scanHeldAt < 20000UL) return;

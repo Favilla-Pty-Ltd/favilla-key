@@ -377,8 +377,23 @@ bool qrScanOnce(){
   if(!s_qdata) s_qdata = (struct quirc_data*)psBootCalloc(sizeof(struct quirc_data));
   if(!s_qcode || !s_qdata) count = 0;
   struct quirc_code& code = *s_qcode; struct quirc_data& data = *s_qdata;
-  for(int i=0;i<count&&!qrFound;i++){
-    quirc_extract(qr,i,&code);
+  // 1 Jan 2027: a code that was found and does not read is read again with its grid laid anew (qr_dense.inc), and if that
+  // fails too, or only two corners were seen, the same picture is looked at once more at twice the size. Coracle's sign-in
+  // code (69 by 69) was read in 1 picture of 60 on the host and about 15 s on the bench; now in about 44 of 60. Not in
+  // the middle of a code in parts that is coming in: its next part is worth more than this one again.
+  static struct quirc* s_big = nullptr; static uint8_t partMiss = 0;
+  const bool parts = g_airgapUrTotal > 0;
+  for(int round=0; round<2 && !qrFound; round++){
+  if(round){
+    if(!s_qcode || !s_qdata || (!count && quirc_corners_seen(qr) < 2)) break;
+    if(parts && partMiss < 3) break;
+    if(!s_big){ s_big = quirc_new(); if(s_big && quirc_resize(s_big, 2*cw, 2*ch) < 0){ quirc_destroy(s_big); s_big = nullptr; } }
+    if(!s_big || !quirc_begin_double(qr, s_big)) break;
+    qr = s_big; esp_task_wdt_reset(); quirc_end(qr); esp_task_wdt_reset();
+    count = quirc_count(qr);
+  }
+  for(int i=0;i<count&&!qrFound;i++) for(int t=0; t<4 && !qrFound; t++){
+    if(!quirc_extract_try(qr,i,&code,t)) break;
     if(i==0){
       qrDiagCells=code.size;
       if(code.size>0){
@@ -403,7 +418,14 @@ bool qrScanOnce(){
       qrDiagOk=true; qrDiagCells=code.size;
       size_t len=data.payload_len<QR_RESULT_SZ-1?data.payload_len:QR_RESULT_SZ-1;
       memcpy(qrResultBuf,data.payload,len);qrResultBuf[len]=0;qrFound=true;
+      if(round || t) LOG_CAM("[QR] dense: %d cells read on try %d%s\n", code.size, t, round ? ", at twice the size" : "");
     }
+  }
+  }
+  partMiss = qrFound || !parts ? 0 : partMiss + (partMiss < 9);
+  if(qrFound){   // the pictures a code was read from are not kept (a scan can carry a seed)
+    if(s_big && qr == s_big) memset(quirc_begin(s_big,nullptr,nullptr), 0, (size_t)4*cw*ch);
+    quirc_forget();
   }
   if(s_qdata) memset(s_qdata, 0, sizeof(struct quirc_data));   // 2 Nov 2026: never leave a decoded payload behind
   if(s_qcode) memset(s_qcode, 0, sizeof(struct quirc_code));

@@ -167,6 +167,12 @@ extern "C"
   void quirc_extract(const struct quirc *q, int index,
                      struct quirc_code *code);
 
+  /* Favilla: the same code read in other ways, t from 0 up; 0 = no more. See qr_dense.inc. */
+  int quirc_extract_try(struct quirc *q, int index, struct quirc_code *code, int t);
+  int quirc_corners_seen(const struct quirc *q);
+  int quirc_begin_double(const struct quirc *q1, struct quirc *q2);
+  void quirc_forget(void);   /* clears the kept picture and the cells read from it */
+
   /* Decode a QR-code, returning the payload data. */
   quirc_decode_error_t quirc_decode(const struct quirc_code *code,
                                     struct quirc_data *data);

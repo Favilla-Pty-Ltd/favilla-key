@@ -1536,3 +1536,5 @@ void quirc_extract(const struct quirc *q, int index,
     }
   }
 }
+
+#include "qr_dense.inc"   /* Favilla: quirc_extract_try */

@@ -183,12 +183,19 @@ static void btbExpireLocked(){
     free(g_btbOut[i].msg); g_btbOut[i] = {};
   }
 }
+// 11kf (1 Jan 2027, #183): the answer to an app whose code the KEY scanned is kept beside the outbox until the phone has
+// both it and the app's relays. The phone's usual poll could take it out first, and the run that knows the relays then
+// found nothing ("its answer was not there to collect", seen on the bench).
+static char* g_btbHold = nullptr; static volatile bool g_btbHoldNext = false;   // both under g_btbMx, but for the flag (main loop)
 static void btbOutAdd(const String& m, const char* to = nullptr){
   if(!btbInit()) return;
   char* c = (char*)heap_caps_malloc(m.length() + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   if(!c){ LOG_NIP46("[BTB] no PSRAM for a %u-byte reply: dropped\n", (unsigned)m.length()); return; }
   memcpy(c, m.c_str(), m.length() + 1);
+  char* hold = nullptr;
+  if(g_btbHoldNext){ g_btbHoldNext = false; hold = (char*)heap_caps_malloc(m.length() + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); if(hold) memcpy(hold, c, m.length() + 1); }
   xSemaphoreTake(g_btbMx, portMAX_DELAY);
+  if(hold){ free(g_btbHold); g_btbHold = hold; }
   btbExpireLocked();
   int slot = -1, oldest = -1;
   for(int i = 0; i < BTB_OUT_MAX; i++){
@@ -1673,6 +1680,16 @@ void btbCommit(char* taken[BTB_OUT_MAX]){
   xSemaphoreGive(g_btbMx);
 }
 // 11i: replies waiting in the outbox (for the nudge)
+void btbHoldNext(bool on){ g_btbHoldNext = on; }   // the next answer made is the one to keep
+void btbHoldDrop(){ g_btbHoldNext = false; if(!g_btbMx) return; xSemaphoreTake(g_btbMx, portMAX_DELAY); free(g_btbHold); g_btbHold = nullptr; xSemaphoreGive(g_btbMx); }
+static bool btbHoldInLocked(){ for(int i = 0; g_btbHold && i < BTB_OUT_MAX; i++) if(g_btbOut[i].msg && !strcmp(g_btbOut[i].msg, g_btbHold)) return true; return false; }
+bool btbHoldWaiting(){ if(!g_btbMx) return false; xSemaphoreTake(g_btbMx, portMAX_DELAY); const bool w = btbHoldInLocked(); xSemaphoreGive(g_btbMx); return w; }
+// Back in the outbox if a poll took it already. The same event twice does no harm.
+void btbHoldAgain(){
+  if(!g_btbMx) return;
+  String m; xSemaphoreTake(g_btbMx, portMAX_DELAY); if(g_btbHold && !btbHoldInLocked()) m = g_btbHold; xSemaphoreGive(g_btbMx);
+  if(m.length()) btbOutAdd(m);
+}
 size_t btbWaiting(){
   if(!g_btbMx) return 0;
   size_t n = 0; xSemaphoreTake(g_btbMx, portMAX_DELAY);
