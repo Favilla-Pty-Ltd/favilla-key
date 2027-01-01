@@ -126,3 +126,13 @@ hp = req(0x44, 16, bytes.fromhex("5BAA60") + struct.pack("<H", 1) + suf)
 print("HEALTH bucket with one suffix (ctr 16):", hp.hex())
 import hashlib as _h
 assert _h.sha1(b"password").hexdigest().upper() == "5BAA61E4C9B93F3F0682250B6CF8331B7EE68FD8"
+
+# 11js (#183): BUNKER_SCANNED, no body, and its encrypted answer.
+print()
+print("BUNKER_SCANNED request (ctr 11):", req(0x62, 11, b"").hex())
+rl = [b"wss://relay.nip46.com/", b"wss://bucket.coracle.social"]
+sb = bytes([1, 7]) + b"Coracle" + b"\x11" * 32 + b"\x22" * 32 + bytes([len(rl)]) + b"".join(bytes([len(x)]) + x for x in rl)
+print("plain:", sb.hex())
+sa = rsp(0xCA, 11, sb, True)
+print("R_BUNKER_SCANNED answer (encrypted):", sa.hex())
+assert keystream_xor(0xCA, 11, sa[13:-16]) == sb

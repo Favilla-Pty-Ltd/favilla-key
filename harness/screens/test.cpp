@@ -278,5 +278,13 @@ int main(int argc, char** argv){
     CHECK(!p(mk("A", "a b")) && !p(mk("A", "a\n")) && !p(mk("A", std::string("a\0b", 3))), "only printable secrets");
     std::string g = mk("Nostr Vault", "a1b2"); for (size_t i = 0; i < g.size(); i++) CHECK(!p(g.substr(0, i)), "cut short"); CHECK(!p(g + "x"), "something after it");
     srand(1); for (int i = 0; i < 200000; i++) { std::string b; int l = rand() % 130; for (int k = 0; k < l; k++) b += (char)(k ? rand() : rand() % 26); if (p(b)) CHECK(strlen(nm) <= 23 && strlen(sec) <= 64, "random"); } }
+  puts("A scanned app for the phone to finish (BUNKER_SCANNED): the body");
+  { uint8_t cl[32], bk[32], o[chan::SCANNED_MAX]; memset(cl, 0x11, 32); memset(bk, 0x22, 32);
+    auto b = [&](const char* n, const char* r1, const char* r2, const char* r3, size_t cap = chan::SCANNED_MAX){ const char* const r[3] = {r1, r2, r3}; return chan::buildScanned(n, cl, bk, r, o, cap); };
+    size_t n = b("Coracle", "wss://relay.nip46.com/", "", "wss://bucket.coracle.social"); CHECK(n == 1 + 1 + 7 + 64 + 1 + 1 + 22 + 1 + 27, "two relays, the empty one left out");
+    CHECK(o[0] == chan::FOLD_DONE && o[1] == 7 && !memcmp(o + 2, "Coracle", 7) && o[9] == 0x11 && o[41] == 0x22 && o[73] == 2 && o[74] == 22 && !memcmp(o + 75, "wss://relay.nip46.com/", 22) && o[97] == 27, "laid out as written");
+    CHECK(!b("A", "ws://plain.example", "http://x", "wss://") && !b("", "wss://a.b", "", "") && !b("A", "wss://a b.c", "", ""), "nothing usable is nothing");
+    std::string w = "wss://" + std::string(121, 'a'); CHECK(b("12345678901234567890123", w.c_str(), w.c_str(), w.c_str()) == chan::SCANNED_MAX, "the longest fits exactly"); CHECK(!b("A", (w + "a").c_str(), "", ""), "one longer does not");
+    CHECK(!b("A", "wss://a.b", "", "", 60), "no room"); }
   printf("%d checks, %d failed, %d pages in %s\n", g_checks, g_fail, g_n, g_out); return g_fail ? 1 : 0;
 }

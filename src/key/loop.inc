@@ -1026,6 +1026,7 @@ void loop(){
   sasConfirmTick();   // Option B: render + resolve the SAS code-confirm modal
 #if defined(FAVILLA_BLE_KBD) && defined(FAVILLA_PK_RESTORABLE)
   newAppTick();       // 11jg (#182): NEW APP, from the phone
+  scannedAppTick();   // 11js (#183): a scanned code, finished through the phone
 #endif
 
   static uint32_t lastHeapLog=0;

@@ -217,11 +217,20 @@ enum : uint8_t {
   //                     replies waiting (the body R_NIP46 has over Bluetooth) and holds them
   //                     for the parts that follow.
   C_NOSTR_INFO = 0x61, R_NOSTR_INFO = 0xC9,
+  // 11js (1 Jan 2027, #183): the KEY read another app's nostrconnect:// code with its own
+  // camera in the Bluetooth life. The owner has said yes; the phone finishes it, because the
+  // answer has to go to relays only that code named. Raised by NUDGE_SCANNED.
+  //  BUNKER_SCANNED  no body -> R_BUNKER_SCANNED (encrypted) [state]: FOLD_ASKING not ready
+  //                  yet, FOLD_NONE nothing for this install, FOLD_DONE and then
+  //                  [n][name][client pubkey 32][bunker key 32][relays 1 to 3] and for each
+  //                  [len][wss:// url]. The same answer again until 5 minutes have passed.
+  C_BUNKER_SCANNED = 0x62, R_BUNKER_SCANNED = 0xCA,
 };
 constexpr size_t MINT_NAME_MAX = 23;   // BP_LABEL_MAX - 1
 // 11ic: R_FOLDER's state
 constexpr uint8_t FOLD_ASKING = 0, FOLD_DONE = 1, FOLD_REFUSED = 2, FOLD_TIMEOUT = 3, FOLD_NONE = 4;
 // 11bi (issue #38): PW_SAVE's optional trailing flags byte (after the note).
+constexpr uint8_t NUDGE_SCANNED = 0x08;      // 11js: R_NUDGE third byte, bit3: ask BUNKER_SCANNED, before the next NIP46_POLL
 constexpr uint8_t NUDGE_CIPHER_DAY = 0x04;   // 11bt: R_NUDGE third byte, bit2: "send me today's CIPHER block"
 constexpr uint8_t PW_KEEP_OLD = 0x01;   // a change of password keeps the old one as "<site> (old)" (CHANGE PASSWORD, 11az)
 constexpr uint8_t ALSO_ADD = 1, ALSO_REMOVE = 2;   // 11hs: PW_ALSO's op
@@ -428,6 +437,23 @@ inline bool parseAccept(const uint8_t* b, size_t bl, char name[MINT_NAME_MAX + 1
   for(size_t i = 0; i < s; i++) if(b[at + 1 + i] < 0x21 || b[at + 1 + i] > 0x7E) return false;
   memcpy(client, b + 1 + n, 32); memcpy(secret, b + at + 1, s); secret[s] = 0;
   return true;
+}
+
+// 11js: BUNKER_SCANNED's answer when there is one. 0 when a part is missing or does not fit.
+constexpr size_t SCANNED_RELAY_MAX = 127, SCANNED_MAX = 1 + 1 + MINT_NAME_MAX + 32 + 32 + 1 + 3 * (1 + SCANNED_RELAY_MAX);
+inline size_t buildScanned(const char* name, const uint8_t client[32], const uint8_t bunker[32], const char* const relays[3], uint8_t* out, size_t cap){
+  const size_t nl = strlen(name); if(!nl || nl > MINT_NAME_MAX || cap < 2 + nl + 65) return 0;
+  size_t n = 0; out[n++] = FOLD_DONE; out[n++] = (uint8_t)nl; memcpy(out + n, name, nl); n += nl;
+  memcpy(out + n, client, 32); n += 32; memcpy(out + n, bunker, 32); n += 32;
+  const size_t at = n++; uint8_t c = 0;
+  for(int i = 0; i < 3; i++){
+    const size_t l = relays[i] ? strlen(relays[i]) : 0;
+    if(l < 7 || l > SCANNED_RELAY_MAX || strncmp(relays[i], "wss://", 6) || n + 1 + l > cap) continue;
+    bool ok = true; for(size_t k = 0; k < l; k++) if((uint8_t)relays[i][k] < 0x21 || (uint8_t)relays[i][k] > 0x7E) ok = false;
+    if(!ok) continue;
+    out[n++] = (uint8_t)l; memcpy(out + n, relays[i], l); n += l; c++;
+  }
+  out[at] = c; return c ? n : 0;
 }
 
 // ---- requests --------------------------------------------------------------------

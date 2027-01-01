@@ -252,6 +252,7 @@ the KEY now answers `0xBF [0x3A][0x06 busy]` whenever an answer cannot go.
 | `0x5D` BUNKER_MINT_RESULT (11jg) | none | `0xC8` **enc** `[state]` (+ `[shown]` while asking, + `[bunker key 32][secret 32]` when done) |
 | `0x5E` BUNKER_REVOKE (11jg) | `[client pubkey 32]` | `0xB1 [status]` |
 | `0x5F` BUNKER_ACCEPT (11jh) | **enc** `[n][name][client pubkey 32][s][secret]`, n 1 to 23, s 1 to 64 | `0xB1 [status]`; see "Sign in with Favilla" below |
+| `0x62` BUNKER_SCANNED (11js) | none | `0xCA` **enc** `[state]` (+ the app and its relays when done); see "A code the KEY scanned" below |
 | `0x50` CIPHER_DAY (11bt) | the text `favillakey.io/api/cipher/day` answered, 1 to 199 bytes | `0xB1` `[status][height u32 LE]`, see "CIPHER's daily block" below |
 
 - `0xB1 [status]`: `0x00` on the KEY's screen; `0x05` locked, `0x06` busy,
@@ -627,7 +628,8 @@ whenever the connected device sends it something. So instead of a push:
   `[seq u32 LE][replies waiting in the KEY's outbox 1][vault asks 1]` (the
   third byte since 11q: bit0 "back up the vault now", bit1 "restore the
   vault now"; see "The vault through the phone"; 11bt: bit2 "send me
-  today's CIPHER block", see "CIPHER's daily block"). 11bx (issue #25): a
+  today's CIPHER block", see "CIPHER's daily block"; 11js: bit3 (`0x08`)
+  "I scanned an app", see "A code the KEY scanned"). 11bx (issue #25): a
   seventh byte, the lock state: bit0 the NOSTR PIN is in now, bit1 the lock
   state changed since the last nudge sent. A 5- or 6-byte nudge (older KEYs)
   carries no lock byte.
@@ -1447,6 +1449,51 @@ The KEY reads the same request with its own camera over Wi-Fi (Scan): the same
 question, then the answer on the request's relay. The KEY holds one relay at a
 time, so a request that names one of the KEY's own relays is the one that keeps
 working. Before 11jh the KEY answered a scanned request in a form apps refuse.
+
+### A code the KEY scanned (11js, 1 Jan 2027, issue #183)
+
+The owner points the KEY's own camera at another app's `nostrconnect://` code while the
+KEY is in Bluetooth mode. The KEY has no relay there, so it asks NEW APP, the owner
+presses ENTER, and the phone finishes it. NOSTR Bluetooth life, PIN in, paired app.
+
+What happens, in order:
+1. The scan stops Bluetooth, so the phone's link drops. It comes back a few seconds
+   after the scan. The KEY waits up to 2 minutes for the phone to connect, send TIME
+   and make any request; its screen has said "Now open Favilla".
+2. The KEY pairs the app (its own bunker key), puts the answer in the outbox, and sends
+   a `0xBB` nudge with **bit3 (`0x08`)** of the third byte set, again every 3 s.
+3. The app sends `0x62` BUNKER_SCANNED **before its next `0x3C` poll**, so it knows where
+   to publish what the poll brings.
+
+**`0x62` BUNKER_SCANNED**, no body. `0xCA`, encrypted: `[state]`.
+- `0x00` not ready yet: ask again in a second. `0x04` nothing for this install.
+- `0x01`, then `[n][name][client pubkey 32][bunker key 32][count 1 to 3]` and for each
+  relay `[len][url]`, `wss://` only, as the code named them.
+- The same answer is given again for 5 minutes, so a lost one costs nothing. The first
+  one sent ends the nudge's bit.
+
+Then, as after BUNKER_ACCEPT:
+- Publish every event tagged to that client **on those relays**. The first is the answer
+  the other app waits for. If a poll brought it before `0x62` was answered, publish it
+  there too: the same event twice does no harm.
+- Listen for events to the bunker key on those relays as well as the KEY's, and keep
+  the relays with the app's entry for as long as it is paired.
+- Turn "Sign for other apps" on if it is off, and say so: without it the sign-in
+  succeeds and nothing is signed afterwards.
+
+If nobody sends `0x62` in 20 s the KEY takes the app for an older one. When the code
+named one of the KEY's own relays and the answer was collected it lets it stand;
+otherwise it removes the new app and says "Update Favilla, scan again".
+A KEY before 11js answers `0x07` and never sets the bit.
+
+Worked example (k = 00 01 .. 1f, client id 0102030405060708; `tests/app_chan_vector.py`).
+The app is Coracle, its client pubkey 32 x `11`, the bunker key 32 x `22`:
+
+```
+BUNKER_SCANNED request (ctr 11): 6201020304050607080b000000799871f3fbb29afd33764ff0e9bcdf09
+plain: 0107436f7261636c651111111111111111111111111111111111111111111111111111111111111111222222222222222222222222222222222222222222222222222222222222222202167773733a2f2f72656c61792e6e697034362e636f6d2f1b7773733a2f2f6275636b65742e636f7261636c652e736f6369616c
+R_BUNKER_SCANNED answer (encrypted): ca01020304050607080b0000004c5ad8465559279f54a7055e73431431f5915b7efdfc4a189ecaac141390a54a1ba1590e276757766363185dd9d94385d99d2df8c54596cc43f62f32ebd47a4e3c48e1146a2e768425729cd82262ecf3c3ee01cc298a77d0e6759ae66190f094f62de86ccc88e4d8d95f1d18b6cc7c16150ded5fa276d513b2d74cef7e23eacf04140f7d79822c4c317d2de1ee
+```
 
 ### The sealed folder (11ic, 3 Dec 2026, issue #111, G0 v28)
 

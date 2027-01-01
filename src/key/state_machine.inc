@@ -2247,9 +2247,9 @@ void runStateMachine(){
         if(strncmp(p,"nostrconnect://",15)==0){
           if(!allowNostr){ dispError("Not a Bitcoin QR"); errorPause(); nextState=ST_MENU; break; }
           if(!wallet.exists||!wallet.unlocked){dispError("Unlock keys first");errorPause();nextState=ST_MENU;break;}
-          if(g_nostrUsbLife){ dispFailureFor("Needs Wi-Fi", "Or scan it with Favilla"); nextState=ST_MENU; break; }   // 11jl
-          if(g_nostrBtLife){   // 11jh: no relay here; the phone has them
-            dispFailureFor("Use the app", "Scan it with Favilla"); nextState=ST_MENU; break; }
+          if(g_nostrUsbLife){ dispFailureFor("Needs Bluetooth", "Or Wi-Fi: Change mode"); nextState=ST_MENU; break; }   // 11jl
+          if(g_nostrBtLife){   // 11js (#183): no relay here; the owner says yes now and the phone finishes it (scannedAppTick)
+            scannedApp(p); nextState=ST_MENU; break; }
           if(parseNostrConnect(p)){
             const int yes = newAppAsk(ncSession.name);   // 11jh: the owner's word first, as from the phone
             if(yes != 1){ mbedtls_platform_zeroize(ncSession.secret, sizeof ncSession.secret); nextState=ST_MENU; dispMenu(); break; }

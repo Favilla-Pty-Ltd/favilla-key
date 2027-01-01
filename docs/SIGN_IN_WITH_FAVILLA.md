@@ -29,7 +29,7 @@ nostrconnect://<client pubkey, hex>?relay=wss%3A%2F%2Frelay.favillakey.io&relay=
 - Another device: show the `nostrconnect://` request itself as a QR code, without `callback`.
   Draw it large and keep it short: one or two relays, `secret` and `name`, and leave out `perms`,
   `url` and `image`. A long request makes a dense code. A phone still reads it; the KEY's own
-  small camera, used on Wi-Fi, may not.
+  small camera may not.
 
 ## 3. What the owner does
 

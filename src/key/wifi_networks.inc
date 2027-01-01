@@ -88,7 +88,7 @@ bool wifiConnectSpecific(int idx, int timeoutMs){
 
 // ── nostrconnect session ───────────────────────────────────────────────────
 struct NostrConnectSession {
-  char clientPubkey[65]=""; char secret[64]="";
+  char clientPubkey[65]=""; char secret[65]="";
   char relay1[128]=""; char relay2[128]=""; char relay3[128]="";
   char name[24]="";       // 11jh: what the app calls itself, already cleaned for the screen
   bool active=false;

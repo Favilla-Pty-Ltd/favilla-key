@@ -13,6 +13,8 @@ int bunkerMintAsk(const char* label, char secret[33]);   // 11jh: the page's lin
 int newAppAsk(const char* name, bool web = false);
 bool bpAcceptApp(const char* client, const char* label, const char* secret, uint8_t bunkerPub[32]);
 static bool ncRelayOurs(const char* url); void connectActiveRelay();
+void scannedApp(const char* uri);           // 11js (#183): a nostrconnect:// code read by the camera in the Bluetooth life
+void scannedAppTick();
 void newAppTick();                          // 11jg (#182): the phone asks to let one more app sign; the question on the KEY
 void runFeedbackMenu();
 void runKeyClickMenu();

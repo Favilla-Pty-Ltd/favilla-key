@@ -240,9 +240,10 @@ static bool g_nudgeConn = false; static uint32_t g_lastAppReqMs = 0;   // btbWai
 static volatile bool g_cgAsk = false; static volatile uint32_t g_cgAskAt = 0;
 static char g_cgPush[200]; static volatile bool g_cgPushSet = false;
 static portMUX_TYPE g_cgMux = portMUX_INITIALIZER_UNLOCKED;
+static volatile bool g_scanAsk = false;   // 11js: a scanned app waits for BUNKER_SCANNED
 static uint8_t nudgeAsks(){
   if(g_cgAsk && millis() - g_cgAskAt > 30000UL) g_cgAsk = false;   // an ask nobody answered lapses
-  return (uint8_t)(g_vpWant | (g_cgAsk ? chan::NUDGE_CIPHER_DAY : 0));
+  return (uint8_t)(g_vpWant | (g_cgAsk ? chan::NUDGE_CIPHER_DAY : 0) | (g_scanAsk ? chan::NUDGE_SCANNED : 0));
 }
 static bool cgDayTake(char* out, size_t n){   // the block the phone sent, taken once
   bool got = false;
@@ -737,6 +738,24 @@ static void bunkerRevokeRequest(int ci, const chan::Req& r){
   const bool ok = bpRevokeSlaveByPubkey(h);   // as /api/bunker/revoke: apps only, never a master
   pwAck(ci, r.ctr, ok ? chan::S_OK : chan::S_NO_MATCH);
   LOG_BOOT("[APP] the phone removes app %.12s: %s\n", h, ok ? "done" : "not paired");
+}
+// 11js (1 Jan 2027, #183): a nostrconnect:// code the KEY's camera read in the Bluetooth
+// life. The scan stops Bluetooth, so the owner's yes comes first and the rest waits for the
+// phone. g_scanOn: 0 nothing, 1 allowed and waiting for the phone's link, 2 the app is paired
+// and its answer is in the outbox, 3 the phone has the relays. Written by the main loop.
+static volatile uint8_t g_scanOn = 0; static int g_scanCi = -1; static uint32_t g_scanAt = 0;
+static uint8_t g_scanBody[chan::SCANNED_MAX]; static size_t g_scanLen = 0;
+static void scanWipe(){ lock(); g_scanOn = 0; g_scanAsk = false; g_scanCi = -1; g_scanLen = 0; memset(g_scanBody, 0, sizeof g_scanBody); unlock(); }
+static void scannedRequest(int ci, const chan::Req& r){
+  if(r.bodyLen != 0){ pwAck(ci, r.ctr, chan::S_BAD_REQUEST); return; }
+  uint8_t b[chan::SCANNED_MAX]; size_t bl = 1;
+  lock();
+  const uint8_t on = g_scanOn; const bool mine = on >= 2 && g_scanCi == ci && millis() - g_scanAt <= 300000UL;
+  if(mine){ bl = g_scanLen; memcpy(b, g_scanBody, bl); } else b[0] = on == 1 ? chan::FOLD_ASKING : chan::FOLD_NONE;
+  unlock();
+  const bool ok = answer(ci, chan::R_BUNKER_SCANNED, r.ctr, b, bl, true);
+  if(mine && ok){ lock(); if(g_scanOn == 2){ g_scanOn = 3; g_scanAsk = false; } unlock(); }
+  LOG_BOOT("[APP] BUNKER_SCANNED: %s%s\n", mine ? "the scanned app and its relays" : on == 1 ? "not ready yet" : "nothing", ok ? "" : " (NOT sent)");
 }
 // The main loop's side (newAppTick, below the namespace).
 struct MintAsk { char name[chan::MINT_NAME_MAX + 1]; bool accept, web; uint8_t client[32]; char secret[chan::ACCEPT_SECRET_MAX + 1]; };
@@ -1290,7 +1309,7 @@ static void onMsg(const uint8_t* m, size_t n){
      cmd != chan::C_LIST_STATE && cmd != chan::C_FIND && cmd != chan::C_LIST_ANSWER &&
      cmd != chan::C_DUP_COUNT && cmd != chan::C_DUP_TIDY && cmd != chan::C_DUP_GROUPS && cmd != chan::C_PW_ALSO && cmd != chan::C_PW_MERGE && cmd != chan::C_PW_PUT_BACK &&
      cmd != chan::C_FOLDER_OPEN && cmd != chan::C_FOLDER_RESULT &&
-     cmd != chan::C_BUNKER_MINT && cmd != chan::C_BUNKER_MINT_RESULT && cmd != chan::C_BUNKER_REVOKE && cmd != chan::C_BUNKER_ACCEPT){ g_key.sendErr(cmd, chan::S_BAD_REQUEST); unlock(); return; }
+     cmd != chan::C_BUNKER_MINT && cmd != chan::C_BUNKER_MINT_RESULT && cmd != chan::C_BUNKER_REVOKE && cmd != chan::C_BUNKER_ACCEPT && cmd != chan::C_BUNKER_SCANNED){ g_key.sendErr(cmd, chan::S_BAD_REQUEST); unlock(); return; }
   chan::Req r; const int ci = verify(m, n, &r);
   unlock();
   if(ci < 0){ LOG_BOOT("[APP] request 0x%02X refused (not paired, bad mac or replay)\n", cmd); return; }
@@ -1303,7 +1322,7 @@ static void onMsg(const uint8_t* m, size_t n){
   // the apps show as "backup is in VAULT mode".
   const bool vaultCmd = cmd == chan::C_VAULT_INFO || cmd == chan::C_VAULT_GET || cmd == chan::C_VAULT_DONE || cmd == chan::C_VAULT_PUT;
   const bool nostrCmd = cmd == chan::C_API || cmd == chan::C_NIP46 || cmd == chan::C_NIP46_POLL || cmd == chan::C_BUNKER_INFO || cmd == chan::C_NUDGE_SET || cmd == chan::C_CIPHER_DAY ||   // 11bt: CIPHER_DAY
-                        cmd == chan::C_BUNKER_MINT || cmd == chan::C_BUNKER_MINT_RESULT || cmd == chan::C_BUNKER_REVOKE || cmd == chan::C_BUNKER_ACCEPT;   // 11jg (#182)
+                        cmd == chan::C_BUNKER_MINT || cmd == chan::C_BUNKER_MINT_RESULT || cmd == chan::C_BUNKER_REVOKE || cmd == chan::C_BUNKER_ACCEPT || cmd == chan::C_BUNKER_SCANNED;   // 11jg (#182), 11js
   if(nostrCmd ? !g_nostrBtLife : (g_nostrBtLife && cmd != chan::C_TIME && cmd != chan::C_HEALTH && cmd != chan::C_ASSESS && cmd != chan::C_ASSESS_ONE)){ err(ci, r.ctr, chan::S_NOT_HERE); LOG_BOOT("[APP] request 0x%02X refused: not in this life\n", cmd); return; }
   if(cmd == chan::C_HEALTH){ healthRequest(ci, r); return; }   // 11s: both lives, the PIN of the life in
   if(cmd == chan::C_PW_SAVE){ pwSaveRequest(ci, r); return; }          // 11ax: VAULT mode only (the PASSKEY life)
@@ -1364,6 +1383,10 @@ static void onMsg(const uint8_t* m, size_t n){
     if(!wallet.unlocked){ err(ci, r.ctr, chan::S_LOCKED); return; }
     if(cmd == chan::C_BUNKER_MINT) mintRequest(ci, r); else if(cmd == chan::C_BUNKER_ACCEPT) acceptRequest(ci, r); else if(cmd == chan::C_BUNKER_MINT_RESULT) mintResultRequest(ci, r); else bunkerRevokeRequest(ci, r);
     return;
+  }
+  if(cmd == chan::C_BUNKER_SCANNED){   // 11js (#183)
+    if(!wallet.unlocked){ err(ci, r.ctr, chan::S_LOCKED); return; }
+    scannedRequest(ci, r); return;
   }
   if(cmd == chan::C_NIP46 || cmd == chan::C_NIP46_POLL || cmd == chan::C_BUNKER_INFO){
     if(!wallet.unlocked){ err(ci, r.ctr, chan::S_LOCKED); LOG_BOOT("[APP] request 0x%02X refused: the NOSTR PIN is not entered\n", cmd); return; }
@@ -1736,5 +1759,61 @@ void newAppTick(){
   else LOG_BOOT("[APP] new app \"%s\": %s\n", nm, ans < 0 ? "nobody answered in 60 s" : "declined on the KEY");
   drainButtonsAfterTransition();
   if(wallet.unlocked){ if(currentState == ST_BUNKER_STATUS) dispBunkerStatus(); else { nextState = ST_MENU; dispMenu(); } }
+}
+// 11js (#183): the code is on another screen, the KEY has no relay, the phone has. The owner's
+// ENTER first; then Bluetooth comes back and scannedAppTick goes on. The secret stays in
+// ncSession until it is used, 2 minutes at most.
+static uint32_t g_scanHeldAt = 0;
+static void scanDrop(){ mbedtls_platform_zeroize(ncSession.secret, sizeof ncSession.secret); ncSession.active = ncSession.allowed = false; g_scanHeldAt = 0; }
+void scannedApp(const char* uri){
+  cameraStop();   // Bluetooth starts again 2 s after the camera stops (loop)
+  ag::scanWipe(); scanDrop();
+  if(!parseNostrConnect(uri)){ scanDrop(); dispFailureFor("Cannot use this", "Make a new code"); return; }
+  if(!ag::mintRoom(ncSession.clientPubkey)){ scanDrop(); dispFailureFor("No room", "Remove an app first"); return; }
+  if(newAppAsk(ncSession.name) != 1 || !wallet.unlocked){ scanDrop(); return; }
+  ag::lock(); ag::g_scanOn = 1; ag::unlock();
+  g_scanHeldAt = millis(); if(!g_scanHeldAt) g_scanHeldAt = 1;
+  LOG_BOOT("[APP] scanned app \"%s\" allowed on the KEY: waiting for the phone\n", ncSession.name);
+  dispSuccessFor("Allowed", "Now open Favilla");
+}
+void scannedAppTick(){
+  const uint8_t on = ag::g_scanOn; if(!on) return;
+  static uint32_t asked = 0;
+  if(!wallet.unlocked){ ag::scanWipe(); scanDrop(); return; }
+  if(on == 3 && !g_scanHeldAt){ if(millis() - ag::g_scanAt > 300000UL) ag::scanWipe(); return; }   // told and shown: kept for a lost answer
+  if(pendingApproval || cameraRunning || g_vaultOverlay || g_rcApprove.active || fsec::g_sasState == fsec::SAS_WAITING ||
+     (currentState != ST_MENU && currentState != ST_BUNKER_STATUS)) return;
+  auto home = []{ drainButtonsAfterTransition(); if(!wallet.unlocked) return; if(currentState == ST_BUNKER_STATUS) dispBunkerStatus(); else { nextState = ST_MENU; dispMenu(); } };
+  if(on == 1){
+    if(millis() - g_scanHeldAt > 120000UL){ LOG_BOOT("[APP] scanned app: no phone in 2 minutes\n"); ag::scanWipe(); scanDrop(); dispFailureFor("No phone", "Open Favilla, scan again"); home(); return; }
+    time_t now; time(&now);
+    if(!ag::appLinkHere() || now < 1700000000L) return;   // the phone sets the clock when it connects
+    uint8_t client[32], bunker[32] = {0}, body[chan::SCANNED_MAX]; bool made = false; size_t n = 0;
+    const char* const rl[3] = { ncSession.relay1, ncSession.relay2, ncSession.relay3 };
+    dispEmberWorking("Allowing", "ALLOWING", ncSession.name);
+    { BgSpin _s(C_EB_BRASS); pwrHoldAtLeast(1500);
+      ag::lock(); ag::g_scanCi = ag::g_nudgeCi; ag::g_scanAsk = true; ag::unlock();   // before the answer is in the outbox, so its nudge has the bit
+      made = fromHex(ncSession.clientPubkey, client, 32) && chan::buildScanned(ncSession.name, client, bunker, rl, body, sizeof body) &&
+             bpAcceptApp(ncSession.clientPubkey, ncSession.name, ncSession.secret, bunker);
+      if(made) n = chan::buildScanned(ncSession.name, client, bunker, rl, body, sizeof body); }
+    mbedtls_platform_zeroize(ncSession.secret, sizeof ncSession.secret);
+    if(!made || !n){ ag::scanWipe(); scanDrop(); dispFailureFor("Not allowed", "Make a new code"); home(); return; }
+    ag::lock(); memcpy(ag::g_scanBody, body, n); ag::g_scanLen = n; ag::g_scanAt = millis(); ag::g_scanOn = 2; ag::unlock();
+    g_scanHeldAt = millis() | 1; asked = millis(); ag::nudgeNow(); home(); return;
+  }
+  bool ok = on == 3;
+  if(on == 2){
+    if(millis() - asked > 3000UL){ asked = millis(); ag::nudgeNow(); }
+    if(millis() - g_scanHeldAt < 20000UL) return;
+    // The phone's app does not know this command. It publishes on the KEY's relays all the
+    // same, which is enough when the code named one of them and the answer was collected.
+    ok = ag::appLinkHere() && !btbWaiting() && (ncRelayOurs(ncSession.relay1) || ncRelayOurs(ncSession.relay2) || ncRelayOurs(ncSession.relay3));
+    LOG_BOOT("[APP] scanned app: the phone never asked for its relays%s\n", ok ? ", but they are the KEY's too" : ": pairing undone");
+    if(!ok) bpRevokeSlaveByPubkey(ncSession.clientPubkey);
+    ag::scanWipe();
+  }
+  char nm[sizeof ncSession.name]; strlcpy(nm, ncSession.name, sizeof nm); scanDrop();
+  if(ok) dispSuccessFor("Connected", nm); else dispFailureFor("Not finished", "Update Favilla, scan again");
+  home();
 }
 int bunkerMintAsk(const char* label, char secret[33]){ return ag::mintPage(label, secret); }

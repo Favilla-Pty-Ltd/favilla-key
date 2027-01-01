@@ -63,12 +63,13 @@ bool parseNostrConnect(const char* uri){
     int eq=param.indexOf('='); if(eq<0) continue;
     String key=param.substring(0,eq);
     String val=urlDecode(param.substring(eq+1));
-    if(key=="secret") val.toCharArray(ncSession.secret,sizeof(ncSession.secret));
+    if(key=="secret"){ if(val.length() >= sizeof(ncSession.secret)) return false; val.toCharArray(ncSession.secret,sizeof(ncSession.secret)); }   // 11js: 64 fit; a longer one cut short would never match
     else if(key=="name"){   // 11jh: cleaned as BUNKER_MINT's name is
       uint8_t b[1 + chan::MINT_NAME_MAX]; const size_t l = val.length() > chan::MINT_NAME_MAX ? chan::MINT_NAME_MAX : val.length();
       b[0] = (uint8_t)l; memcpy(b + 1, val.c_str(), l); chan::parseMintName(b, 1 + l, ncSession.name);
     }
     else if(key=="relay"){
+      if(val.length() >= sizeof(ncSession.relay1)) continue;   // 11js: cut short it would be another address
       if(relayCount==0) val.toCharArray(ncSession.relay1,sizeof(ncSession.relay1));
       else if(relayCount==1) val.toCharArray(ncSession.relay2,sizeof(ncSession.relay2));
       else if(relayCount==2) val.toCharArray(ncSession.relay3,sizeof(ncSession.relay3));
