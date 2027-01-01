@@ -20,4 +20,9 @@ int main() {
   T(camSharp(Pic(320 * 240, 128).data(), 320, 240) == 0, "a blank wall is nothing");
   for (int want : { 0, 130, 375, 642, 990 }) { int n = 0; uint32_t best = 0; const int at = camFindFocus([&](int f) -> long { n++; return camSharp(blurred(std::abs(f - want) / 15, 100, 0).data(), 320, 240); }, &best); T(at >= 0 && std::abs(at - want) <= 15 && n <= 30 && best, "the search finds it"); }
   T(camFindFocus([](int) -> long { return 0; }) == -1 && camFindFocus([](int f) -> long { return f > 200 ? -1 : 5; }) == -1, "nothing in view, or stopped");
+  Pic bars(320 * 240); for (int i = 0; i < 320 * 240; i++) bars[i] = (uint8_t)(i % 320 / 40 * 30 + 10);
+  uint32_t bits[8]; T(camBarsBad(bars.data(), 320, 240, bits) == 0, "clean bars");
+  Pic one = bars; uint32_t rnd = 1; for (auto& v : one) { rnd = rnd * 1664525 + 1013904223; if (rnd >> 30 == 0) v ^= 0x40; }
+  T(camBarsBad(one.data(), 320, 240, bits) > 200 && bits[6] > 10000 && bits[6] > bits[5] * 20 && bits[6] > bits[7] * 20, "one bad data line is named");
+  T(camBarsBad(Pic(320 * 240, 16).data(), 320, 240, bits) == 1000, "no bars is not clean");
   puts("camera: all ok"); }

@@ -108,7 +108,7 @@ static void runPasskeysNostr();  // 2 Nov 2026 (2b): the same entry in the NOSTR
 #include "icon_data.h"
 #include "esp_app_desc.h"
 #ifndef FAVILLA_BENCH_DROP
-#define FAVILLA_BENCH_DROP "11jo"   // the bench drop name, printed at boot ([BUILD] line)
+#define FAVILLA_BENCH_DROP "11jp"   // the bench drop name, printed at boot ([BUILD] line)
 const char g_fwDrop[] = FAVILLA_BENCH_DROP;   // 8y: for ble_kbd.h (included earlier)
 #endif
 #include "usb_cable.h"   // 11is (issue #154)
@@ -287,6 +287,6 @@ void wifiAdaptiveLinkTick();    // periodic RSSI-driven TX/PS adjustment
 #include "ceremony.inc"
 #include "bitcoin_menu.inc"
 #include "seed_card_test.h"   // 18 Dec 2026: Settings > Device > Advanced > Seed card test (bench env only); needs msPickFrom from bitcoin_menu.inc
-#include "camera_test.h"      // 1 Jan 2027: Settings > Device > Camera test (bench env only); needs seed_card_test.h
+#include "camera_test.h"      // 1 Jan 2027: Settings > Device > Advanced > Camera test (NOSTR mode) (bench env only); needs seed_card_test.h
 #include "ember_bench.inc"   // 28 Oct 2026: Emberwill bench commands (FAVILLA_BENCH_PROBES only)
 #include "ember_mvp.inc"     // 28 Oct 2026: Emberwill owner/heir loop (FAVILLA_BENCH_PROBES only for now)

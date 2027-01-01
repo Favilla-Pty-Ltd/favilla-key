@@ -85,7 +85,9 @@ static void camUnparkPins(){
 // low with the RAIL STILL ON, so the OV2640 stops driving PCLK/DVP cleanly
 // (OV app note §3.2.4 order: PWDN first, THEN stop the clock) before any
 // parking or power removal.
+#include "cam5640.h"   // 1 Jan 2027: the OV5640, a test
 static void camSensorQuiesce(){
+  if(camIs5640(esp_camera_sensor_get())) cam_stop();   // its VSYNC pin is let go in power-down: nothing may listen to it then
   I2C_LOCK();
   uint8_t out = (uint8_t)((0xFF & ~TCA_P0_CAM_RES) | TCA_P1_CAM_PWRDN); // RES=0,PWDN=1,EN=1
   tca9554Write(TCA9554_REG_OUTPUT, out);
@@ -150,7 +152,6 @@ static bool g_qrExposureDither = false;
 static int g_qrMissStreak = 0, g_qrAecIdx = 0;
 static const int g_qrAecTab[4] = { 40, 28, 56, 80 };
 
-#include "cam5640.h"   // 1 Jan 2027: the OV5640, a test
 static void camApplySensorTuning(sensor_t* s){
   if(camIs5640(s)){ cam5640Tune(s); return; }   // nothing below is meant for it
   if(!(s && s->set_brightness && s->set_contrast && s->set_saturation)){
@@ -226,7 +227,7 @@ static bool camWarmup(){
       bool full=(wf->len==want);
       esp_camera_fb_return(wf);
       if(full){ LOG_CAM("[CAM] warmup OK after %d frame(s)\n",i+1); return true; }
-    }
+    } else if(camIs5640(esp_camera_sensor_get())) break;   // a picture that never comes waits 4 s: once is enough
     vTaskDelay(pdMS_TO_TICKS(30));      // let AEC/AGC + reg set settle
   }
   LOG_CAM("[CAM] warmup: no full frame in 20 tries (continuing)\n");
@@ -241,6 +242,7 @@ static bool cameraResumeHW(){
   LOG_CAM("[CAM] resume: unpark + rail up + sensor re-init (internalLargest=%d — irrelevant, no alloc)\n",
     heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
   camBusRefresh();
+  if(camIs5640(esp_camera_sensor_get())) cam_stop();   // until its registers are in (cam5640Ready below)
   camUnparkPins();   // XCLK must be free-running BEFORE PWDN release (datasheet:
                      // XVCLK present + >1ms after power stable). The ~15ms of
                      // clock into the still-dead rail during powerUp's settle is
@@ -290,6 +292,10 @@ static bool cameraResumeHW(){
   if(s->set_pixformat) s->set_pixformat(s, PIXFORMAT_GRAYSCALE);
   if(s->set_framesize) s->set_framesize(s, g_camFrameSize);
   camApplySensorTuning(s);
+  if(camIs5640(s)){
+    if(!cam5640Ready(s)){ camSensorQuiesce(); camParkPins(); cameraPowerDown(); return false; }   // camSuspended stays true: the next try starts clean
+    cam_start();
+  }
   camSuspended = false;
   camWarmup();
   return true;

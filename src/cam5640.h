@@ -15,7 +15,13 @@
 
 #define CAM5640_FOCUS_MAX 1000
 
-struct Cam5640Set { int16_t focus = 300; int8_t light = -1; uint8_t turn = 3; };   // turn: bit 0 mirror, bit 1 upside down
+// The signal settings, one number: bit 0 = the sensor's clock generator kept inside its own range (the driver runs its
+// VCO at 160 MHz; the data sheet's range starts at 500), bit 1 = gentle output drive (the driver sets the strongest),
+// bit 2 = pixel clock at half speed, bit 3 = pixel clock the other way up. The first guess is 3; the check on the
+// Camera test page (ctSignal) tries all sixteen on the sensor's own test bars and keeps the cleanest.
+#define CAM5640_SIGS 16
+#define CAM5640_SIG_FIRST 3
+struct Cam5640Set { int16_t focus = 300; int8_t light = -1; uint8_t turn = 3; uint8_t sig = CAM5640_SIG_FIRST; bool sigSeen = false; };   // turn: bit 0 mirror, bit 1 upside down
 
 static inline uint8_t cam5640Reg3603(int f) { f = f < 0 ? 0 : f > CAM5640_FOCUS_MAX ? CAM5640_FOCUS_MAX : f; return (uint8_t)(f >> 4 & 0x3F); }
 static inline uint8_t cam5640Reg3602(int f) { f = f < 0 ? 0 : f > CAM5640_FOCUS_MAX ? CAM5640_FOCUS_MAX : f; return (uint8_t)((f & 15) << 4 | 0x0A); }   // 0x0A: in large steps, then small ones
@@ -32,6 +38,20 @@ static uint32_t camSharp(const uint8_t* p, int w, int h) {
   if (!n) return 0;
   const uint64_t var = (sq - sum * sum / n) / n;
   return var < 30 ? 0 : (uint32_t)(step * 1000 / n / var);
+}
+
+// The test bars have every line the same. How many pixels in a thousand differ from the line above by more than the
+// picture processing could (12 levels), and which data lines do it. 1000 when there are no bars in the picture.
+static uint32_t camBarsBad(const uint8_t* p, int w, int h, uint32_t bits[8]) {
+  uint32_t bad = 0, n = 0; int lo = 255, hi = 0;
+  for (int i = 0; i < 8; i++) bits[i] = 0;
+  for (int y = 1; y < h; y++) for (int x = 0; x < w; x++) {
+    const int v = p[y * w + x], u = p[(y - 1) * w + x]; n++;
+    if (v < lo) lo = v;
+    if (v > hi) hi = v;
+    if (v - u > 12 || u - v > 12) { bad++; for (int i = 0; i < 8; i++) bits[i] += (v ^ u) >> i & 1; }
+  }
+  return hi - lo < 48 ? 1000 : (uint32_t)((uint64_t)bad * 1000 / n);
 }
 
 // Find the sharpest lens position: every 50, then every 10 around the best. measure(pos) moves the lens, waits and
@@ -56,12 +76,22 @@ static void cam5640Focus(sensor_t* s, int f) {
   s->set_reg(s, 0x3603, 0xFF, cam5640Reg3603(f));
   s->set_reg(s, 0x3602, 0xFF, cam5640Reg3602(f));
 }
-static void cam5640Save() { Preferences p; if (p.begin("cam5640", false)) { p.putShort("focus", g_cam56.focus); p.putChar("light", g_cam56.light); p.putUChar("turn", g_cam56.turn); p.end(); } }
+static void cam5640Signal(sensor_t* s, uint8_t sig) {   // the same 64 MHz inside and 8 MHz out (4 with bit 2) whichever way it is made
+  if (!camIs5640(s) || !s->set_reg) return;
+  s->set_reg(s, 0x3035, 0xFF, sig & 1 ? 0x41 : 0x11);   // VCO 20 / 2 x 64 = 640 MHz, / 4    or   20 x 8 = 160 MHz, / 1
+  s->set_reg(s, 0x3036, 0xFF, sig & 1 ? 64 : 8);
+  s->set_reg(s, 0x3037, 0xFF, sig & 1 ? 0x02 : 0x01);
+  s->set_reg(s, 0x302C, 0xFF, sig & 2 ? 0x03 : 0xC3);
+  s->set_reg(s, 0x3824, 0xFF, sig & 4 ? 8 : 4);
+  s->set_reg(s, 0x4740, 0xFF, sig & 8 ? 0x01 : 0x21);
+}
+static void cam5640Save() { Preferences p; if (p.begin("cam5640", false)) { p.putShort("focus", g_cam56.focus); p.putChar("light", g_cam56.light); p.putUChar("turn", g_cam56.turn); if (g_cam56.sigSeen) p.putUChar("sig", g_cam56.sig); p.end(); } }
 static void cam5640Load() {
   if (g_cam56Read) return;
   g_cam56Read = true;
   Preferences p; if (!p.begin("cam5640", true)) return;
-  const int f = p.getShort("focus", g_cam56.focus), l = p.getChar("light", g_cam56.light), t = p.getUChar("turn", g_cam56.turn); p.end();
+  const int f = p.getShort("focus", g_cam56.focus), l = p.getChar("light", g_cam56.light), t = p.getUChar("turn", g_cam56.turn), g = p.getUChar("sig", 255); p.end();
+  if (g < CAM5640_SIGS) { g_cam56.sig = (uint8_t)g; g_cam56.sigSeen = true; }
   if (f >= 0 && f <= CAM5640_FOCUS_MAX) g_cam56.focus = (int16_t)f;
   if (l >= -4 && l <= 4) g_cam56.light = (int8_t)l;
   g_cam56.turn = t & 3;
@@ -69,6 +99,7 @@ static void cam5640Load() {
 // In place of the OV2640's numbers, at every start and resume.
 static void cam5640Tune(sensor_t* s) {
   cam5640Load();
+  cam5640Signal(s, g_cam56.sig);
   delay(50);
   if (s->set_brightness)    s->set_brightness(s, 0);
   if (s->set_contrast)      s->set_contrast(s, 2);
@@ -82,5 +113,37 @@ static void cam5640Tune(sensor_t* s) {
   cam5640Focus(s, g_cam56.focus);
   LOG_CAM("[CAM] OV5640: own exposure, light %+d, turn %u, focus %d (coil regs %02X %02X)\n", g_cam56.light, g_cam56.turn, g_cam56.focus,
           s->get_reg ? s->get_reg(s, 0x3603, 0xFF) & 0xFF : 0, s->get_reg ? s->get_reg(s, 0x3602, 0xFF) & 0xFF : 0);
+}
+
+// The driver's own start and stop of the picture capture. First bench (1 Jan 2027): the sensor was found and took its
+// settings, then the log filled with empty pictures from the moment its power came back, and the restart never
+// finished (on a later try it did). Likely cause: capture was already listening while the sensor restarted, its VSYNC pin was not driven yet,
+// and the driver's task took every turn. So capture is stopped before the sensor loses power or is restarted, and
+// started again only once cam5640Ready has seen real signals.
+extern "C" { void cam_stop(void); void cam_start(void); }
+
+// Looks at the camera's pins for up to half a second with capture stopped, and says what is there. True when frames
+// and lines are coming at a believable rate.
+static bool cam5640Ready(sensor_t* s) {
+  uint32_t vs = 0, hr = 0, pc = 0, d = 0, n = 0; int lv = gpio_get_level((gpio_num_t)CAM_PIN_VSYNC), lh = gpio_get_level((gpio_num_t)CAM_PIN_HREF), lp = 0; uint32_t d0 = 0;
+  const gpio_num_t dp[] = { (gpio_num_t)CAM_PIN_D0, (gpio_num_t)CAM_PIN_D1, (gpio_num_t)CAM_PIN_D2, (gpio_num_t)CAM_PIN_D3, (gpio_num_t)CAM_PIN_D4, (gpio_num_t)CAM_PIN_D5, (gpio_num_t)CAM_PIN_D6, (gpio_num_t)CAM_PIN_D7 };
+  const uint32_t t0 = millis();
+  while (millis() - t0 < 500) {
+    for (int i = 0; i < 200; i++) {
+      const int v = gpio_get_level((gpio_num_t)CAM_PIN_VSYNC), h = gpio_get_level((gpio_num_t)CAM_PIN_HREF), p = gpio_get_level((gpio_num_t)CAM_PIN_PCLK);
+      vs += v && !lv; hr += h && !lh; pc += p != lp; lv = v; lh = h; lp = p; n++;
+    }
+    uint32_t now = 0; for (int i = 0; i < 8; i++) now |= (uint32_t)gpio_get_level(dp[i]) << i;
+    d |= now ^ d0; d0 = now;
+  }
+  esp_task_wdt_reset();
+  const bool ok = vs >= 1 && vs <= 200 && hr > 0;   // loose on purpose: it only keeps out a dead or a wild VSYNC
+  LOG_BOOT("[CAM] OV5640 pins in 0.5 s: VSYNC %lu, HREF %lu, PCLK changes seen %lu of %lu looks, data lines moving %02X: %s\n",
+           (unsigned long)vs, (unsigned long)hr, (unsigned long)pc, (unsigned long)n, (unsigned)(d & 0xFF), ok ? "looks like a picture" : "NOT a picture, capture not started");
+  static const uint16_t regs[] = { 0x300A, 0x300B, 0x3008, 0x3017, 0x3018, 0x3034, 0x3035, 0x3036, 0x3037, 0x3108, 0x3824, 0x460C, 0x4300, 0x501F, 0x4740, 0x3808, 0x3809, 0x380A, 0x380B, 0x380C, 0x380D, 0x380E, 0x380F, 0x3820, 0x3821, 0x503D };
+  char line[sizeof regs / 2 * 8 + 1]; size_t at = 0;
+  for (uint16_t r : regs) at += snprintf(line + at, sizeof line - at, " %04X=%02X", r, s->get_reg(s, r, 0xFF) & 0xFF);
+  LOG_BOOT("[CAM] OV5640 registers:%s\n", line);
+  return ok;
 }
 #endif
