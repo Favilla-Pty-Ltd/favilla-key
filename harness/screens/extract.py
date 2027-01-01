@@ -14,7 +14,8 @@ WANT = [("key/battery_dim.inc", ["blend565"]),
         ("bitcoin_menu.inc", ["btcMsCount", "btcDoorDraw", "psbtDrawAddrWrapped"])]
 # VAULT mode's menus and the pairing questions (test_vault.h has what is around them).
 VAULT = [("passkey_life.inc", ["pkPage", "pkAsk", "pkIconRows", "btYesNo", "btAppPaired", "btPhonesLine", "btPairFlag", "btPairFlagSet", "btPairFromMenu",
-                               "btPairAfterRestart", "btPairAtNostrUnlock", "btModeNow", "runPhonesPage", "pkRegulatory", "pkDeviceMenu", "pkSettings", "pkMenu"])]
+                               "btPairAfterRestart", "btPairAtNostrUnlock", "btModeNow", "runPhonesPage", "pkRegulatory", "pkDeviceMenu", "pkSettings", "pkMenu", "totpYesNo", "totpDraw", "totpDelete", "totpNoCode"]),
+         ("key/brand.inc", ["uiCornerTop"])]
 # The page of the "no touch, no signature" rule (test_press.h has the pretend signer around it).
 PRESS = [("key/press.inc", ["pressAsk"]), ("key/approval.inc", ["newAppAsk"])]
 # First setup's two questions and the start of the genuine check (test_setup.h has what is around them).

@@ -2870,7 +2870,49 @@ static int totpPickAccount(const char* issuer, const char* acct, int* pwSlot, ch
       delay(10); }
   }
 }
-// A code for one entry, on the KEY's screen. ENTER for a new one, DOWN to delete, UP to link it to an account.
+// The code's page. 11kb (1 Jan 2027, the owner: "there is no way to delete a 2FA code"): there was, on DOWN, in a line of
+// small text wider than the screen. LINK and DELETE are now the words over their own buttons, as on a login.
+static void totpDraw(const char* site, const char* acct, const char* c, int left, int opens, bool linked, bool fresh, bool enter){
+  fEnd(); spr.fillSprite(C_BG);
+  if(fresh) uiTrackLabel("SAVED", 120, 14, C_EB_BRASS); else uiCornerTop(linked ? "UNLINK" : "LINK", "DELETE");
+  fEndHard(); spr.loadFont(FONT_Archivo_Regular_13); spr.setTextColor(C_EB_GREY);
+  { char l[96]; snprintf(l, sizeof l, "%s", site); pkFitText(l, sizeof l, 216, false); spr.drawString(l, 120 - spr.textWidth(l) / 2, 54); }
+  if(acct[0]){ char l[96]; snprintf(l, sizeof l, "%s", acct); pkFitText(l, sizeof l, 216, false); spr.drawString(l, 120 - spr.textWidth(l) / 2, 72); }
+  fEndHard(); spr.loadFont(FONT_Archivo_Bold_28_full); spr.setTextColor(C_EB_INK);
+  spr.drawString(c, 120 - spr.textWidth(c) / 2, 104); fEndHard();
+  // 11ae: the countdown says it all; the opens budget only when it is nearly spent.
+  { char l[40]; if(opens >= 0 && opens <= 3) snprintf(l, sizeof l, "%d S LEFT, %d OPENS LEFT", left, opens); else snprintf(l, sizeof l, "%d S LEFT", left);
+    uiTrackLabel(l, 120, 146, C_EB_GREY); }
+  if(fresh){ fEndHard(); spr.loadFont(FONT_Archivo_Regular_13); spr.setTextColor(C_EB_GREY);
+    const char* l = "Type this on the site to finish"; spr.drawString(l, 120 - spr.textWidth(l) / 2, 168); }
+  fEndHard();
+  if(enter) uiTrackLabel("ENTER FOR A NEW CODE", 120, 196, C_EB_BRASS);   // only once the automatic refreshes end
+  uiTrackLabel("BACK TO LEAVE", 120, 216, C_EB_GREY);
+  dispPush();
+}
+// Asks, then deletes the code. True when the page is done with (deleted, or it could not be); false = kept.
+static bool totpDelete(const favilla::RkTotp& t, uint32_t& lp){
+  pkAsk("CODES", "Delete this code?", "The site still asks for codes:", "turn them off there first.", "KEEP", "DELETE");
+  if(!totpYesNo(lp)) return false;
+  int de; { g0_window_batch_begin(); de = favilla::rk_delete(t.slot); g0_window_batch_end(); }
+  LOG_BOOT("[OTP] code in slot %d deleted on the KEY: %s\n", t.slot, de == 0 ? "ok" : favilla::rk_err_name(de));
+  pkPageMsg("CODES", de == 0 ? "Deleted from this KEY." : "Could not delete it.", de == 0 ? "Keep the site's backup codes until two-step is moved." : favilla::rk_err_name(de));
+  pwWaitBack(lp); return true;
+}
+// 11kb: a code that cannot be shown can still be deleted: the same message, with DELETE in DOWN's corner.
+static void totpNoCode(const favilla::RkTotp& t, const char* head, const char* body, uint32_t& lp){
+  for(;;){
+    pkPageMsg("", head, body); uiCornerTop(nullptr, "DELETE"); dispPush();
+    clearButtonPending();
+    for(;;){ pumpInputs(); btn3.poll(); btn4.poll(); pkSerialTick(); pkTripwire();
+      if(tickSleepGesture() || pkMenuLeave(lp) || btn2.isPressed() || btn4.isPressed()) return;
+      if(btn1.isPressed()) break;
+      delay(10); }
+    if(totpDelete(t, lp)) return;
+    lp = millis();
+  }
+}
+// A code for one entry, on the KEY's screen. ENTER for a new one, DOWN deletes it, UP links it to an account.
 // 11y (11 Nov 2026, Josh: "make it auto change the code every 30 secs"): when the
 // countdown ends the next code is fetched by itself, up to TOTP_AUTO times in a row
 // (each code is one of the sitting's record opens), then ENTER again.
@@ -2879,7 +2921,7 @@ static constexpr int TOTP_AUTO = 3;
 // fresh = the code was saved a moment ago (totpAdd). The site is waiting for it, so
 // the page says so, and UP and DOWN (link, delete) do nothing here.
 static void totpShow(const favilla::RkTotp& t, uint32_t& lp, bool fresh){
-  if(!totpTimeKnown()){ if(fresh) pkPageMsg("ADD A CODE", "Saved.", "Not shown yet: open the Favilla app on your iPhone so the KEY gets the time."); else pkPageMsg("CODES", "The KEY does not know the time.", "Open the Favilla app on your paired iPhone: the KEY takes the time when it connects."); pwWaitBack(lp); return; }
+  if(!totpTimeKnown()){ if(fresh) pkPageMsg("ADD A CODE", "Saved.", "Not shown yet: open the Favilla app on your iPhone so the KEY gets the time."); else { totpNoCode(t, "The KEY does not know the time.", "Open the Favilla app on your paired phone: the KEY takes the time when it connects.", lp); return; } pwWaitBack(lp); return; }
   int autoLeft = g0_press_present() ? 0 : TOTP_AUTO;   // U375: every code is a press, so none comes by itself
   for(;;){
     pkPage("CODES", "Working", "Computing the code", "in the signer chip.", nullptr);
@@ -2887,7 +2929,8 @@ static void totpShow(const favilla::RkTotp& t, uint32_t& lp, bool fresh){
     uint32_t code = 0; uint8_t dg = 0, per = 30;
     const int r = rkWithPin([&]()->int{ return favilla::rk_totp_code(t.slot, now, &code, &dg, &per); }, nullptr);   // 25 Nov 2026: the PIN if the limit stopped it
     LOG_BOOT("[OTP] code on the KEY for slot %d: %s | record opens left this sitting: %d\n", t.slot, r == 0 ? "ok" : favilla::rk_err_name(r), favilla::rk_open_left());
-    if(r){ pkPageMsg(fresh ? "ADD A CODE" : "CODES", fresh ? "Saved, not shown." : "No code.", otpErr(r)); pwWaitBack(lp); return; }
+    if(r && !fresh){ totpNoCode(t, "No code.", otpErr(r), lp); return; }
+    if(r){ pkPageMsg("ADD A CODE", "Saved, not shown.", otpErr(r)); pwWaitBack(lp); return; }
     char c[16]; totpFormat(code, dg, c, sizeof c); code = 0;
     const uint32_t period = per ? per : 30;   // the record's own period, from the G0
     int shown = -1; bool again = false, del = false, link = false;
@@ -2906,25 +2949,7 @@ static void totpShow(const favilla::RkTotp& t, uint32_t& lp, bool fresh){
       const int left = (int)(period - ((uint64_t)time(nullptr) % period));
       if(left != shown){
         shown = left; lastActivity = millis();
-        fEnd(); spr.fillSprite(C_BG);
-        uiTrackLabel(fresh ? "SAVED" : "CODE", 120, 14, C_EB_BRASS);
-        fEndHard(); spr.loadFont(FONT_Archivo_Regular_13); spr.setTextColor(C_EB_GREY);
-        { char l[96]; snprintf(l, sizeof l, "%s", t.site); pkFitText(l, sizeof l, 216, false); spr.drawString(l, 120 - spr.textWidth(l) / 2, 40); }
-        if(t.acct[0]){ char l[96]; snprintf(l, sizeof l, "%s", t.acct); pkFitText(l, sizeof l, 216, false); spr.drawString(l, 120 - spr.textWidth(l) / 2, 58); }
-        fEndHard(); spr.loadFont(FONT_Archivo_Bold_28_full); spr.setTextColor(C_EB_INK);
-        spr.drawString(c, 120 - spr.textWidth(c) / 2, 96); fEndHard();
-        // 11ae (11 Nov 2026, Josh): the countdown says it all, so no "comes by
-        // itself" line (it overflowed the width anyway); the opens budget only
-        // when it is nearly spent; ENTER only once the automatic refreshes end.
-        { char l[40]; const int ol = favilla::rk_open_left();
-          if(ol >= 0 && ol <= 3) snprintf(l, sizeof l, "%d S LEFT, %d OPENS LEFT", left, ol); else snprintf(l, sizeof l, "%d S LEFT", left);
-          uiTrackLabel(l, 120, 140, C_EB_GREY); }
-        fEndHard(); spr.loadFont(FONT_Archivo_Regular_13); spr.setTextColor(C_EB_GREY);
-        { const char* l = fresh ? "Type this on the site to finish" : linkedPw >= 0 ? "UP to unlink, DOWN to delete" : "UP to link an account, DOWN to delete"; spr.drawString(l, 120 - spr.textWidth(l) / 2, 162); }
-        fEndHard();
-        if(autoLeft <= 0) uiTrackLabel("ENTER FOR A NEW CODE", 120, 196, C_EB_BRASS);
-        uiTrackLabel("BACK TO LEAVE", 120, 216, C_EB_GREY);
-        dispPush();
+        totpDraw(t.site, t.acct, c, left, favilla::rk_open_left(), linkedPw >= 0, fresh, autoLeft <= 0);
       }
       delay(20);
     }
@@ -2945,11 +2970,8 @@ static void totpShow(const favilla::RkTotp& t, uint32_t& lp, bool fresh){
       return;
     }
     if(del){
-      pkAsk("CODES", "Delete it?", "The site still asks for codes:", "turn them off there first.", "KEEP", "DELETE");
-      if(!totpYesNo(lp)) continue;
-      const int de = favilla::rk_delete(t.slot);
-      pkPageMsg("CODES", de == 0 ? "Deleted from this KEY." : "Could not delete it.", de == 0 ? "Keep the site's backup codes until two-step is moved." : favilla::rk_err_name(de));
-      pwWaitBack(lp); return;
+      if(totpDelete(t, lp)) return;
+      continue;
     }
   }
 }

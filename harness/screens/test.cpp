@@ -63,6 +63,14 @@ template <class F> static void run(const char* keys, F f, const char* code = nul
 // The gap between the words and the scroll bar (x 235 to 237), rows only.
 static bool barClear(){ for (int y = 46; y < 186; y++) if (spr.px[y][233] != C_BG) return false; return true; }
 
+static void testCodePage(){
+  totpDraw("github.com", "me@example.com", "482 913", 21, 12, false, false, false); CHECK(has("LINK") && has("DELETE") && has("482 913"), "a code: LINK and DELETE over their buttons"); save("code");
+  totpDraw("github.com", "me@example.com", "482 913", 4, 2, true, false, true); CHECK(has("UNLINK") && has("DELETE"), "a linked one: UNLINK"); save("code-linked");
+  totpDraw("github.com", "me@example.com", "482 913", 21, 12, false, true, false); CHECK(!has("DELETE") && has("SAVED"), "just saved: no DELETE beside the code the site waits for"); save("code-saved");
+  favilla::RkTotp t = {}; t.slot = 7; strcpy(t.site, "github.com"); uint32_t lp = 0; auto no = [&]{ totpNoCode(t, "The KEY does not know the time.", "", lp); };
+  favilla::v_gone.clear(); run("B", no); CHECK(favilla::v_gone.empty(), "a code that cannot be shown: BACK leaves"); run("D", no); CHECK(has("Delete this code?"), "DOWN asks"); save("code-delete"); run("DBB", no); CHECK(favilla::v_gone.empty(), "KEEP keeps it");
+  run("DE", no); CHECK(favilla::v_gone.size() == 1 && favilla::v_gone[0] == 7 && g_said == "Deleted from this KEY.", "DELETE deletes that one"); favilla::v_delRc = 3; run("DE", no); CHECK(g_said == "Could not delete it.", "and says so when it could not"); favilla::v_delRc = 0;
+}
 #include "test_old.h"
 #include "test_pass.h"
 void runPassphraseApp(){ g_opened = "passphrase"; }
@@ -260,6 +268,7 @@ int main(int argc, char** argv){
     r_arm = false; yes = true; run("", ask); CHECK(!yes, "a signer that will not take the list: no"); r_arm = true;
     r_otherTask = true; yes = true; run("", ask); CHECK(!yes, "only the screen's own task may ask"); r_otherTask = false;
     n = 0; yes = true; run("", ask); CHECK(!yes, "nothing to approve is a no"); }
+  puts("A one-time code: its page and deleting it"); testCodePage();
   puts("An old password kept by CHANGE PASSWORD"); oldc::test();
   puts("NEW APP: the phone asks to let one more of its apps sign (#182)");
   { const char* nm = ""; int got = 9; auto ask = [&](){ got = newAppAsk(nm, false); };

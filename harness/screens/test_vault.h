@@ -36,4 +36,9 @@ static void runPasskeysPage(){ g_opened += "passkeys;"; } static void runPasswor
 static void runUsernamesPage(uint32_t&){ g_opened += "usernames;"; } static void runOpenLimitPage(uint32_t&){ g_opened += "limit;"; } static void runBrowsersPage(uint32_t&){ g_opened += "browsers;"; }
 static void runFlashModePage(){ g_opened += "flash;"; } static void runReadoutLockPage(uint32_t&){ g_opened += "readout;"; } static void runSignerUpdatePage(uint32_t&){ g_opened += "signer;"; }
 static void regDraw();   // key/menus.inc, copied into nostr.h
+// a one-time code's page
+namespace favilla { struct RkTotp { int slot; char site[60]; char acct[65]; bool known; }; static std::vector<int> v_gone; static int v_delRc = 0; static int rk_delete(int s){ if (!v_delRc) v_gone.push_back(s); return v_delRc; } static const char* rk_err_name(int){ return "busy"; } }
+static void g0_window_batch_begin(){} static void g0_window_batch_end(){}
+static void uiCornerTop(const char*, const char*); static bool totpYesNo(uint32_t&);
+static void pkFitText(char* s, size_t, int w, bool){ while (spr.textWidth(s) > w && *s) s[strlen(s) - 1] = 0; }
 #include "vault.h"
