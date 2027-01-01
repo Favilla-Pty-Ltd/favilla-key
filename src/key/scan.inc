@@ -377,23 +377,17 @@ bool qrScanOnce(){
   if(!s_qdata) s_qdata = (struct quirc_data*)psBootCalloc(sizeof(struct quirc_data));
   if(!s_qcode || !s_qdata) count = 0;
   struct quirc_code& code = *s_qcode; struct quirc_data& data = *s_qdata;
-  // 1 Jan 2027: a code that was found and does not read is read again with its grid laid anew (qr_dense.inc), and if that
-  // fails too, or only two corners were seen, the same picture is looked at once more at twice the size. Coracle's sign-in
-  // code (69 by 69) was read in 1 picture of 60 on the host and about 15 s on the bench; now in about 44 of 60. Not in
-  // the middle of a code in parts that is coming in: its next part is worth more than this one again.
-  static struct quirc* s_big = nullptr; static uint8_t partMiss = 0;
+  // 1 Jan 2027: a code that was found and does not read is read once more with its grid laid anew (qr_dense.inc): in this
+  // picture, or for a dense one in the same picture at twice the size. Coracle's sign-in code (69 by 69) was read in 3
+  // pictures of 60 on the host and about 15 s on the bench; now in about 50 of 60. 11kh: one extra look a picture, the
+  // one that suits the code (quirc_plan), and none on some when it keeps failing, so the viewfinder keeps moving. Not
+  // twice the size in the middle of a code in parts that is coming in: its next part is worth more than this one again.
+  static struct quirc* s_big = nullptr; static uint8_t partMiss = 0, viewMiss = 0;
   const bool parts = g_airgapUrTotal > 0;
-  for(int round=0; round<2 && !qrFound; round++){
-  if(round){
-    if(!s_qcode || !s_qdata || (!count && quirc_corners_seen(qr) < 2)) break;
-    if(parts && partMiss < 3) break;
-    if(!s_big){ s_big = quirc_new(); if(s_big && quirc_resize(s_big, 2*cw, 2*ch) < 0){ quirc_destroy(s_big); s_big = nullptr; } }
-    if(!s_big || !quirc_begin_double(qr, s_big)) break;
-    qr = s_big; esp_task_wdt_reset(); quirc_end(qr); esp_task_wdt_reset();
-    count = quirc_count(qr);
-  }
-  for(int i=0;i<count&&!qrFound;i++) for(int t=0; t<4 && !qrFound; t++){
-    if(!quirc_extract_try(qr,i,&code,t)) break;
+  int biggest = 0, plan = 0;
+  auto tryRead = [&](int i, int t) -> bool {
+    if(!quirc_extract_try(qr,i,&code,t)) return false;
+    if(code.size > biggest) biggest = code.size;
     if(i==0){
       qrDiagCells=code.size;
       if(code.size>0){
@@ -408,20 +402,34 @@ bool qrScanOnce(){
     // on the rounded code, so commit on ANY non-success decode of a located code —
     // not just index 4 — to guarantee we grab a frame. qrDumpCommit() keeps only the
     // first, so an early grid-fail frame is fine; the snapshot above is this frame.
-    if(derr!=QUIRC_SUCCESS) qrDumpCommit();
     if(derr!=QUIRC_SUCCESS){
+      qrDumpCommit();
       const char* es=quirc_strerror(derr);
       strncpy(qrDiagLastErr, es?es:"?", sizeof(qrDiagLastErr)-1);
       qrDiagLastErr[sizeof(qrDiagLastErr)-1]=0;
+      return false;
     }
-    if(derr==QUIRC_SUCCESS){
-      qrDiagOk=true; qrDiagCells=code.size;
-      size_t len=data.payload_len<QR_RESULT_SZ-1?data.payload_len:QR_RESULT_SZ-1;
-      memcpy(qrResultBuf,data.payload,len);qrResultBuf[len]=0;qrFound=true;
-      if(round || t) LOG_CAM("[QR] dense: %d cells read on try %d%s\n", code.size, t, round ? ", at twice the size" : "");
+    qrDiagOk=true; qrDiagCells=code.size;
+    size_t len=data.payload_len<QR_RESULT_SZ-1?data.payload_len:QR_RESULT_SZ-1;
+    memcpy(qrResultBuf,data.payload,len);qrResultBuf[len]=0;qrFound=true;
+    if(plan) LOG_CAM("[QR] dense: %d cells read with the grid laid anew%s, miss %u\n", code.size, plan == 2 ? ", at twice the size" : "", (unsigned)viewMiss);
+    return true;
+  };
+  for(int i=0;i<count&&!qrFound;i++) tryRead(i,0);
+  const bool inView = biggest > 0 || (s_qcode && s_qdata && quirc_corners_seen(qr) >= 2);
+  if(!qrFound && inView){
+    plan = quirc_plan(biggest, quirc_corners_seen(qr), viewMiss);
+    if(plan == 2 && parts && partMiss < 3) plan = biggest ? 1 : 0;
+    const uint32_t p0 = millis();
+    if(plan == 2){
+      if(!s_big){ s_big = quirc_new(); if(s_big && quirc_resize(s_big, 2*cw, 2*ch) < 0){ quirc_destroy(s_big); s_big = nullptr; } }
+      if(s_big && quirc_begin_double(qr, s_big)){ qr = s_big; esp_task_wdt_reset(); quirc_end(qr); esp_task_wdt_reset(); count = quirc_count(qr); }
+      else count = 0;
     }
+    if(plan) for(int i=0;i<count&&i<2&&!qrFound;i++){ tryRead(i,1); esp_task_wdt_reset(); }
+    if(plan){ const uint32_t ms = millis() - p0; uint32_t* m = g_qrExtra[plan - 1]; m[0]++; m[1] += ms; if(ms > m[2]) m[2] = ms; }
   }
-  }
+  viewMiss = qrFound || !inView ? 0 : viewMiss + (viewMiss < 200);
   partMiss = qrFound || !parts ? 0 : partMiss + (partMiss < 9);
   if(qrFound){   // the pictures a code was read from are not kept (a scan can carry a seed)
     if(s_big && qr == s_big) memset(quirc_begin(s_big,nullptr,nullptr), 0, (size_t)4*cw*ch);

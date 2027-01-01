@@ -207,6 +207,17 @@ int quirc_extract_try(struct quirc *q, int index, struct quirc_code *code, int t
   code->size = qr->grid_size;
   return qx_read(q, qr->c, qr->grid_size, SHARP[t - 1], code->cell_bitmap);
 }
+/* What to do with a picture in which quirc_extract's own reading did not decode, one thing and no more (11kh: all of them
+ * on every picture took up to 4 s on the bench). size: the biggest code seen, 0 none; misses: pictures in a row with a
+ * code in view and not read. 1 = the grid anew (try 1) in this picture; 2 = the same at twice the size; 0 = the next
+ * picture, please. Measured (harness/qr_dense): for a dense code twice the size reads nearly all that either way does;
+ * for the others the picture as it is does. Sharpening (tries 2 and 3) added 1 picture in 480, so the scan leaves it out. */
+int quirc_plan(int size, int corners, int misses)
+{
+  if (!size && corners < 2) return 0;
+  if (!size || size >= 45) return misses < 2 || (misses & 1) ? 2 : 0;
+  return misses % 3 == 2 ? 2 : 1;
+}
 /* The corners seen in the last picture: two or more and there is a code in view, read or not. */
 int quirc_corners_seen(const struct quirc *q) { return q->num_capstones; }
 /* The picture q1 was last given, at twice the size, into q2 (resized to twice q1 by the caller; then quirc_end(q2)). A code

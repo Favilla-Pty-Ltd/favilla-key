@@ -17,10 +17,12 @@ int lifo_dequeue(lifo_t *q, void *i) { if (!q->len) return 0; q->len--; if (i) m
 static struct quirc *q1, *q2; static struct quirc_code C; static struct quirc_data D;
 static int look(const unsigned char *p, int w, int h, int old, int *found) {
   struct quirc *q = q1; memcpy(quirc_begin(q, 0, 0), p, w * h); quirc_end(q); *found = quirc_count(q) > 0;
-  for (int r = 0; r < (old ? 1 : 2); r++) {
-    if (r) { if (!quirc_count(q) && quirc_corners_seen(q) < 2) break; if (!quirc_begin_double(q1, q2)) break; q = q2; quirc_end(q); }
-    for (int i = 0; i < quirc_count(q); i++) for (int t = 0; t < (old ? 1 : 4); t++) { if (!quirc_extract_try(q, i, &C, t)) break; if (quirc_decode(&C, &D) == QUIRC_SUCCESS) return 1 + 10 * r + t; }
-  }
+  int size = 0;
+  for (int i = 0; i < quirc_count(q); i++) { if (!quirc_extract_try(q, i, &C, 0)) continue; if (C.size > size) size = C.size; if (quirc_decode(&C, &D) == QUIRC_SUCCESS) return 1; }
+  const int plan = old ? 0 : quirc_plan(size, quirc_corners_seen(q), 0);      /* as scan.inc, on the first picture of a code */
+  if (!plan) return 0;
+  if (plan == 2) { if (!quirc_begin_double(q1, q2)) return 0; q = q2; quirc_end(q); }
+  for (int i = 0; i < quirc_count(q) && i < 2; i++) if (quirc_extract_try(q, i, &C, 1) && quirc_decode(&C, &D) == QUIRC_SUCCESS) return 1 + plan;
   return 0;
 }
 int main(int c, char **v) {

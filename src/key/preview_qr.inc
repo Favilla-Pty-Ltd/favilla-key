@@ -56,6 +56,7 @@ static uint32_t g_qrHashDrained = 0;
 // Per-phase timing for the scan loop (microseconds, summed; printed as averages
 // in the [QRDIAG-SUM] block). Bench instrumentation, 16 Sep 2026.
 static uint32_t g_qrT_fetch=0, g_qrT_stretch=0, g_qrT_close=0, g_qrT_quirc=0, g_qrT_preview=0, g_qrT_decode=0, g_qrT_total=0, g_qrT_n=0;
+static uint32_t g_qrExtra[2][3] = {};   // 11kh: the second look at a picture, as it is and at twice the size: how many, ms in all, the longest
 // V21_2: on-screen scan diagnostic. With USB attached the camera DMA contends
 // with serial and scanning breaks, so serial [QRDIAG] is unusable on the bench.
 // This renders the last scan outcome (identified count + grid/version or FAIL)
@@ -105,7 +106,10 @@ static void qrDiagFlush(){
     Serial.printf("[QRDIAG-SUM]   per-frame ms: fetch+prep %lu | close %lu | quirc_end %lu | preview %lu | extract+decode %lu | n=%lu\n",
       (unsigned long)(g_qrT_fetch/g_qrT_n/1000), (unsigned long)(g_qrT_close/g_qrT_n/1000), (unsigned long)(g_qrT_quirc/g_qrT_n/1000),
       (unsigned long)(g_qrT_preview/g_qrT_n/1000), (unsigned long)(g_qrT_decode/g_qrT_n/1000), (unsigned long)g_qrT_n);
+    for(int i = 0; i < 2; i++) if(g_qrExtra[i][0]) Serial.printf("[QRDIAG-SUM]   second look %s: %lu, %lu ms on average, longest %lu\n", i ? "at twice the size" : "as it is",
+      (unsigned long)g_qrExtra[i][0], (unsigned long)(g_qrExtra[i][1] / g_qrExtra[i][0]), (unsigned long)g_qrExtra[i][2]);
   }
+  memset(g_qrExtra, 0, sizeof g_qrExtra);
   g_qrT_fetch=g_qrT_stretch=g_qrT_close=g_qrT_quirc=g_qrT_preview=g_qrT_decode=g_qrT_total=0; g_qrT_n=0;
   const char* enames[8]={"SUCCESS","err1","INVALID_GRID","INVALID_VERSION",
                          "INVALID_ECC","DATA_ECC","UNKNOWN_DATA","DATA_OVERFLOW"};
