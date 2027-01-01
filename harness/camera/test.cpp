@@ -22,6 +22,13 @@ int main() {
   T(camFindFocus([](int) -> long { return 0; }) == -1 && camFindFocus([](int f) -> long { return f > 200 ? -1 : 5; }) == -1, "nothing in view, or stopped");
   Pic bars(320 * 240); for (int i = 0; i < 320 * 240; i++) bars[i] = (uint8_t)(i % 320 / 40 * 30 + 10);
   uint32_t bits[8]; T(camBarsBad(bars.data(), 320, 240, bits) == 0, "clean bars");
+  for (int i = 0; i < 320 * 240; i++) bars[i] = (uint8_t)(235 - i % 320 / 40 * 31);
+  T(camBarsBad(bars.data(), 320, 240, bits) == 0 && camBarsInOrder(bars.data() + 120 * 320, 320), "white to black");
+  for (int shift = 40; shift <= 280; shift += 10) { Pic sh(320 * 240); for (int y = 0; y < 240; y++) for (int x = 0; x < 320; x++) sh[y * 320 + x] = bars[y * 320 + (x + shift) % 320];
+    T(camBarsBad(sh.data(), 320, 240, bits) == 0 && !camBarsInOrder(sh.data() + 120 * 320, 320), "lines that start in the wrong place"); }
+  { Pic sl(320 * 240); for (int y = 0; y < 240; y++) for (int x = 0; x < 320; x++) sl[y * 320 + x] = bars[(y * 320 + x + y * 3) % (320 * 240)]; T(camBarsBad(sl.data(), 320, 240, bits) > 20, "a picture that slants"); }
+  { Pic mi(320 * 240); for (int i = 0; i < 320 * 240; i++) mi[i] = bars[i / 320 * 320 + 319 - i % 320]; T(camBarsInOrder(mi.data(), 320), "either way round"); }
+  T(!camBarsInOrder(Pic(320, 90).data(), 320), "flat is not bars");
   Pic one = bars; uint32_t rnd = 1; for (auto& v : one) { rnd = rnd * 1664525 + 1013904223; if (rnd >> 30 == 0) v ^= 0x40; }
   T(camBarsBad(one.data(), 320, 240, bits) > 200 && bits[6] > 10000 && bits[6] > bits[5] * 20 && bits[6] > bits[7] * 20, "one bad data line is named");
   T(camBarsBad(Pic(320 * 240, 16).data(), 320, 240, bits) == 1000, "no bars is not clean");

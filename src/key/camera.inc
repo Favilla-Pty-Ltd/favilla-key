@@ -85,6 +85,7 @@ static void camUnparkPins(){
 // low with the RAIL STILL ON, so the OV2640 stops driving PCLK/DVP cleanly
 // (OV app note §3.2.4 order: PWDN first, THEN stop the clock) before any
 // parking or power removal.
+extern framesize_t g_camFrameSize;
 #include "cam5640.h"   // 1 Jan 2027: the OV5640, a test
 static void camSensorQuiesce(){
   if(camIs5640(esp_camera_sensor_get())) cam_stop();   // its VSYNC pin is let go in power-down: nothing may listen to it then
@@ -130,7 +131,7 @@ static bool g_camScanZoom = false;
 // except while the bench seed card test is open (one still picture, so the
 // frame rate that ruled VGA out for QR scanning does not matter): it releases
 // the driver, starts it at VGA, and puts QVGA back when it closes.
-static framesize_t g_camFrameSize = FRAMESIZE_QVGA;
+framesize_t g_camFrameSize = FRAMESIZE_QVGA;
 static bool g_camScanZoomApplied = false;   // per camera session; reset in cameraStop
 static void camApplyScanZoom(sensor_t* s){
   if(!s) return;
@@ -238,6 +239,7 @@ static bool camWarmup(){
 // scratch — it has been observed to lose its config mid-session), sensor
 // re-initialised over SCCB, pipeline warmed. NO driver/heap traffic — the DMA
 // descriptors, line buffers and cam_task all sat out the suspend untouched.
+static void cameraSuspendHW();
 static bool cameraResumeHW(){
   LOG_CAM("[CAM] resume: unpark + rail up + sensor re-init (internalLargest=%d — irrelevant, no alloc)\n",
     heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
@@ -294,7 +296,19 @@ static bool cameraResumeHW(){
   camApplySensorTuning(s);
   if(camIs5640(s)){
     if(!cam5640Ready(s)){ camSensorQuiesce(); camParkPins(); cameraPowerDown(); return false; }   // camSuspended stays true: the next try starts clean
-    cam_start();
+    // 11jt: a distorted start is not shown. The sensor is switched off and on again, twice at most, as
+    // closing and opening the scan by hand does; after that the picture is shown as it is.
+    static uint8_t again = 0;
+    camSuspended = false;
+    if(!cam5640Start(s) && again < 2){
+      again++;
+      LOG_BOOT("[CAM] OV5640: restarting the camera by itself (%u of 2)\n", (unsigned)again);
+      cameraSuspendHW(); delay(150);
+      const bool up = cameraResumeHW();
+      again = 0;
+      return up;
+    }
+    return true;
   }
   camSuspended = false;
   camWarmup();
@@ -829,7 +843,7 @@ static void cameraStartInner(){
     // 1 Jan 2027: the OV5640 takes over a second to go round again, so it is looked at as it is first, and goes
     // round only if no whole picture comes.
     bool live = false;
-    if(camIs5640(esp_camera_sensor_get())){ cam_stop(); if(cam5640Ready(esp_camera_sensor_get())){ cam_start(); live = camWarmup(); } }
+    if(camIs5640(esp_camera_sensor_get())){ cam_stop(); if(cam5640Ready(esp_camera_sensor_get())) live = cam5640Start(esp_camera_sensor_get()); }
     if(!live) cameraSuspendHW();
     if(!live && !cameraResumeHW()){
       LOG_CAM("[CAM] cold init: resume after suspend FAILED\n");

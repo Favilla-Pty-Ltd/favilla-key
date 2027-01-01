@@ -57,6 +57,14 @@ static uint32_t camBarsBad(const uint8_t* p, int w, int h, uint32_t bits[8]) {
   return hi - lo < 48 ? 1000 : (uint32_t)((uint64_t)bad * 1000 / n);
 }
 
+// The bars run from white to black across the line. In a picture whose lines start in the wrong place every line can
+// still match the one above, but the order is broken. Looks at the middle of each of the eight bars, either way round.
+static bool camBarsInOrder(const uint8_t* line, int w) {
+  int up = 0, down = 0;
+  for (int i = 1; i < 8; i++) { const int d = line[w * (2 * i + 1) / 16] - line[w * (2 * i - 1) / 16]; if (d > up) up = d; if (-d > down) down = -d; }
+  return (up < 12) != (down < 12);
+}
+
 // Find the sharpest lens position: every 50, then every 10 around the best. measure(pos) moves the lens, waits and
 // returns camSharp of a fresh picture, or -1 to stop. Returns the position, or -1 (stopped, or nothing in view).
 template <typename F> static int camFindFocus(F measure, uint32_t* best = nullptr) {
@@ -71,7 +79,7 @@ template <typename F> static int camFindFocus(F measure, uint32_t* best = nullpt
 
 #ifndef CAM5640_HOST
 static Cam5640Set g_cam56;
-static bool g_cam56Read = false;
+static bool g_cam56Read = false; static uint8_t g_cam56Orders = 0;
 static bool camIs5640(sensor_t* s) { return s && s->id.PID == OV5640_PID; }
 
 static void cam5640Focus(sensor_t* s, int f) {
@@ -133,6 +141,33 @@ static void cam5640Tune(sensor_t* s) {
 // and the driver's task took every turn. So capture is stopped before the sensor loses power or is restarted, and
 // started again only once cam5640Ready has seen real signals.
 extern "C" { void cam_stop(void); void cam_start(void); }
+
+// Starts the capture and makes sure the picture is right before anybody sees it (bench, 1 Jan 2027: now and then a
+// scan opened on a distorted picture, and opening it again cured it). The sensor draws its test bars for two or three
+// pictures, which are compared with what they must be; if they are wrong the capture is started once more. False when
+// that did not help: the caller restarts the sensor. The capture is running on return either way.
+static bool g_cam56OrderOff = false;   // clean lines in an order this sensor always gives: not a fault, stop asking
+static bool cam5640Start(sensor_t* s) {
+  if (g_camFrameSize != FRAMESIZE_QVGA) { cam_start(); return true; }
+  const uint32_t t0 = millis(); bool ok = false, order = true; uint32_t bad = 1000; int tries = 0; bool dead = false;   // dead: no picture at all, and each look for one waits 4 s
+  s->set_reg(s, 0x503D, 0xFF, 0x80);
+  for (; tries < 2 && !ok && !dead; tries++) {
+    if (tries) { cam_stop(); esp_camera_return_all(); delay(20); }
+    cam_start();
+    for (int i = 0, whole = 0; i < 6 && whole < 2; i++) {   // the first whole one may have begun before the bars
+      esp_task_wdt_reset();
+      camera_fb_t* f = esp_camera_fb_get(); if (!f) { dead = true; break; }
+      if (f->len == 320u * 240u && ++whole == 2) { uint32_t bits[8]; bad = camBarsBad(f->buf, 320, 240, bits); order = camBarsInOrder(f->buf + 120 * 320, 320); ok = bad <= 20 && (order || g_cam56OrderOff); }
+      esp_camera_fb_return(f);
+    }
+  }
+  s->set_reg(s, 0x503D, 0xFF, 0x00);
+  for (int i = 0; i < 2 && !dead; i++) { camera_fb_t* f = esp_camera_fb_get(); if (!f) break; esp_camera_fb_return(f); }   // no bars on the screen
+  LOG_BOOT("[CAM] OV5640 start check: %s, %lu of 1000 wrong, order %s, %d start(s), %lu ms\n", ok ? "good" : "BAD PICTURE", (unsigned long)bad, order ? "right" : "WRONG", tries, (unsigned long)(millis() - t0));
+  if (!ok && bad <= 20) g_cam56Orders++; else if (ok) g_cam56Orders = 0;
+  if (g_cam56Orders >= 3) { g_cam56OrderOff = true; LOG_BOOT("[CAM] OV5640: the bars come in this order every time, taken as right\n"); }
+  return ok;
+}
 
 // Looks at the camera's pins for up to half a second with capture stopped, and says what is there. True when frames
 // and lines are coming at a believable rate.
