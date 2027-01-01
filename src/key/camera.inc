@@ -159,6 +159,7 @@ static void camApplySensorTuning(sensor_t* s){
     LOG_CAM("[CAM] WARNING: sensor handle/vtable incomplete — skipping sensor config\n");
     return;
   }
+  cam5640Saw(false);
   // Let the sensor finish coming up before writing registers. Immediately
   // after init/reset the OV2640's SCCB/clock may not be fully settled; a brief
   // delay before the first set_* avoids a write into a not-ready sensor.
@@ -375,7 +376,9 @@ void cameraRelease(){
 }
 
 // Shared "camera couldn't come up" screen (resume + cold-init failure paths).
+static bool g_camQuiet = false;   // a try that has another behind it (scOpen): a failure is logged and not shown
 static void camShowUnavailable(const char* line1, const char* line2){
+  if(g_camQuiet){ cameraRunning=false; LOG_CAM("[CAM] did not start; the caller tries another way\n"); return; }
   cameraRunning=false; nextState=ST_MENU;
   spr.fillSprite(C_BG);
   uiHeader("CAMERA UNAVAILABLE",C_EB_BRASS);
@@ -497,7 +500,7 @@ static void cameraStartInner(){
   if(cameraHwReady && camSuspended){
     // Suspended (rail off, pins parked) — the normal "camera off" state.
     if(!cameraResumeHW()){
-      camShowUnavailable("Sensor did not wake —","try again");
+      camShowUnavailable("The camera did not wake.","Try again.");
       return;
     }
     esp_task_wdt_reset();
@@ -524,7 +527,7 @@ static void cameraStartInner(){
       cameraPowerDown();
       camSuspended=true;
       if(!cameraResumeHW()){
-        camShowUnavailable("Sensor did not wake —","try again");
+        camShowUnavailable("The camera did not wake.","Try again.");
         return;
       }
     }
@@ -583,12 +586,13 @@ static void cameraStartInner(){
               (unsigned)contig, (unsigned)CAM_MIN_CONTIG);
       cameraHwReady=false;
       cameraRunning=false;
+      if(g_camQuiet) return;
       nextState=ST_MENU;
       spr.fillSprite(C_BG);
       uiHeader("CAMERA UNAVAILABLE",C_EB_BRASS);
       fSet(F_BODY); spr.setTextColor(C_DIM);
-      fDrawCentre("Low memory —",120,104);
-      fDrawCentre("try again",120,124); fEnd();
+      fDrawCentre("Low memory.",120,104);
+      fDrawCentre("Try again.",120,124); fEnd();
       dispPush();
       errorPause();
       return;
@@ -753,7 +757,9 @@ static void cameraStartInner(){
         scanSize=FRAMESIZE_QVGA; scanSizeName="QVGA"; ramGuard=40000;
         cfg=makeCamCfg(PIXFORMAT_GRAYSCALE,scanSize,10,fbCount);
       } else {
-        cameraHwReady=false; cameraRunning=false; nextState=ST_MENU;
+        cameraHwReady=false; cameraRunning=false;
+        if(g_camQuiet) return;
+        nextState=ST_MENU;
         spr.fillSprite(C_BG); uiHeader("CAMERA ERROR",C_EB_BRASS);
         fSet(F_BODY); spr.setTextColor(C_DIM);
         fDrawCentre("Insufficient RAM",120,112); fEnd();
@@ -764,6 +770,7 @@ static void cameraStartInner(){
       LOG_CAM("[CAM] FAILED\n");
       cameraHwReady=false;
       cameraRunning=false;
+      if(g_camQuiet) return;
       nextState=ST_MENU;
       spr.fillSprite(C_BG);
       uiHeader("CAMERA ERROR",C_EB_BRASS);
@@ -847,7 +854,7 @@ static void cameraStartInner(){
     if(!live) cameraSuspendHW();
     if(!live && !cameraResumeHW()){
       LOG_CAM("[CAM] cold init: resume after suspend FAILED\n");
-      camShowUnavailable("Sensor did not wake —","try again");
+      camShowUnavailable("The camera did not wake.","Try again.");
       return;
     }
     LOG_CAM("[CAM] init OK (cold path, then suspend+resume)\n");

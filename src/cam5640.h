@@ -91,6 +91,10 @@ static Cam5640Set g_cam56;
 static bool g_cam56Read = false; static uint8_t g_cam56Orders = 0;
 static bool camIs5640(sensor_t* s) { return s && s->id.PID == OV5640_PID; }
 
+// Which camera this KEY had last, kept over a restart: the card reader asks before the camera is on (scOpen).
+static int8_t g_cam56Seen = -1;
+static bool cam5640Seen() { if (g_cam56Seen < 0) { Preferences p; g_cam56Seen = p.begin("cam5640", true) ? p.getBool("seen", false) : 0; p.end(); } return g_cam56Seen > 0; }
+static void cam5640Saw(bool is) { if (cam5640Seen() == is) return; g_cam56Seen = is; Preferences p; if (p.begin("cam5640", false)) { p.putBool("seen", is); p.end(); } }
 static int g_cam56At = 0;   // where the lens is; 0 = at rest, as after every power cut
 static void cam5640Focus(sensor_t* s, int f) {
   if (!camIs5640(s) || !s->set_reg) return;
@@ -133,6 +137,7 @@ static void cam5640Load() {
 }
 // In place of the OV2640's numbers, at every start and resume.
 static void cam5640Tune(sensor_t* s) {
+  cam5640Saw(true);
   cam5640Load();
   cam5640Signal(s, g_cam56.sig, g_cam56.speed);
   delay(20);

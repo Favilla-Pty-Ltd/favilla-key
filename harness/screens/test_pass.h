@@ -13,6 +13,7 @@ namespace passc {
 static void mbedtls_platform_zeroize(void* p, size_t n){ memset(p, 0, n); }
 static bool g_scPass = false, g_scReal = false; static const char* g_wordTitle = "RESTORE SEED"; static std::string title, fix;
 static std::string log_; static int16_t card[7]; static uint16_t sure[7]; static int scans = 0; static uint8_t pic[4]; static bool camOk = true;
+static bool cam5640Seen(){ return true; }
 static uint8_t* scOpen(){ log_ += "open;"; return camOk ? pic : nullptr; } static void scClose(uint8_t*){ log_ += "close;"; }
 static bool scRealScan(uint8_t*, int, int, int16_t* i, uint16_t* m){ if (++scans > 3) return false; for (int k = 0; k < 7; k++) { i[k] = card[k]; m[k] = sure[k]; } return true; }
 static bool enterOneWord(int, int, char* w){ title = g_wordTitle; if (fix.empty()) return false; snprintf(w, 12, "%s", fix.c_str()); return true; }

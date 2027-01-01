@@ -265,17 +265,21 @@ static void scRead(uint8_t* frame, int n) {
 static uint8_t* scOpen() {   // the frame, or null with the reason already shown
   uint8_t* frame = scAlloc() ? (uint8_t*)heap_caps_malloc(SC_W * SC_H, MALLOC_CAP_SPIRAM) : nullptr;
   if (!frame) { scFree(); dispError("No memory"); errorPause(); return nullptr; }
-  cameraRelease();   // not running here (a menu page); lets go of a resident 320x240 driver if there is one
-  g_camFrameSize = FRAMESIZE_VGA; g_scHalf = false;
-  pwrBoost(); camHoldWake(); cameraStart();
+  // The OV5640 does not start at 640x480 here (bench, 1 Jan 2027: nearly every card scan said the camera did not wake,
+  // waited for a press, then read at 320x240). So it is not asked to: the QR scan's own 320x240, as it stands. 400 drawn
+  // passphrase cards at that size: 368 read right at first, 400 with the check word.
+  g_scHalf = cam5640Seen();
+  if (!g_scHalf) { cameraRelease(); g_camFrameSize = FRAMESIZE_VGA; }   // not running here (a menu page); lets go of a resident 320x240 driver if there is one
+  pwrBoost(); camHoldWake();
+  g_camQuiet = !g_scHalf; cameraStart(); g_camQuiet = false;
   // Does a whole 640x480 picture arrive? If not, fall back to the QR scan's
   // 320x240 and double it, so the reader can still be tried on this KEY.
-  bool big = false;
-  if (cameraRunning) for (int i = 0; i < 2 && !big; i++) {
+  bool big = g_scHalf;   // nothing larger to wait for
+  if (!g_scHalf && cameraRunning) for (int i = 0; i < 2 && !big; i++) {
     esp_task_wdt_reset(); camera_fb_t* f = esp_camera_fb_get();
     if (f) { big = f->len == (size_t)SC_W * SC_H; esp_camera_fb_return(f); }
   }
-  LOG_BOOT("[SEEDCARD] 640x480 picture: %s\n", big ? "arriving" : "NOT arriving, falling back to 320x240 doubled");
+  LOG_BOOT("[SEEDCARD] 640x480 picture: %s\n", g_scHalf ? "not asked for, this camera reads at 320x240" : big ? "arriving" : "NOT arriving, falling back to 320x240 doubled");
   if (!big) {
     if (cameraRunning) cameraStop();
     cameraRelease(); g_camFrameSize = FRAMESIZE_QVGA; g_scHalf = true;
@@ -293,7 +297,7 @@ static void scClose(uint8_t* frame) {
   { camera_fb_t* f = esp_camera_fb_get(); if (f) { last = f->buf; lastN = f->len; esp_camera_fb_return(f); } }
   cameraStop();
   if (last) mbedtls_platform_zeroize(last, lastN);
-  cameraRelease();   // the VGA driver goes; the next scan starts a 320x240 one
+  if (g_camFrameSize != FRAMESIZE_QVGA) cameraRelease();   // the VGA driver goes; the next scan starts a 320x240 one
   g_camFrameSize = FRAMESIZE_QVGA;
   mbedtls_platform_zeroize(frame, SC_W * SC_H); heap_caps_free(frame);
   scFree();
@@ -402,7 +406,7 @@ static int scRealReview(int part, int n, int16_t* idx, uint16_t* margin) {
 static bool scRestoreFromCard(int n, char out[24][12]) {
   scRealPage("Scan your words", "Lay the card flat, in good light.", "All 24 boxes of one side in view.", "ENTER reads it.", "BACK", "START");
   if (scWaitKey() != 2) return false;
-  scRealPage("Starting the camera", "This can take 20 seconds.", nullptr, nullptr, nullptr, nullptr);
+  scRealPage("Starting the camera", cam5640Seen() ? "A moment." : "This can take 20 seconds.", nullptr, nullptr, nullptr, nullptr);
   int16_t idx[24]; uint16_t margin[24]; bool have[4] = {}; bool ok = false;
   for (int i = 0; i < 24; i++) { idx[i] = -1; margin[i] = 0; }
   uint8_t* frame = scOpen();
@@ -441,7 +445,7 @@ static bool scPassFromCard(char* out, size_t cap, const char* use) {
   struct Off { ~Off() { g_scPass = false; g_scReal = false; g_scUse = "USE IT"; } } _off;
   scRealPage("Scan your card", "Lay the card flat, in good light.", "All 28 boxes in view.", "ENTER reads it.", "BACK", "START");
   if (scWaitKey() != 2) return false;
-  scRealPage("Starting the camera", "This can take 20 seconds.", nullptr, nullptr, nullptr, nullptr);
+  scRealPage("Starting the camera", cam5640Seen() ? "A moment." : "This can take 20 seconds.", nullptr, nullptr, nullptr, nullptr);
   int16_t idx[24]; uint16_t margin[24]; bool ok = false;
   for (int i = 0; i < 24; i++) { idx[i] = -1; margin[i] = 0; }
   uint8_t* frame = scOpen();
@@ -473,7 +477,7 @@ static void runSeedCardTest() {
   scMessage("SEED CARD", "Test words only", "Never scan your real words.", "ENTER to start");
   if (scWaitKey() != 2) return;
   { Preferences p; if (p.begin(SC_NS, false)) { p.clear(); p.end(); } }   // the taught samples of the first version: gone, the reader needs none
-  scMessage("SEED CARD", "Starting the camera", "This can take 20 seconds.", nullptr);
+  scMessage("SEED CARD", "Starting the camera", cam5640Seen() ? "A moment." : "This can take 20 seconds.", nullptr);
   g_scReal = false;
   uint8_t* frame = scOpen();
   if (!frame) return;
