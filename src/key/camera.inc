@@ -88,7 +88,7 @@ static void camUnparkPins(){
 extern framesize_t g_camFrameSize;
 #include "cam5640.h"   // 1 Jan 2027: the OV5640, a test
 static void camSensorQuiesce(){
-  if(camIs5640(esp_camera_sensor_get())) cam_stop();   // its VSYNC pin is let go in power-down: nothing may listen to it then
+  if(camIs5640(esp_camera_sensor_get())){ cam5640Rest(esp_camera_sensor_get()); cam_stop(); }   // the lens down first; its VSYNC pin is let go in power-down: nothing may listen to it then
   I2C_LOCK();
   uint8_t out = (uint8_t)((0xFF & ~TCA_P0_CAM_RES) | TCA_P1_CAM_PWRDN); // RES=0,PWDN=1,EN=1
   tca9554Write(TCA9554_REG_OUTPUT, out);

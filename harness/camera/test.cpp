@@ -15,6 +15,10 @@ static Pic blurred(int r, int gain, int off) {   // a page of squares, out of fo
 int main() {
   for (int f = 0; f <= 1000; f++) T(((cam5640Reg3603(f) & 0x3F) << 4 | cam5640Reg3602(f) >> 4) == f && !(cam5640Reg3603(f) & 0x80), "position to registers, the coil never powered down");
   T(cam5640Reg3603(5000) == cam5640Reg3603(1000) && cam5640Reg3602(-5) == cam5640Reg3602(0), "held in range");
+  for (int a = 0; a <= 1000; a += 7) for (int b = -20; b <= 1020; b += 13) {   // the lens glides: small steps, one register each, and it arrives
+    const int to = b < 0 ? 0 : b > 1000 ? 1000 : b; int at = a, n = 0;
+    for (int x; (x = cam5640Next(at, b)) != at; at = x, n++) { T(std::abs(x - at) <= 16 && x >= 0 && x <= 1007 && n < 70, "small steps"); T((cam5640Reg3603(x) != cam5640Reg3603(at)) != (cam5640Reg3602(x) != cam5640Reg3602(at)), "one register a step"); }
+    T(at == to, "it arrives"); }
   uint32_t last = ~0u; for (int r = 0; r < 8; r++) { const uint32_t s = camSharp(blurred(r, 100, 0).data(), 320, 240); T(s < last, "more blur, less sharp"); last = s; }
   const uint32_t a = camSharp(blurred(2, 100, 0).data(), 320, 240), b = camSharp(blurred(2, 50, 60).data(), 320, 240); T(a && std::abs((int)a - (int)b) * 10 < (int)a, "a dimmer picture is about as sharp");
   T(camSharp(Pic(320 * 240, 128).data(), 320, 240) == 0, "a blank wall is nothing");

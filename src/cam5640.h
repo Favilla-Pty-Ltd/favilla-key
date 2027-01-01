@@ -29,6 +29,15 @@ struct Cam5640Set { int16_t focus = 300; int8_t light = -2; uint8_t turn = 1; ui
 static inline uint8_t cam5640Reg3603(int f) { f = f < 0 ? 0 : f > CAM5640_FOCUS_MAX ? CAM5640_FOCUS_MAX : f; return (uint8_t)(f >> 4 & 0x3F); }
 static inline uint8_t cam5640Reg3602(int f) { f = f < 0 ? 0 : f > CAM5640_FOCUS_MAX ? CAM5640_FOCUS_MAX : f; return (uint8_t)((f & 15) << 4 | 0x0A); }   // 0x0A: in large steps, then small ones
 
+// The lens glides (1 Jan 2027, the owner heard it tick): sent in one jump from rest to 300, or let go when the power went,
+// it knocks. So it goes 16 at a time. That changes one register a step, so the coil never sees a half-written number.
+#define CAM5640_STEP_MS 5
+static inline int cam5640Next(int at, int to) {
+  to = to < 0 ? 0 : to > CAM5640_FOCUS_MAX ? CAM5640_FOCUS_MAX : to;
+  if ((at ^ to) & 15) return at >= 992 ? at - 16 : (at & ~15) | (to & 15);   // the top is 1000: step back before the small part
+  return at < to ? at + 16 : at > to ? at - 16 : at;
+}
+
 // How sharp the middle of a grey picture is: the mean square step between pixels two apart, across and down,
 // as a share of the picture's own contrast, so a brighter picture is not taken for a sharper one. 0 when it is flat.
 static uint32_t camSharp(const uint8_t* p, int w, int h) {
@@ -82,11 +91,17 @@ static Cam5640Set g_cam56;
 static bool g_cam56Read = false; static uint8_t g_cam56Orders = 0;
 static bool camIs5640(sensor_t* s) { return s && s->id.PID == OV5640_PID; }
 
+static int g_cam56At = 0;   // where the lens is; 0 = at rest, as after every power cut
 static void cam5640Focus(sensor_t* s, int f) {
   if (!camIs5640(s) || !s->set_reg) return;
-  s->set_reg(s, 0x3603, 0xFF, cam5640Reg3603(f));
-  s->set_reg(s, 0x3602, 0xFF, cam5640Reg3602(f));
+  for (int n; (n = cam5640Next(g_cam56At, f)) != g_cam56At; delay(CAM5640_STEP_MS)) {
+    const bool low = (n ^ g_cam56At) & 15;
+    if (s->set_reg(s, low ? 0x3602 : 0x3603, 0xFF, low ? cam5640Reg3602(n) : cam5640Reg3603(n)) < 0) return;   // not answering: do not wait for it 20 times
+    g_cam56At = n;
+  }
 }
+// Before the sensor is switched off: the lens is put down, not dropped.
+static void cam5640Rest(sensor_t* s) { if (g_cam56At) cam5640Focus(s, 0); g_cam56At = 0; }
 static void cam5640Signal(sensor_t* s, uint8_t sig, uint8_t speed) {   // the same 64 MHz inside and 8 MHz out (4 with bit 2) whichever way it is made
   if (!camIs5640(s) || !s->set_reg) return;
   s->set_reg(s, 0x3035, 0xFF, sig & 1 ? 0x41 : 0x11);   // VCO 20 / 2 x 64 = 640 MHz, / 4    or   20 x 8 = 160 MHz, / 1
@@ -120,7 +135,7 @@ static void cam5640Load() {
 static void cam5640Tune(sensor_t* s) {
   cam5640Load();
   cam5640Signal(s, g_cam56.sig, g_cam56.speed);
-  delay(50);
+  delay(20);
   if (s->set_brightness)    s->set_brightness(s, 0);
   if (s->set_contrast)      s->set_contrast(s, 2);
   if (s->set_saturation)    s->set_saturation(s, -2);
@@ -130,7 +145,11 @@ static void cam5640Tune(sensor_t* s) {
   if (s->set_ae_level)      s->set_ae_level(s, g_cam56.light);
   if (s->set_hmirror)       s->set_hmirror(s, g_cam56.turn & 1);
   if (s->set_vflip)         s->set_vflip(s, g_cam56.turn >> 1 & 1);
+  const int hi = s->get_reg ? s->get_reg(s, 0x3603, 0xFF) : -1, lo = s->get_reg ? s->get_reg(s, 0x3602, 0xFF) : -1;
+  g_cam56At = hi < 0 || lo < 0 || (hi & 0x80) ? 0 : (hi & 0x3F) << 4 | (lo >> 4 & 15);   // where a reset left it
+  const int from = g_cam56At; const uint32_t t0 = millis();
   cam5640Focus(s, g_cam56.focus);
+  LOG_CAM("[CAM] OV5640 lens: %d to %d in %lu ms\n", from, g_cam56At, (unsigned long)(millis() - t0));
   LOG_CAM("[CAM] OV5640: own exposure, light %+d, turn %u, focus %d (coil regs %02X %02X)\n", g_cam56.light, g_cam56.turn, g_cam56.focus,
           s->get_reg ? s->get_reg(s, 0x3603, 0xFF) & 0xFF : 0, s->get_reg ? s->get_reg(s, 0x3602, 0xFF) & 0xFF : 0);
 }
