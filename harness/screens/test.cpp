@@ -273,7 +273,7 @@ int main(int argc, char** argv){
   puts("NEW APP: the phone asks to let one more of its apps sign (#182)");
   { const char* nm = ""; int got = 9; auto ask = [&](){ got = newAppAsk(nm, false); };
     const char* names[] = {"Amethyst", "Primal", "WWWWWWWWWWWWWWWWWWWWWWW", "Coracle Social for Nostr"}; const char* pages[] = {"newapp-amethyst", "newapp-primal", "newapp-widest", "newapp-long"};
-    for (int k = 0; k < 4; k++) { char b[24]; snprintf(b, sizeof b, "%s", names[k]); nm = b; got = 9; run("E", ask); CHECK(got == 1, "ENTER lets it in"); CHECK((k == 2 || has(b)) && has("ALLOW") && has("DECLINE"), pages[k]); save(pages[k]);
+    for (int k = 0; k < 4; k++) { char b[24]; snprintf(b, sizeof b, "%s", names[k]); nm = b; got = 9; run("E", ask); CHECK(got == 1, "ENTER lets it in"); CHECK((k == 2 || has(b)) && has("ALLOW") && has("DECLINE") && has("It cannot read your messages."), pages[k]); save(pages[k]);
       got = 9; run("B", ask); CHECK(got == 0, "BACK does not"); }
     auto web = [&](){ got = newAppAsk(nm, true); }; nm = "coracle.social"; got = 9; run("E", web); CHECK(got == 1 && has("NEW WEBSITE") && has("It cannot read your messages."), "a website (#185)"); save("newapp-website"); run("B", web); CHECK(got == 0, "BACK does not");
     nm = "Amethyst"; wallet.unlocked = false; got = 9; run("", ask); CHECK(got == 0, "locked meanwhile: no"); wallet.unlocked = true; }

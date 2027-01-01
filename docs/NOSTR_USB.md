@@ -15,7 +15,7 @@ mode with Bluetooth, beside the phone, and the KEY decides. The website and the 
 4. The KEY's own signing setting then applies: Auto signs, Manual shows the event and waits for ENTER.
 
 NOSTR, Apps on the KEY lists them with the phone's apps. Each can be removed, and each has a Messages switch. It is **off** for a new
-website: `nip04` and `nip44` calls are refused until the owner turns it on, on the KEY.
+website, and since 11kk for every new app: `nip04` and `nip44` calls are refused until the owner turns it on, on the KEY.
 
 ## How it is built
 

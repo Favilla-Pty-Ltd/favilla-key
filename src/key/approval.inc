@@ -198,7 +198,7 @@ int newAppAsk(const char* name, bool web){   // web (11jl, #185): a website, thr
   spr.setTextColor(C_EB_INK);
   spr.drawString(name, 120 - spr.textWidth(name) / 2, y);
   fEndHard(); spr.loadFont(FONT_Archivo_Regular_13); spr.setTextColor(C_EB_GREY);
-  const char *l1 = web ? "wants to sign as you." : "wants to sign as you and", *l2 = web ? "It cannot read your messages." : "read your messages.";
+  const char *l1 = "wants to sign as you.", *l2 = "It cannot read your messages.";   // 11kk: no new app can, until the owner says so
   spr.drawString(l1, 120 - spr.textWidth(l1) / 2, 128); spr.drawString(l2, 120 - spr.textWidth(l2) / 2, 146);
   fEndHard();
   uiCornerAnswers("DECLINE", "ALLOW");

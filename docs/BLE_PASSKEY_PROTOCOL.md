@@ -466,7 +466,8 @@ Answer 200, JSON, `{}`: `c800 01 0200 7b7d`.
   an app that isn't paired). Off: the KEY answers that app's `nip04_encrypt`,
   `nip04_decrypt`, `nip44_encrypt`, `nip44_decrypt` and `nip17_unwrap` with the
   error `messages are turned off for this app on the KEY`; signing is
-  unchanged. Default on. Kept across a retry with a fresh client key (grace
+  unchanged. Default **off** for a new app since 11kk (on before; apps paired earlier keep
+  what they had); the phone page's own client is not an app and is not touched. Kept across a retry with a fresh client key (grace
   window); cleared by revoke.
 - 11hy (3 Dec 2026): waiting links. `/api/bunker/pairings` adds
   `"waiting":[{"id":<12 hex>,"label":...,"made":<unix or 0>}]`, the links made
@@ -1376,8 +1377,8 @@ newer firmware.
 
 **`0x5C` BUNKER_MINT**, `[n][name]`, n 1 to 23 bytes, UTF-8. `0xB1 [status]` at
 once:
-- `0x00` asked: the KEY shows NEW APP, the name, "wants to sign as you and read
-  your messages", now or as soon as it is back on its home page or the bunker
+- `0x00` asked: the KEY shows NEW APP, the name, "wants to sign as you. It
+  cannot read your messages." (before 11kk: "and read your messages"), now or as soon as it is back on its home page or the bunker
   page. A press of ENTER (ALLOW) lets it in; BACK (DECLINE), a lock or 60 s does
   not. Presses in the first 0.8 s of the page are ignored.
 - `0x05` locked and `0x04` not the NOSTR Bluetooth life come as `0xBF`, as for

@@ -3,12 +3,13 @@
 
 // 11hx (3 Dec 2026, owner's ruling): messages per paired app. An app listed
 // here may not use nip04/nip44 encrypt or decrypt (DMs, and anything else an
-// app keeps private with them) or nip17_unwrap; it can still sign. Default:
-// allowed, as before. Kept apart from bpClients so the stored layout of the
+// app keeps private with them) or nip17_unwrap; it can still sign.
+// Default since 11kk (2 Jan 2027, the owner): off for every new app, on once the owner says
+// so; apps paired before keep what they had. Kept apart from bpClients so the stored layout of the
 // pairings is unchanged. Set from the phone page (/api/bunker/dms).
 static uint8_t g_bpNoDm[BP_ALLOW_MAX][32];
 #define NIP46_DM_OFF "messages are turned off for this app on the KEY"
-static void bpNoDmSave(){ Preferences p; p.begin("bpair", false, NVSPART_SEC); p.putBytes("nodm", g_bpNoDm, sizeof(g_bpNoDm)); p.end(); }
+static bool bpNoDmSave(){ Preferences p; if(!p.begin("bpair", false, NVSPART_SEC)) return false; const bool ok = p.putBytes("nodm", g_bpNoDm, sizeof(g_bpNoDm)) == sizeof(g_bpNoDm); p.end(); return ok; }
 static bool bpNoDmFind(const uint8_t pk[32], int* freeSlot){
   static const uint8_t z[32] = {0};
   if(freeSlot) *freeSlot = -1;
@@ -36,8 +37,7 @@ bool bpDmSet(const char* pubHex, bool off){
   }
   if(off){ if(fr < 0) return false; memcpy(g_bpNoDm[fr], pk, 32); }
   else for(int i = 0; i < BP_ALLOW_MAX; i++) if(!memcmp(g_bpNoDm[i], pk, 32)) memset(g_bpNoDm[i], 0, 32);
-  bpNoDmSave();
-  return true;
+  return bpNoDmSave();   // not saved: the switch would be back at the next start, so say so
 }
 
 void bpLoad(){
@@ -453,9 +453,10 @@ static bool ecdhCachedHook(const uint8_t peer[32], uint8_t shared[32]){
 }
 bool bpClientIsMaster(const char* pubHex){ int i=bpClientFind(pubHex); return i>=0 && bpClients[i].role==BP_ROLE_MASTER; }
 int bpClientAdd(const char* pubHex, uint8_t role, const char* label){
-  int i = bpClientFind(pubHex);
+  int i = bpClientFind(pubHex); const bool isNew = i < 0;
   if(i<0){ for(i=0;i<BP_ALLOW_MAX;i++) if(bpClients[i].pubHex[0]==0) break; }
   if(i>=BP_ALLOW_MAX) return -1;
+  if(isNew && role != BP_ROLE_MASTER && !bpDmSet(pubHex, true)) return -1;   // 11kk: messages off first, then let in; never let in with them on
   memset(&bpClients[i], 0, sizeof(BpClient));
   strncpy(bpClients[i].pubHex, pubHex, 64);
   bpClients[i].role = role;
@@ -518,8 +519,10 @@ bool bpGraceRebind(const char* secret, const char* pubHex){
     if((int32_t)(g.untilMs - millis()) <= 0){ memset(&g, 0, sizeof(g)); continue; }   // expired: wipe
     if(memcmp(g.secretHex, secret, 32)!=0) continue;
     if(g.rebinds >= BP_GRACE_REBINDS) return false;
-    if(g.lastPub[0] && strcmp(g.lastPub, pubHex)!=0){ const bool noDm = bpDmOff(g.lastPub); bkMoveOwner(g.lastPub, pubHex); bpRevokeSlaveByPubkey(g.lastPub); if(noDm) bpDmSet(pubHex, true); }   // 11hx: the app keeps its messages setting   // old ephemeral key is abandoned; 11hf: its link's bunker key goes to the new one
+    bool keepOn = false;
+    if(g.lastPub[0] && strcmp(g.lastPub, pubHex)!=0){ keepOn = !bpDmOff(g.lastPub); bkMoveOwner(g.lastPub, pubHex); bpRevokeSlaveByPubkey(g.lastPub); }   // 11hx: the app keeps its messages setting   // old ephemeral key is abandoned; 11hf: its link's bunker key goes to the new one
     if(bpClientAdd(pubHex, g.role, g.label) < 0) return false;
+    if(keepOn) bpDmSet(pubHex, false);   // the same app under a fresh key: what the owner chose stays
     strncpy(g.lastPub, pubHex, 64); g.lastPub[64]=0;
     g.rebinds++;
     return true;
