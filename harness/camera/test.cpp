@@ -1,0 +1,23 @@
+// g++ -std=c++17 -Wall -fsanitize=address,undefined -DCAM5640_HOST -Isrc harness/camera/test.cpp -o /tmp/cam && /tmp/cam
+// The lens numbers, the sharpness measure and the focus search (src/cam5640.h), on a made-up lens.
+#include "cam5640.h"
+#include <cmath>
+#include <cstdio>
+#include <vector>
+#define T(c, w) do { if (!(c)) { printf("FAIL %s\n", w); return 1; } } while (0)
+typedef std::vector<uint8_t> Pic;
+static Pic blurred(int r, int gain, int off) {   // a page of squares, out of focus by r
+  const int W = 320, H = 240; Pic a(W * H), t(W * H), o(W * H);
+  for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) a[y * W + x] = ((x / 6 * 7 + y / 6 * 13) % 5 < 2) ? 20 : 220;
+  for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) { int s = 0, n = 0; for (int k = -r; k <= r; k++) if (x + k >= 0 && x + k < W) { s += a[y * W + x + k]; n++; } t[y * W + x] = s / n; }
+  for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) { int s = 0, n = 0; for (int k = -r; k <= r; k++) if (y + k >= 0 && y + k < H) { s += t[(y + k) * W + x]; n++; } o[y * W + x] = (uint8_t)(s / n * gain / 100 + off); }
+  return o; }
+int main() {
+  for (int f = 0; f <= 1000; f++) T(((cam5640Reg3603(f) & 0x3F) << 4 | cam5640Reg3602(f) >> 4) == f && !(cam5640Reg3603(f) & 0x80), "position to registers, the coil never powered down");
+  T(cam5640Reg3603(5000) == cam5640Reg3603(1000) && cam5640Reg3602(-5) == cam5640Reg3602(0), "held in range");
+  uint32_t last = ~0u; for (int r = 0; r < 8; r++) { const uint32_t s = camSharp(blurred(r, 100, 0).data(), 320, 240); T(s < last, "more blur, less sharp"); last = s; }
+  const uint32_t a = camSharp(blurred(2, 100, 0).data(), 320, 240), b = camSharp(blurred(2, 50, 60).data(), 320, 240); T(a && std::abs((int)a - (int)b) * 10 < (int)a, "a dimmer picture is about as sharp");
+  T(camSharp(Pic(320 * 240, 128).data(), 320, 240) == 0, "a blank wall is nothing");
+  for (int want : { 0, 130, 375, 642, 990 }) { int n = 0; uint32_t best = 0; const int at = camFindFocus([&](int f) -> long { n++; return camSharp(blurred(std::abs(f - want) / 15, 100, 0).data(), 320, 240); }, &best); T(at >= 0 && std::abs(at - want) <= 15 && n <= 30 && best, "the search finds it"); }
+  T(camFindFocus([](int) -> long { return 0; }) == -1 && camFindFocus([](int f) -> long { return f > 200 ? -1 : 5; }) == -1, "nothing in view, or stopped");
+  puts("camera: all ok"); }

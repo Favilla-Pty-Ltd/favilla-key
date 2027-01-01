@@ -307,10 +307,12 @@ static float ovAutoTune(){
   return best;
 }
 
+static bool ovCamUntested = false;
 static bool ovCamStart(){
   if(ovCamUp) return true;
   pwrBoost();
   cameraStart();
+  if(camIs5640(esp_camera_sensor_get())){ cameraStop(); pwrIdle(); ovCamUntested = true; return false; }   // its noise was never measured: no seed from it
   ovApplyCamSettings();
   ovAutoTune();
   float prev = -1.0f; int stable = 0, frames = 0;
@@ -762,7 +764,7 @@ static bool runEntropyOverlay(){
           } else { view = top = ST_SE_WARN; ovPaint(view, top); }
           break;
         case ST_SE_QR:
-          if(!ovCamStart()){ why = "Camera did not start"; failed = true; ovDrawFail(why); }
+          if(!ovCamStart()){ why = ovCamUntested ? "Camera not tested for seeds" : "Camera did not start"; failed = true; ovDrawFail(why); }
           else { ovFrames = 0; view = top = ST_CAM; ovPaint(view, top); }
           break;
         case ST_CAM:

@@ -132,7 +132,7 @@ static framesize_t g_camFrameSize = FRAMESIZE_QVGA;
 static bool g_camScanZoomApplied = false;   // per camera session; reset in cameraStop
 static void camApplyScanZoom(sensor_t* s){
   if(!s) return;
-  if(!g_camScanZoom || !s->set_res_raw){ return; }
+  if(!g_camScanZoom || !s->set_res_raw || s->id.PID == OV5640_PID){ return; }
   // mode=SVGA(1), offset (80,60), window 640x480, output 320x240, scale on, bin on
   int rc = s->set_res_raw(s, 1 /*OV2640_MODE_SVGA*/, 0, 0, 0, 80, 60, 640, 480, 320, 240, true, true);
   LOG_CAM("[CAM] scan zoom 2x (SVGA centre 640x480 -> 320x240): %s\n", rc==0 ? "applied" : "FAILED, full field");
@@ -150,7 +150,9 @@ static bool g_qrExposureDither = false;
 static int g_qrMissStreak = 0, g_qrAecIdx = 0;
 static const int g_qrAecTab[4] = { 40, 28, 56, 80 };
 
+#include "cam5640.h"   // 1 Jan 2027: the OV5640, a test
 static void camApplySensorTuning(sensor_t* s){
+  if(camIs5640(s)){ cam5640Tune(s); return; }   // nothing below is meant for it
   if(!(s && s->set_brightness && s->set_contrast && s->set_saturation)){
     LOG_CAM("[CAM] WARNING: sensor handle/vtable incomplete — skipping sensor config\n");
     return;

@@ -3188,6 +3188,7 @@ static const AdvRow kAdvRows[] = {
   {"RCE sim", "Hacked ESP32, bench only", MI_CHIP, false, []{ runRceSim(); }},
   {"RAM test", "Boot scrub, bench only", MI_CHIP, false, []{ runRamTest(); }},
   {"Seed card test", "Read words, bench only", MI_SCAN, false, []{ runSeedCardTest(); }},
+  {"Camera test", "Focus and QR, bench only", MI_SCAN, false, []{ runCameraTest(); }},
 #endif
 #ifdef FAVILLA_EMBERWILL
   {"Emberwill", "BETA: plan, Pulse now", MI_TIMER, false, []{ emwStatusScreen(); }},

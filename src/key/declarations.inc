@@ -193,6 +193,7 @@ static void runRceSim();                // defined in rce_sim.h (bench env only)
 static void rceRunChain_serial();       // serial "rce run" (rce_sim.h)
 static void rceRunDec_serial(const char* pin);   // serial "rce dec <pin>" (rce_sim.h)
 static void runRamTest();               // ram_test.h (bench env only)
+static void runCameraTest();            // camera_test.h (bench env only)
 static void runSeedCardTest();          // seed_card_test.h (bench env only), included after bitcoin_menu.inc
 static bool emberBenchSerial(const String& line);   // ember_bench.inc (bench env only, 28 Oct 2026)
 static void ramTestBootCheck();         // ram_test.h: runs in setup() after the scrub
