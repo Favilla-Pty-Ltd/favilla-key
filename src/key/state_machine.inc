@@ -2476,7 +2476,7 @@ void runStateMachine(){
           }
           if(fr<0 && urAirgapDec->err){
             // splice/metadata violation or corrupt — abort this sequence.
-            urAirgapFree();qrFound=false;
+            urAirgapFree();qrFound=false;g_airgapLivePreview=false;
             dispError("Bad UR sequence");errorPause();nextState=ST_MENU;break;
           }
           if(fr==1){
@@ -2495,6 +2495,7 @@ void runStateMachine(){
             // so the next Send showed the previous scan's last frame. Suspend
             // now; the ST_AIRGAP_SIGN entry path resumes with a fresh warm-up.
             urAirgapActive=false;
+            scanBarFinish();
             if(!QR_SCAN_LEGACY){ g_airgapLivePreview=false; cameraStop(); }
             // Two-door (11 Sep 2026): in a ceremony boot there has been NO daily
             // unlock, so wallet.exists/unlocked/hasSeed are all still false —

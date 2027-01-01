@@ -433,6 +433,7 @@ static void dispAirgapPreviewFrame(camera_fb_t* fb, int urGot, int urTotal){
 // overrun window that orphaned the GDMA channel) and still render the live view
 // from its own snapshot. Body is identical to the fb version; only the source
 // changes. rawBuf==NULL => neutral/torn handling (strips still paint).
+#include "scan_bar.h"
 static bool camIs5640(sensor_t* s);   // cam5640.h, included further down
 static void dispAirgapPreviewFrameRaw(const uint8_t* rawBuf, int rawW, int rawH, int urGot, int urTotal){
   bool frameOk = (rawBuf != NULL) && (rawW>0) && (rawH>0);
@@ -457,7 +458,8 @@ static void dispAirgapPreviewFrameRaw(const uint8_t* rawBuf, int rawW, int rawH,
   uint16_t accentCol = C_EB_BRASS;
   hdrSpr.fillSprite(TFT_BLACK);
   ftrSpr.fillSprite(TFT_BLACK);
-  if(urTotal>0){
+  const bool barOwn = scanBarRuns();   // the bar draws itself, on time (scan_bar.h)
+  if(urTotal>0 && !barOwn){
     const int barX=10, barY=7, barH=8;
     int barW=240 - barX*2;
     ftrSpr.drawRoundRect(barX,barY,barW,barH,2,C_VDIM);
@@ -472,7 +474,7 @@ static void dispAirgapPreviewFrameRaw(const uint8_t* rawBuf, int rawW, int rawH,
   uint16_t blackSw=swap16(TFT_BLACK);
   DISP_LOCK();
   if(HDR_H) hdrSpr.pushSprite(0, 0);
-  if(FTR_Y<240) ftrSpr.pushSprite(0, FTR_Y);
+  if(FTR_Y<240 && !barOwn) ftrSpr.pushSprite(0, FTR_Y);
   tft.setAddrWindow(0, HDR_H, 240, FTR_Y - HDR_H);
   tft.startWrite();
   for(int y=HDR_H; y<FTR_Y; y++){

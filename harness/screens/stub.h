@@ -104,6 +104,7 @@ static void pwrBoost(){} static void pwrIdle(){} static void autoNetCancel(){} s
 static void clearButtonPending(){} static void drainButtonsAfterTransition(unsigned long = 80, unsigned long = 0){}
 static bool tickSleepGesture(){ return false; }
 static char qrResultBuf[2048]; static bool qrFound = false, g_airgapLivePreview = false; static int g_airgapUrGot = 0, g_airgapUrTotal = 0; static unsigned long g_ceremonyStart = 0;
+static void scanBarFinish(){}
 static bool qrScanOnce(){ if (!g_script.empty() && g_script[0].key == '"') { snprintf(qrResultBuf, sizeof qrResultBuf, "%s", g_script[0].text.c_str()); g_script.pop_front(); g_polls = 0; qrFound = true; } return qrFound; }
 static void* ps_malloc(size_t n){ return malloc(n); }
 #define PS_ARRAY(T, name, N) T name[N]

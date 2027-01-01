@@ -182,7 +182,9 @@ static SemaphoreHandle_t dispMutex = NULL;
 #define DISP_UNLOCK() do { if(dispMutex) xSemaphoreGive(dispMutex); pmReleaseWake(); } while(0)
 
 void blHandoffOnPush();   // 10l: below (the door hand-off's fade-in)
+static volatile uint32_t g_dispPages = 0;   // every whole page drawn; the scan's bar stops at one (scan_bar.h)
 void dispPush() {
+  g_dispPages = g_dispPages + 1;
   // Light-sleep hold is inside DISP_LOCK/DISP_UNLOCK — see the macro comment.
   DISP_LOCK();
   spr.pushSprite(0, 0);

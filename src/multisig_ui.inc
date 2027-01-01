@@ -101,6 +101,7 @@ static int msScanUrOrText(const char* header, const char* prompt, uint8_t* out, 
       result = (int)n; break;
     }
   }
+  if (result > 0) scanBarFinish();
   g_airgapLivePreview = false; cameraStop(); pwrIdle();
   clearButtonPending(); drainButtonsAfterTransition();
   g_ceremonyStart = millis();
