@@ -4,6 +4,8 @@
 //   NEW   six words drawn at random (66 bits) and a check word made from them, shown
 //         with the four letters that go in the card's boxes. The card is then read
 //         back with the camera and compared, and the wallet's fingerprint shown.
+//   DICE  the same, from 30 rolls of a die and nothing else: SHA-256 of the digits, as the
+//         seed's dice page does it, so the words can be worked out again anywhere.
 //   TEST  reads a card, says whether its check word fits, then the fingerprint.
 //
 // Nothing is saved and nothing is logged: the words live in this page's memory and
@@ -31,10 +33,11 @@ static void ppaPage(const char* label, const char* head, const char* l1, const c
   dispPush();
 }
 
-// Six words at random and their check word. false: the secure chip gave no randomness.
-static bool ppaMake(int16_t idx[SC_PASS_WORDS]) {
+// Six words at random, or from the dice just rolled, and their check word. false: nothing to make them from.
+static bool ppaMake(int16_t idx[SC_PASS_WORDS], bool dice) {
   uint8_t ent[32]; bool ok;
-  { I2C_LOCK(); ok = generateSeedEntropy(ent, 32, nullptr); I2C_UNLOCK(); }   // the secure chip's, mixed with this processor's; no fallback
+  if (dice) { ok = g_diceRollValid; memcpy(ent, g_diceEntropy, 32); mbedtls_platform_zeroize(g_diceEntropy, sizeof g_diceEntropy); g_diceRollValid = false; }
+  else { I2C_LOCK(); ok = generateSeedEntropy(ent, 32, nullptr); I2C_UNLOCK(); }   // the secure chip's, mixed with this processor's; no fallback
   for (int i = 0; i < 6; i++) { int v = 0; for (int b = 0; b < 11; b++) { const int at = i * 11 + b; v = v << 1 | (ent[at / 8] >> (7 - at % 8) & 1); } idx[i] = ok ? (int16_t)v : -1; }
   idx[6] = ok ? (int16_t)scCheckWord(idx) : -1;
   mbedtls_platform_zeroize(ent, sizeof ent);
@@ -46,7 +49,7 @@ static void ppaDrawWords(const int16_t* idx) {
   fEnd(); spr.fillSprite(C_BG);
   uiTrackLabel("PASSPHRASE", 120, 11, C_EB_BRASS);
   fEndHard(); spr.loadFont(FONT_Archivo_Regular_13); spr.setTextColor(C_EB_GREY);
-  { const char* h = "Brass letters go in the boxes."; spr.drawString(h, 120 - spr.textWidth(h) / 2, 30); }
+  { const char* h = "Write the brass letters in CAPITALS."; spr.drawString(h, 120 - spr.textWidth(h) / 2, 30); }
   for (int i = 0; i < SC_PASS_WORDS; i++) {
     const int y = 51 + i * 23; char num[12], four[5]; snprintf(num, sizeof num, "%d", i + 1);
     fEndHard(); spr.loadFont(FONT_Archivo_Regular_13); spr.setTextColor(C_EB_GREY);
@@ -72,13 +75,14 @@ static void ppaShowPrint(const uint8_t fp[4], const uint8_t* fpWords, bool mine)
   fEndHard(); spr.loadFont(FONT_Archivo_Regular_13); spr.setTextColor(C_EB_GREY);
   auto line = [](const char* s, int y) { spr.drawString(s, 120 - spr.textWidth(s) / 2, y); };
   line("Write it on the back of the card.", 84);
+  line("The passphrase is all lowercase.", 102);
   if (fpWords) {
-    char w[48]; ppFpHex(fpWords, h); snprintf(w, sizeof w, "Without the passphrase: %s", h); line(w, 114);
-    if (mine) line("Your words are this KEY's.", 132);
-    line("To use it, wipe the KEY and restore", 162); line("your words with this passphrase.", 180);
+    char w[48]; ppFpHex(fpWords, h); snprintf(w, sizeof w, "Without the passphrase: %s", h); line(w, 130);
+    if (mine) line("Your words are this KEY's.", 148);
+    line("To use it, wipe the KEY and restore", 176); line("your words with this passphrase.", 194);
   } else {
-    line("The KEY locks now. Open Bitcoin", 114); line("again to use this wallet. It asks for", 132);
-    line("a passphrase again once it has been", 150); line("switched off and on.", 168);
+    line("The KEY locks now. Open Bitcoin", 132); line("again to use this wallet. It asks for", 150);
+    line("a passphrase again once it has been", 168); line("switched off and on.", 186);
   }
   fEndHard();
   uiCornerAnswers("", "DONE");
@@ -154,12 +158,14 @@ static void ppaPrint(const char* pass, const char* head) {
   if (asks) ppaPrintBySigner(pass); else ppaPrintByWords(pass);
 }
 
-static void ppaNew() {
+static void ppaNew(bool dice) {
   int16_t idx[SC_PASS_WORDS]; char made[PP_MAX + 1] = {0}, card[PP_MAX + 1] = {0};
   struct Wipe { int16_t* i; char* a; char* b; ~Wipe() { mbedtls_platform_zeroize(i, sizeof(int16_t) * SC_PASS_WORDS); mbedtls_platform_zeroize(a, PP_MAX + 1); mbedtls_platform_zeroize(b, PP_MAX + 1); } } _w{ idx, made, card };
-  ppaPage("PASSPHRASE", "Have a card ready", "You will see 7 words, once.", "Write them on a passphrase card,", "where nobody can watch.", "BACK", "SHOW");
+  if (dice) ppaPage("PASSPHRASE", "Card and die ready?", "Roll a die 30 times, entering each.", "Then write the 7 words on a card,", "where nobody can watch.", "BACK", "ROLL");
+  else      ppaPage("PASSPHRASE", "Have a card ready", "You will see 7 words, once.", "Write them on a passphrase card,", "where nobody can watch.", "BACK", "SHOW");
   if (scWaitKey() != 2) return;
-  if (!ppaMake(idx) || !scJoin(idx, SC_PASS_WORDS, made, sizeof made)) { dispError("Random source failed"); errorPause(); return; }
+  if (dice) { drainButtonsAfterTransition(); runDiceRoll(DICE_ROLL_PASS); if (!g_diceRollValid) return; }   // BACK with no rolls left
+  if (!ppaMake(idx, dice) || !scJoin(idx, SC_PASS_WORDS, made, sizeof made)) { dispError("Random source failed"); errorPause(); return; }
   for (;;) {
     ppaDrawWords(idx);
     const int k = scWaitKey();
@@ -196,14 +202,14 @@ static void ppaTest() {
 }
 
 void runPassphraseApp() {
-  static const char* items[] = { "New passphrase", "Test a card" };
-  static const char* descs[] = { "6 random words and a check", "Scan it. Nothing is kept" };
-  static const uint8_t icons[] = { MI_KEY, MI_SCAN };
+  static const char* items[] = { "New passphrase", "New from dice", "Test a card" };
+  static const char* descs[] = { "6 random words and a check", "30 rolls make the words", "Scan it. Nothing is kept" };
+  static const uint8_t icons[] = { MI_KEY, MI_DICE, MI_SCAN };
   for (;;) {
     g_ceremonyStart = millis();
-    const int pick = msPickFrom("Passphrase", items, 2, descs, icons, MI_KEYSHIELD);
+    const int pick = msPickFrom("Passphrase", items, 3, descs, icons, MI_KEYSHIELD);
     if (pick < 0) return;
-    if (pick == 0) ppaNew(); else ppaTest();
+    if (pick == 2) ppaTest(); else ppaNew(pick == 1);
     drainButtonsAfterTransition();
   }
 }

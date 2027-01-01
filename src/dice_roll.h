@@ -36,6 +36,7 @@
 
 #define DICE_ROLL_MIN_24     99            // 99 * log2(6) = 255.9 bits  (matches Coldcard)
 #define DICE_ROLL_MIN_12     50            // 50 * log2(6) = 129.2 bits
+#define DICE_ROLL_PASS       30            // 30 * log2(6) = 77.5 bits, for a passphrase's 66 (passphrase_app.h)
 
 static uint8_t g_diceRollBuf[DICE_ROLL_MAX];  // one digit per roll (value 1..6)
 static int     g_diceRollCount = 0;
@@ -153,7 +154,9 @@ static DiceQuality diceQuality(){
   for(int f = 1; f <= 6; f++){ if(q.counts[f] < q.minCount) q.minCount = q.counts[f]; if(q.counts[f] > q.maxCount) q.maxCount = q.counts[f]; }
   q.seqPct = (g_diceRollCount > 1) ? (seq * 100) / (g_diceRollCount - 1) : 0;
   int n = g_diceRollCount;
-  q.ok = (q.minCount > 0) && (q.maxCount * 100 <= n * 40) && (q.longestRun < 8) && (q.seqPct <= 60);
+  // 30 real rolls miss one face 1 time in 40, so a short run may: with the limits below 1 honest set in 400 is refused.
+  int missing = 0; for(int f = 1; f <= 6; f++) missing += !q.counts[f];
+  q.ok = (missing <= (n < 50 ? 1 : 0)) && (q.maxCount * 100 <= n * (n < 50 ? 45 : 40)) && (q.longestRun < 8) && (q.seqPct <= 60);
   return q;
 }
 
@@ -243,6 +246,7 @@ static void runDiceRoll(int target){
     esp_task_wdt_reset();
     delay(5);
   }
+  mbedtls_platform_zeroize(g_diceRollBuf, sizeof(g_diceRollBuf));   // rolls taken back are still in it
 }
 
 #endif // FAVILLA_DICE_ROLL_H

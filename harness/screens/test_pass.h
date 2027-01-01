@@ -36,6 +36,19 @@ static void ceremonyFinish(const char*){ log_ += "locked;"; throw Slept(); }
 static bool scRestoreFromCard(int n, char w[24][12]){ log_ += "seedcard;"; for (int i = 0; i < n; i++) snprintf(w[i], 12, "%s", i == n - 1 ? "about" : "abandon"); return true; }
 static bool bip39_validate_mnemonic(const char* const*, int){ return true; } static bool bip39_mnemonic_to_seed(const char* m, const char* p, uint8_t s[64]){ seedText = m; memset(s, *p ? 0x5b : g_btc_master_fp[0], 64); s[1] = g_btc_master_fp[1]; s[2] = g_btc_master_fp[2]; s[3] = g_btc_master_fp[3]; if (*p) held = p; return true; }
 static bool ppMasterFingerprint(const uint8_t s[64], uint8_t f[4]){ memcpy(f, s, 4); return true; }
+#define C_BORDER2 0x31A6
+#define C_GREEN C_EB_BRASS
+static void buzzerOK(){} static void buzzerFail(){}
+#include "dice_entropy.h"
+#define DICE_ROLL_PASS 30
+#define DICE_ROLL_MIN_24 99
+#define DICE_GRID_COLS 10
+#define DICE_GRID_ROWS 5
+#define DICE_CELL 18
+#define DICE_GAP 3
+#define DICE_GRID_X 15
+#define DICE_GRID_Y 104
+static uint8_t g_diceRollBuf[DICE_ROLL_MAX]; static int g_diceRollCount = 0; static bool g_diceRollValid = false; static uint8_t g_diceEntropy[32];
 #include "pass.h"
 static int word(const char* w){ for (int i = 0; i < 2048; i++) if (!strcmp(BIP39_WORDS[i], w)) return i; return -1; }
 static void deal(){ const char* w[7] = { "dynamic", "cake", "little", "detail", "world", "fix", "blood" }; for (int i = 0; i < 7; i++) { card[i] = (int16_t)word(w[i]); sure[i] = 9000; } scans = 0; log_.clear(); title.clear(); fix.clear(); camOk = true; }
@@ -61,9 +74,9 @@ static void test(){
   const char* const MADE = "ability clean orbit city over account scan";
   auto made = [&]{ deal(); char t[101]; snprintf(t, sizeof t, "%s", MADE); int k = 0; for (char* w = strtok(t, " "); w; w = strtok(nullptr, " ")) card[k++] = (int16_t)word(w); held.clear(); seedText.clear(); budget = 5; rngOk = pinOk = true; };
   auto app = [&](const char* keys){ bool slept = false; run(keys, [&]{ try { runPassphraseApp(); } catch (Slept&) { slept = true; } }); return slept; };
-  made(); app(""); CHECK(has("NEWPASSPHRASE") && has("TESTACARD"), "two rows"); save("passapp-menu"); app("E"); save("passapp-ready");
+  made(); app(""); CHECK(has("NEWPASSPHRASE") && has("NEWFROMDICE") && has("TESTACARD"), "three rows"); save("passapp-menu"); app("E"); save("passapp-ready");
   app("EE"); CHECK(has("abil") && has("check") && has("TEST"), "the words, as worked out apart from this code"); save("passapp-words"); app("EEB"); CHECK(has("Leave the words?"), "leaving asks"); save("passapp-leave"); app("EEBE"); CHECK(has("NEWPASSPHRASE"), "and leaves");
-  made(); rngOk = false; app("EE"); CHECK(g_said == "ERROR Random source failed" && !has("Brass"), "no randomness, no words");
+  made(); rngOk = false; app("EE"); CHECK(g_said == "ERROR Random source failed" && !has("brass"), "no randomness, no words");
   made(); app("EEEE"); CHECK(has("CHECK") && !has("USE IT"), "the card's words, to check");
   favilla::kind = 1; made(); app("EEEEE"); CHECK(has("Your card works") && has("enter your BTC"), "the card matches"); save("passapp-works-signer"); app("EEEEEB"); CHECK(has("NEWPASSPHRASE") && held.empty(), "DONE asks the signer nothing");
   made(); CHECK(!app("EEEEEE"), "shown until ENTER"); CHECK(has("5ac109fe") && held == MADE, "the signer's fingerprint for this passphrase"); save("passapp-print-signer"); made(); CHECK(app("EEEEEEE") && log_.find("locked;") != std::string::npos, "then the KEY locks");
@@ -71,8 +84,18 @@ static void test(){
   favilla::kind = 0; made(); app("EEEEE"); CHECK(has("your seed words."), "another wallet needs the words"); save("passapp-works-words"); g_usb = true; app("EEEEEE"); CHECK(has("USB data is on") && log_.find("seedcard") == std::string::npos, "never with USB data on"); save("passapp-usb"); g_usb = false;
   made(); app("EEEEEE"); save("passapp-seed"); made(); app("EEEEEEE"); CHECK(has("5b") && held == MADE && has("Your words are this KEY's.") && seedText.find("abandon abandon") == 0 && seedText.size() > 90, "the fingerprint, with and without"); save("passapp-print-words"); CHECK(!strcmp(g_wordTitle, "RESTORE SEED"), "title back");
   made(); fix = "zoo"; app("EEEEEEDDE"); CHECK(title == "SEED WORDS" && seedText.find("zoo zoo") == 0, "typed words");
-  made(); card[2] = (int16_t)word("zoo"); app("EEEEEH"); CHECK(has("Word 3 is different") && has("Your card reads zoo."), "a wrong word is named"); save("passapp-different"); app("EEEEEHB"); CHECK(has("Brass letters go in the boxes."), "back to the words");
-  deal(); app("EEEEE"); CHECK(has("7 words are different"), "another card"); deal(); app("DE"); CHECK(has("Scan your card"), "TEST A CARD"); app("DEEE"); CHECK(has("Your card reads"), "and its check word fits");
+  made(); card[2] = (int16_t)word("zoo"); app("EEEEEH"); CHECK(has("Word 3 is different") && has("Your card reads zoo."), "a wrong word is named"); save("passapp-different"); app("EEEEEHB"); CHECK(has("Write the brass letters in CAPITALS."), "back to the words");
+  deal(); app("EEEEE"); CHECK(has("7 words are different"), "another card"); deal(); app("DDE"); CHECK(has("Scan your card"), "TEST A CARD"); app("DDEEE"); CHECK(has("Your card reads"), "and its check word fits");
+  // from dice: the words are worked out apart from this code (docs/PASSPHRASE_CARD.md, "From dice")
+  auto rolls = [](const char* r){ std::string k; int v = 1; for (; *r; r++) { while (v != *r - '0') { k += 'D'; v = v % 6 + 1; } k += 'E'; } return k; };
+  auto clean = [&]{ for (uint8_t b : g_diceRollBuf) if (b) return false; for (uint8_t b : g_diceEntropy) if (b) return false; return !g_diceRollValid; };
+  const char* const R30 = "314153265351413263415265341256"; const std::string go = "DEE", all = go + rolls(R30);
+  app("DE"); CHECK(has("Card and die ready?"), "what it takes"); save("passapp-dice-ready"); app((go + rolls("3141532653")).c_str()); CHECK(has("10") && has("/ 30"), "ten in"); save("passapp-dice-roll");
+  app(all.c_str()); CHECK(has("Looks rolled, not typed"), "thirty: looked at"); save("passapp-dice-done"); made(); rngOk = false; app((all + "E").c_str()); save("passapp-dice-words");
+  for (const char* w : { "room", "pros", "atom", "word", "push", "affo", "gaug" }) CHECK(has(w), "the dice's words, with nothing of the KEY's in them"); CHECK(clean(), "no rolls left behind");
+  app((all + "BE").c_str()); CHECK(has("Looks rolled"), "BACK takes the last roll away, ENTER puts it in again"); app((go + "EEEBBBB").c_str()); CHECK(has("NEWPASSPHRASE") && clean(), "BACK past the first roll leaves, and wipes");
+  app((go + std::string(30, 'E')).c_str()); CHECK(has("These look typed"), "thirty ones are refused"); app((go + std::string(31, 'E')).c_str()); CHECK(has("These look typed") && !has("brass"), "ENTER does not get past it"); app((go + rolls("314153245351413243415245341254")).c_str()); CHECK(has("Looks rolled"), "one face missing is fair in 30");
+  made(); { char t[] = "room prosper atom word push afford gauge"; int k = 0; for (char* w = strtok(t, " "); w; w = strtok(nullptr, " ")) card[k++] = (int16_t)word(w); } app((all + "EEEE").c_str()); CHECK(has("Your card works"), "and the card is checked the same way");
 }
 #undef LOG_KEY
 }

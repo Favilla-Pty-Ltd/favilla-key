@@ -28,6 +28,7 @@ PASS = [("key/radio_power.inc", ["uiAsk"]),
         ("passphrase.h", ["=static const uint8_t PP_ICON_DOOR_A4[", "ppIconWords", "ppIconKeys", "ppIconQr", "ppIconCard", "ppIconDoor", "ppCard", "ppNotice", "ppEntryMethod", "ppCheckNow", "ppCollectDoor"]),
         ("seed_card_core.h", ["scCheckWord", "scJoin"]),
         ("seed_card_test.h", ["scWaitKey", "scRows", "scSideName", "scRealPage", "scRealReview", "scPassFromCard"]),
+        ("dice_roll.h", ["diceRollHash", "diceDrawFace", "diceDrawGrid", "diceDrawHash", "diceRollDraw", "=struct DiceQuality {", "diceQuality", "diceReviewDraw", "diceRollReview", "diceRollFinish", "runDiceRoll"]),
         ("passphrase_app.h", ["ppaPage", "ppaMake", "ppaDrawWords", "ppaShowPrint", "ppaPrintBySigner", "ppaPrintByWords", "ppaPrint", "ppaNew", "ppaTest", "runPassphraseApp"])]
 # The NOSTR page and Settings (test_nostr.h has what is around them). "=" is a table or a struct, copied to its closing };
 NOSTR = [("key/menus.inc", ["menuPick", "browsersLine", "nostrSites", "nostrApps", "runNostrMenu", "networkChangeMode", "runNetworkMenu", "runScreenMenu", "runSoundMenu", "runSleepMenu",

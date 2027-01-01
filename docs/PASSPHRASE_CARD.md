@@ -12,6 +12,19 @@ camera. Since 11jw (1 January 2027). Print the card with `tools/make_passphrase_
 - The passphrase is all seven words in full, lowercase, one space between, nothing before or after. Any other wallet takes
   that text. It needs to know nothing about the check word.
 
+### From dice
+
+NEW FROM DICE (11jz) makes the six words from 30 rolls of a die and nothing else: no randomness of the KEY's goes in, so the
+words are as good as the rolls. 30 rolls are 77 bits, more than the 66 the words hold.
+
+Write the rolls as digits with nothing between them and take SHA-256 of that text. The first 66 bits, 11 at a time, are the
+six words' places in the list. This is the seed's own dice rule (`src/dice_entropy.h`), cut shorter. The check word follows
+as below. Example: `314153265351413263415265341256` gives `room prosper atom word push afford` and `gauge`.
+
+`tools/passphrase_from_dice.py` does the same away from the KEY. Check the KEY with rolls made up for the test. Rolls typed
+into a computer are no longer secret, and neither are their words. The KEY refuses rolls that look typed (a run of eight, one
+face far too often, two faces never seen), which honest dice do less than 1 time in 400.
+
 The card holds the first 4 letters of each word, which is enough to tell every word in the list apart.
 
 ## The check word
@@ -24,7 +37,7 @@ Example: `dynamic cake little detail world fix` gives `blood`. The KEY's code is
 
 ## On the KEY
 
-- BITCOIN, Settings, Passphrase: NEW PASSPHRASE shows the words, reads the card back and compares it. TEST A CARD reads a
+- BITCOIN, Settings, Passphrase: NEW PASSPHRASE and NEW FROM DICE show the words, read the card back and compare it. TEST A CARD reads a
   card and says whether its check word fits. Nothing is saved or logged.
 - SCAN CARD is offered wherever the KEY asks for a passphrase. If the check word does not fit it says so; an owner who chose
   all seven words can hold ENTER to use them as they are.
