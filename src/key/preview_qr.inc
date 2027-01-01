@@ -438,14 +438,18 @@ static void dispAirgapPreviewFrameRaw(const uint8_t* rawBuf, int rawW, int rawH,
   const int CAM_W = frameOk ? rawW : 1;
   const int CAM_H = frameOk ? rawH : 1;
   const int X_OFF=0;
-  const int HDR_H=22, FTR_Y=218;
+  // 1 Jan 2027: the OV5640's picture is good to its edges, so it fills the screen: no black frame and no dimming
+  // around the brackets. The progress strip is there only while a code in parts is being read. The screen shows
+  // sensor columns 40..279 and all 240 rows, so nothing outside the picture is ever read.
+  const bool full = frameOk && rawW==320 && rawH==240 && camIs5640(esp_camera_sensor_get());
+  const int HDR_H = full ? 0 : 22, FTR_Y = full && urTotal<=0 ? 240 : 218;
   const int vx=VF_X, vy=VF_Y, vw=VF_W, vh=VF_H; (void)vx; (void)vy; (void)vw; (void)vh;   // geometry now in vfClass()
   static TFT_eSprite hdrSpr(&tft), ftrSpr(&tft);
   static bool spritesInit=false;
   if(!spritesInit){
     hdrSpr.setColorDepth(16); ftrSpr.setColorDepth(16);
     hdrSpr.setAttribute(PSRAM_ENABLE, 1); ftrSpr.setAttribute(PSRAM_ENABLE, 1); // reclaim ~21K internal -> PSRAM
-    hdrSpr.createSprite(240,HDR_H); ftrSpr.createSprite(240,22);
+    hdrSpr.createSprite(240,22); ftrSpr.createSprite(240,22);
     spritesInit=true;
   }
   uint16_t accentCol = C_EB_BRASS;
@@ -465,8 +469,8 @@ static void dispAirgapPreviewFrameRaw(const uint8_t* rawBuf, int rawW, int rawH,
   uint16_t acSw=swap16(accentCol);
   uint16_t blackSw=swap16(TFT_BLACK);
   DISP_LOCK();
-  hdrSpr.pushSprite(0, 0);
-  ftrSpr.pushSprite(0, FTR_Y);
+  if(HDR_H) hdrSpr.pushSprite(0, 0);
+  if(FTR_Y<240) ftrSpr.pushSprite(0, FTR_Y);
   tft.setAddrWindow(0, HDR_H, 240, FTR_Y - HDR_H);
   tft.startWrite();
   for(int y=HDR_H; y<FTR_Y; y++){
@@ -483,7 +487,7 @@ static void dispAirgapPreviewFrameRaw(const uint8_t* rawBuf, int rawW, int rawH,
     for(int x=0;x<240;x++){
       uint16_t px;
       uint8_t vf=vfClass(x,y);
-      const int SIDE_W = 24;
+      const int SIDE_W = full ? 0 : 24;
       if(x < SIDE_W || x >= 240-SIDE_W){
         px = blackSw;
       } else if(frameOk){
@@ -497,7 +501,7 @@ static void dispAirgapPreviewFrameRaw(const uint8_t* rawBuf, int rawW, int rawH,
         // keeps the index in range for negative offsets too.
         srcY = ((srcY % CAM_W) + CAM_W) % CAM_W;
         uint8_t g=src[srcY*CAM_W+srcX];
-        if(vf==1) g=vfDim(g);
+        if(vf==1 && !full) g=vfDim(g);
         px=swap16(((g&0xF8)<<8)|((g&0xFC)<<3)|(g>>3));
       } else {
         px=blackSw;
