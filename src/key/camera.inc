@@ -482,6 +482,12 @@ bool cameraPreInit(){
 // itself, so every camera user has it; cameraStop() already releases it, and
 // a start that fails releases it here.
 static void cameraStartInner();
+// A camera left running holds the last scan's picture: four are taken and dropped before a new scan reads any. Not after
+// an OV5640 has just started: its own check ends on new pictures (1 Jan 2027, about 0.4 s of every scan).
+static void camFlushStale(){
+  if(!cameraRunning || (camIs5640(esp_camera_sensor_get()) && g_cam56FreshAt && millis() - g_cam56FreshAt < 500)) return;
+  for(int f = 0; f < 4; f++){ camera_fb_t* sf = esp_camera_fb_get(); if(sf) esp_camera_fb_return(sf); vTaskDelay(pdMS_TO_TICKS(25)); }
+}
 void cameraStart(){
   if(cameraRunning) return;
   camHoldWake();                       // idempotent: a caller that took it first keeps one hold
@@ -862,6 +868,7 @@ static void cameraStartInner(){
   cameraRunning=true;
 }
 void cameraStop(){
+  scanWaitEnd();
   g_camScanZoomApplied=false;   // V22.9: next session re-applies the scan crop (resume resets the sensor)
   camReleaseWake("stopped");   // 10q: scan over - only the hold a scan took
   qrDiagFlush();     // V22.x: dump the deferred scan diagnostics now (serial safe — scan ended)

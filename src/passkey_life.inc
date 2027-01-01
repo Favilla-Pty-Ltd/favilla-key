@@ -684,13 +684,11 @@ static bool totpYesNo(uint32_t& lp);   // below
 static void pwHead(const char* label, const char* detail);   // below
 static int rcScan(recoveryqr::Out* o){   // 0 scanned, -1 left
   for(;;){
-    spr.fillSprite(C_BG);
-    pwHead("RECOVERY CODES", "Hold the codes QR to the camera");
-    dispPush(); delay(400);
+    scanWaitBegin("RECOVERY CODES", "Point it at the codes QR");
     pwrBoost(); camHoldWake();
     cameraStart(); qrFound = false;
     if(!cameraRunning) return -1;
-    for(int f = 0; f < 4; f++){ camera_fb_t* sf = esp_camera_fb_get(); if(sf) esp_camera_fb_return(sf); vTaskDelay(pdMS_TO_TICKS(25)); }
+    camFlushStale();
     qrResultBuf[0] = 0; qrDiagReset(); qrDumpReset();
     g_airgapLivePreview = true; g_airgapUrGot = 0; g_airgapUrTotal = 0;
     unsigned long qs = millis(), lastQR = 0; bool got = false;
@@ -2198,13 +2196,11 @@ static void pwDrawLoginReview(const char* site, const char* user, int sel){
 }
 static bool pwScanText(const char* what, char* out, size_t cap, char* userOut, bool review){   // review false: sign in by QR (the entry screen is the check)
   for(;;){
-    spr.fillSprite(C_BG);
-    pwHead(what, "Hold the QR to the camera");
-    dispPush(); delay(400);
+    { char up[24]; size_t i = 0; for(; what[i] && i + 1 < sizeof up; i++) up[i] = what[i] >= 'a' && what[i] <= 'z' ? what[i] - 32 : what[i]; up[i] = 0; scanWaitBegin(up, "Point it at the QR code"); }
     pwrBoost(); camHoldWake();   // 10u: the scan's own hold, and its record
     cameraStart(); qrFound = false;
     if(!cameraRunning) return false;   // start failed: the error screen is already shown
-    for(int f = 0; f < 4; f++){ camera_fb_t* sf = esp_camera_fb_get(); if(sf) esp_camera_fb_return(sf); vTaskDelay(pdMS_TO_TICKS(25)); }
+    camFlushStale();
     qrResultBuf[0] = 0; qrDiagReset(); qrDumpReset();
     g_airgapLivePreview = true; g_airgapUrGot = 0; g_airgapUrTotal = 0;
     unsigned long qs = millis(), lastQR = 0; bool got = false;
@@ -2747,13 +2743,11 @@ static bool totpYesNo(uint32_t& lp){
 // The camera, for a code QR (up to the QR buffer): pwScanText caps text at 100.
 static int totpScan(otpauth::Entry* e){
   for(;;){
-    spr.fillSprite(C_BG);
-    pwHead("ADD A CODE", "Hold the setup QR to the camera");
-    dispPush(); delay(400);
+    scanWaitBegin("ADD A CODE", "Point it at the setup QR");
     pwrBoost(); camHoldWake();   // 10u: the scan's own hold, and its record
     cameraStart(); qrFound = false;
     if(!cameraRunning) return -1;
-    for(int f = 0; f < 4; f++){ camera_fb_t* sf = esp_camera_fb_get(); if(sf) esp_camera_fb_return(sf); vTaskDelay(pdMS_TO_TICKS(25)); }
+    camFlushStale();
     qrResultBuf[0] = 0; qrDiagReset(); qrDumpReset();
     g_airgapLivePreview = true; g_airgapUrGot = 0; g_airgapUrTotal = 0;
     unsigned long qs = millis(), lastQR = 0; bool got = false;

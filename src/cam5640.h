@@ -200,6 +200,7 @@ static void cam5640Redrive(sensor_t* s, int n) {
 // scan opened on a distorted picture, and opening it again cured it). The sensor draws its test bars for two or three
 // pictures, which are compared with what they must be; if they are wrong the capture is started once more. False when
 // that did not help: the caller restarts the sensor. The capture is running on return either way.
+static uint32_t g_cam56FreshAt = 0;      // when a start last ended with new pictures (camFlushStale)
 static bool g_cam56OrderOff = false;   // clean lines in an order this sensor always gives: not a fault, stop asking
 static bool cam5640Start(sensor_t* s) {
   if (g_camFrameSize != FRAMESIZE_QVGA) { cam_start(); return true; }
@@ -217,6 +218,7 @@ static bool cam5640Start(sensor_t* s) {
   }
   s->set_reg(s, 0x503D, 0xFF, 0x00);
   for (int i = 0; i < 2 && !dead; i++) { camera_fb_t* f = esp_camera_fb_get(); if (!f) break; esp_camera_fb_return(f); }   // no bars on the screen
+  g_cam56FreshAt = millis();
   LOG_BOOT("[CAM] OV5640 start check: %s, %lu of 1000 wrong, order %s, %d start(s), %lu ms\n", ok ? "good" : "BAD PICTURE", (unsigned long)bad, order ? "right" : "WRONG", tries, (unsigned long)(millis() - t0));
   if (!ok && bad <= 20) g_cam56Orders++; else if (ok) g_cam56Orders = 0;
   if (g_cam56Orders >= 3) { g_cam56OrderOff = true; LOG_BOOT("[CAM] OV5640: the bars come in this order every time, taken as right\n"); }

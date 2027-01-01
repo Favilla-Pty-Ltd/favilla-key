@@ -153,6 +153,7 @@ void runStateMachine(){
         dispBunkerStatus();
         break;
       case ST_SCANNING:
+        if(!cameraRunning) scanWaitBegin("SCAN QR", "Point it at a code");   // 1 Jan 2027: at once, not after the camera is up
         heapIntegrity("scan-entry");   // DIAG: is the heap already corrupt before we touch the camera?
         pwrBoost(); // camera + QR decode needs full speed
         camHoldWake(); // camera DMA capture can't tolerate light sleep (10q: the scan's own hold)
@@ -281,19 +282,11 @@ void runStateMachine(){
         // few frames (return each — fb_count=1 starves if not returned) with small
         // delays so a fresh capture replaces the leftover before the scan loop runs.
         if(cameraRunning){
-          for(int _f=0; _f<4; _f++){
-            camera_fb_t* _sf=esp_camera_fb_get();
-            if(_sf) esp_camera_fb_return(_sf);
-            vTaskDelay(pdMS_TO_TICKS(25));
-          }
+          camFlushStale();
         }
         qrResultBuf[0]=0;   // clear any leftover decode result so a stale frame can't re-route
         g_airgapLivePreview=true; g_airgapUrGot=0; g_airgapUrTotal=0;  // V22: live camera feed via qrScanOnce (lets the user aim)
-        spr.fillSprite(C_BG);
-        uiHeader("SCAN QR");
-        fSet(F_HEAD); spr.setTextColor(C_TEXT2);
-        fDrawCentre("Starting camera...", 120, 108); fEnd();
-        dispPush();break;
+        break;
       case ST_SHOW_BUNKER_QR: {
         // Two-QR pager: https-wrapped (favillakey.io/bunker autofill) + raw
         // bunker:// (third-party apps). Blocking; handles its own input loop.
@@ -334,34 +327,16 @@ void runStateMachine(){
         // uninterrupted. A COLD entry (from the menu, camera not yet warm) still
         // gets the brief splash because cameraStart() genuinely takes a moment.
         bool warmHandoff = (lastState==ST_SCANNING && cameraRunning);
+        if(!warmHandoff) scanWaitBegin(g_ceremonyBoot || trueAirgap ? "AIRGAP SIGN" : "SIGN", g_ceremonyBoot ? "Point it at the transaction" : "Point it at the event to sign");
         cameraStart();qrFound=false;
         // V22.x: flush stale frames (resident camera holds the last frame). NOTE:
         // do NOT clear qrResultBuf here — the ST_SCANNING->ST_AIRGAP_SIGN handoff
         // carries the first UR frame in it; the UR decoder is idempotent on repeat
         // part indices, so flushing the camera buffer is safe and avoids a stale view.
         if(cameraRunning){
-          for(int _f=0; _f<4; _f++){
-            camera_fb_t* _sf=esp_camera_fb_get();
-            if(_sf) esp_camera_fb_return(_sf);
-            vTaskDelay(pdMS_TO_TICKS(25));
-          }
+          camFlushStale();
         }
         g_airgapLivePreview=true; g_airgapUrGot=0; g_airgapUrTotal=0;  // V21_2: continuous live view + progress footer
-        if(!warmHandoff){
-          // Cold entry only: brief static frame while the camera warms. The live
-          // preview (drawn by qrScanOnce via dispAirgapPreviewFrame) replaces it
-          // on the very next decode cycle. No "BACK cancel" hint — matches the
-          // no-hints UI; BACK still cancels.
-          spr.fillSprite(C_BG);
-          uiHeader(g_ceremonyBoot ? "AIRGAP CEREMONY"
-                                  : (trueAirgap?"Airgap Sign":"Sign"),
-                   trueAirgap?C_GREEN:C_EB_BRASS);
-          fSet(F_HEAD); spr.setTextColor(C_TEXT2);
-          fDrawCentre(g_ceremonyBoot ? "Scan transaction QR"
-                                     : "Scan unsigned event QR", 120, 108);
-          fEnd();
-          dispPush();
-        }
         drainButtonsAfterTransition();  // drop presses queued during cameraStart() so they don't leak into the scan loop
         break;
       }

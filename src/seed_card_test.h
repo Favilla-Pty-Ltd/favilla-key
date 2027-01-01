@@ -406,7 +406,7 @@ static int scRealReview(int part, int n, int16_t* idx, uint16_t* margin) {
 static bool scRestoreFromCard(int n, char out[24][12]) {
   scRealPage("Scan your words", "Lay the card flat, in good light.", "All 24 boxes of one side in view.", "ENTER reads it.", "BACK", "START");
   if (scWaitKey() != 2) return false;
-  scRealPage("Starting the camera", cam5640Seen() ? "A moment." : "This can take 20 seconds.", nullptr, nullptr, nullptr, nullptr);
+  scanWaitBegin("SEED CARD", cam5640Seen() ? "Lay the card flat" : "This can take 20 seconds");
   int16_t idx[24]; uint16_t margin[24]; bool have[4] = {}; bool ok = false;
   for (int i = 0; i < 24; i++) { idx[i] = -1; margin[i] = 0; }
   uint8_t* frame = scOpen();
@@ -445,7 +445,7 @@ static bool scPassFromCard(char* out, size_t cap, const char* use) {
   struct Off { ~Off() { g_scPass = false; g_scReal = false; g_scUse = "USE IT"; } } _off;
   scRealPage("Scan your card", "Lay the card flat, in good light.", "All 28 boxes in view.", "ENTER reads it.", "BACK", "START");
   if (scWaitKey() != 2) return false;
-  scRealPage("Starting the camera", cam5640Seen() ? "A moment." : "This can take 20 seconds.", nullptr, nullptr, nullptr, nullptr);
+  scanWaitBegin("PASSPHRASE CARD", cam5640Seen() ? "Lay the card flat" : "This can take 20 seconds");
   int16_t idx[24]; uint16_t margin[24]; bool ok = false;
   for (int i = 0; i < 24; i++) { idx[i] = -1; margin[i] = 0; }
   uint8_t* frame = scOpen();

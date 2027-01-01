@@ -31,11 +31,7 @@
 // Returns true with qrResultBuf valid. Same qrScanOnce() pattern as
 // ab_scan_to_add(): synchronous, live preview, camera torn down on exit.
 static bool msScanOneQr(const char* header, const char* prompt, unsigned long timeoutMs) {
-  spr.fillSprite(C_BG);
-  uiHeaderIcon(header, C_BTC_ACCENT, MI_SCAN);
-  fSet(F_BODY); spr.setTextColor(C_EB_GREY);
-  fDrawCentre(prompt, 120, 108); fEnd();
-  dispPush(); delay(600);
+  scanWaitBegin(header, prompt);
   pwrBoost(); autoNetCancel();
   g_airgapLivePreview = true; g_airgapUrGot = 0; g_airgapUrTotal = 0;
   cameraStart(); qrFound = false;
@@ -61,11 +57,7 @@ static int msScanUrOrText(const char* header, const char* prompt, uint8_t* out, 
   type_out[0] = 0;
   if (!urAirgapEnsure()) { dispError("UR: no memory"); errorPause(); return -1; }
   ur_decoder_reset(urAirgapDec);
-  spr.fillSprite(C_BG);
-  uiHeaderIcon(header, C_BTC_ACCENT, MI_SCAN);
-  fSet(F_BODY); spr.setTextColor(C_EB_GREY);
-  fDrawCentre(prompt, 120, 108); fEnd();
-  dispPush(); delay(600);
+  scanWaitBegin(header, prompt);
   pwrBoost(); autoNetCancel();
   g_airgapLivePreview = true; g_airgapUrGot = 0; g_airgapUrTotal = 0;
   cameraStart(); qrFound = false;

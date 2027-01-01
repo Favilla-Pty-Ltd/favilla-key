@@ -355,15 +355,7 @@ bool runRestoreFlow(int word_count, uint8_t* priv_out, uint8_t* pub_out){
 
   if(useNsec){
     // nsec import via QR scan
-    spr.fillSprite(C_BG);
-    uiAsk("Import nsec", "Nostr key only - no Bitcoin");
-    fSet(F_HEAD); spr.setTextColor(C_FG);
-    fDrawCentre("Scan your nsec QR",120,84); fEnd();
-    fSet(F_BODY); spr.setTextColor(C_TEXT2);
-    fDrawCentre("Show it on your phone",120,118); fEnd();
-    fSet(F_BODY); spr.setTextColor(C_VDIM);
-    fDrawCentre("Back to cancel",120,204); fEnd();
-    dispPush(); delay(800);
+    scanWaitBegin("IMPORT NSEC", "Your nsec QR. Nostr only, no Bitcoin");
     // V22.x: mirror the ST_SCANNING / ST_AIRGAP_SIGN entry sequence exactly —
     // this loop previously skipped it and inherited whatever clock was current.
     // At 80MHz (pwrIdle inherited from a static screen) the grab + 5x5 morpho
@@ -376,11 +368,7 @@ bool runRestoreFlow(int word_count, uint8_t* priv_out, uint8_t* pub_out){
     if(!cameraRunning) return false;   // start failed — error screen already shown
     // Stale-frame flush (matches ST_SCANNING): with fb_count=1 + resident camera
     // the buffer can still hold the LAST frame from a previous scan session.
-    for(int _f=0; _f<4; _f++){
-      camera_fb_t* _sf=esp_camera_fb_get();
-      if(_sf) esp_camera_fb_return(_sf);
-      vTaskDelay(pdMS_TO_TICKS(25));
-    }
+    camFlushStale();
     qrResultBuf[0]=0;   // clear any leftover decode result
     qrDiagReset(); qrDumpReset();
     // V22.x FIX (no live view on restore scans): this loop still used the OLD
@@ -478,23 +466,14 @@ bool runRestoreFlow(int word_count, uint8_t* priv_out, uint8_t* pub_out){
     g_airgapLivePreview=false; cameraStop(); return false;   // timeout
   } else if(useQR){
     // Seed phrase QR scan path
-    spr.fillSprite(C_BG);
-    uiHeader("SCAN SEED QR",C_EB_BRASS);
-    fSet(F_BODY); spr.setTextColor(C_DIM);
-    fDrawCentre("Scan your seed phrase QR",120,80); fEnd();
-    uiCornerAnswers("BACK", "");   // 16 Dec 2026: the corner word, as on the other pages
-    dispPush(); delay(800);
+    scanWaitBegin("SCAN SEED QR", "Point it at your seed QR");
     // V22.x: same entry sequence as the nsec path above — pwrBoost is the fix
     // for the frozen-preview symptom (80MHz cut the scan+preview rate to ~1/3).
     pwrBoost();
     camHoldWake();    // 10q
     cameraStart(); qrFound=false;
     if(!cameraRunning) return false;   // start failed — error screen already shown
-    for(int _f=0; _f<4; _f++){          // stale-frame flush (fb_count=1 resident)
-      camera_fb_t* _sf=esp_camera_fb_get();
-      if(_sf) esp_camera_fb_return(_sf);
-      vTaskDelay(pdMS_TO_TICKS(25));
-    }
+    camFlushStale();
     qrResultBuf[0]=0;
     qrDiagReset(); qrDumpReset();
     // V22.x FIX: same no-live-view bug as the nsec path above — migrated from the

@@ -1008,12 +1008,7 @@ static bool ab_parse_scanned(const char* in, char* out, size_t outsz){
 // re-cameraStart inside the loop) — the camera path is heap/bus-sensitive and
 // must not deviate from the known-good structure. Only the parse/save differs.
 static void ab_scan_to_add(){
-  spr.fillSprite(C_BG);
-  uiHeaderIcon("ADD ADDRESS", C_BTC_ACCENT, MI_SCAN);
-  fSet(F_BODY); spr.setTextColor(C_VDIM);
-  fDrawCentre("Show the address QR on your phone", 120, 104);
-  fDrawCentre("BACK to cancel", 120, 200); fEnd();
-  uiFooter(); dispPush(); delay(800);
+  scanWaitBegin("ADD ADDRESS", "Show the address QR on your phone");
 
   pwrBoost();              // full speed for camera + QR decode
   autoNetCancel();         // V22: cancel any in-flight AUTO network transition
@@ -3291,6 +3286,7 @@ static bool btcMsgScanAddress(const char* msg, char* out, size_t cap) {
   fDrawCentre("BACK to cancel", 120, 200); fEnd();
   uiFooter(); dispPush(); delay(800);
   pwrBoost();
+  scanWaitBegin("SIGN WITH", "Point it at the address");
   g_airgapLivePreview = true; g_airgapUrGot = 0; g_airgapUrTotal = 0;
   cameraStart(); qrFound = false;
   unsigned long ns = millis(), lastQR = 0;

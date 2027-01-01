@@ -434,6 +434,7 @@ static void dispAirgapPreviewFrame(camera_fb_t* fb, int urGot, int urTotal){
 // from its own snapshot. Body is identical to the fb version; only the source
 // changes. rawBuf==NULL => neutral/torn handling (strips still paint).
 #include "scan_bar.h"
+#include "scan_wait.h"
 static bool camIs5640(sensor_t* s);   // cam5640.h, included further down
 static void dispAirgapPreviewFrameRaw(const uint8_t* rawBuf, int rawW, int rawH, int urGot, int urTotal){
   bool frameOk = (rawBuf != NULL) && (rawW>0) && (rawH>0);
@@ -458,6 +459,40 @@ static void dispAirgapPreviewFrameRaw(const uint8_t* rawBuf, int rawW, int rawH,
   uint16_t accentCol = C_EB_BRASS;
   hdrSpr.fillSprite(TFT_BLACK);
   ftrSpr.fillSprite(TFT_BLACK);
+  if(frameOk && g_scanWaitOn){   // the first picture: the viewfinder opens onto it
+    scanWaitEnd();
+    if(full){
+      static uint16_t win[240];
+      const uint32_t t0 = millis(); const int H0 = 66, H1 = 120;
+      for(;;){
+        const float k = (float)(millis() - t0) / 170.0f; if(k >= 1.0f) break;
+        const int half = H0 + (int)((H1 - H0) * (1.0f - (1.0f - k) * (1.0f - k))); if(half >= H1) break;
+        DISP_LOCK(); tft.startWrite(); tft.setAddrWindow(120 - half, 120 - half, 2 * half, 2 * half);
+        for(int y = 120 - half; y < 120 + half; y++){
+#if CAM_PREVIEW_ROT180
+          int sx = y + CAM_PREVIEW_Y_OFF;
+#else
+          int sx = (CAM_H - 1) - y + CAM_PREVIEW_Y_OFF;
+#endif
+          sx = ((sx % CAM_W) + CAM_W) % CAM_W;
+          for(int x = 120 - half; x < 120 + half; x++){
+#if CAM_PREVIEW_ROT180
+            int sy = (CAM_W - 1) - x + CAM_PREVIEW_X_OFF;
+#else
+            int sy = x + CAM_PREVIEW_X_OFF;
+#endif
+            sy = ((sy % CAM_W) + CAM_W) % CAM_W;
+            const uint8_t g = rawBuf[sy * CAM_W + sx];
+            uint16_t c = ((g & 0xF8) << 8) | ((g & 0xFC) << 3) | (g >> 3);
+            if(scanWaitBracket(x - 119.5f, y - 119.5f, half)) c = C_EB_BRASS;
+            win[x - (120 - half)] = (uint16_t)((c >> 8) | (c << 8));
+          }
+          tft.pushPixels(win, 2 * half);
+        }
+        tft.endWrite(); DISP_UNLOCK();
+      }
+    }
+  }
   const bool barOwn = scanBarRuns();   // the bar draws itself, on time (scan_bar.h)
   if(urTotal>0 && !barOwn){
     const int barX=10, barY=7, barH=8;

@@ -374,6 +374,7 @@ static void btnPollTaskFn(void* arg){
     btn2.poll();
     btn3.poll();   // SCROLL UP
     btn4.poll();   // BACK/DECLINE
+    scanWaitTick();   // the page while the camera starts (scan_wait.h); nothing when there is none
     // Sleep-chord guard: when BOTH scroll buttons are held (the hold-to-sleep
     // gesture), swallow their press edges here — in the 5ms poll task, which
     // runs far faster than any menu loop — so neither leaks to the menu as a

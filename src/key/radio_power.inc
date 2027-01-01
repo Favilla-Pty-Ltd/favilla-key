@@ -182,6 +182,7 @@ static SemaphoreHandle_t dispMutex = NULL;
 #define DISP_UNLOCK() do { if(dispMutex) xSemaphoreGive(dispMutex); pmReleaseWake(); } while(0)
 
 void blHandoffOnPush();   // 10l: below (the door hand-off's fade-in)
+static void scanWaitTick(); static void scanWaitEnd(); static void scanWaitBegin(const char* title, const char* hint);   // scan_wait.h
 static volatile uint32_t g_dispPages = 0;   // every whole page drawn; the scan's bar stops at one (scan_bar.h)
 void dispPush() {
   g_dispPages = g_dispPages + 1;
@@ -462,8 +463,8 @@ static TaskHandle_t g_prePinTaskH = nullptr;   // 11w: the PIN pad's task in the
 static void btnPollTaskFn(void* arg);
 void btnPollStart(){
   if(btnPollTask) return;
-  // 2KB stack is plenty — task only calls digitalRead and updates struct fields.
-  xTaskCreatePinnedToCore(btnPollTaskFn, "btnPoll", 2048, nullptr, 2,
+  // 3 KB since 1 Jan 2027: it also draws the page while the camera starts (scan_wait.h).
+  xTaskCreatePinnedToCore(btnPollTaskFn, "btnPoll", 3072, nullptr, 2,
                           &btnPollTask, 1 /* core 1 */);
 }
 

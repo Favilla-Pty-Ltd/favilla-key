@@ -151,8 +151,7 @@ bool runAttestFlow(){
   clearButtonPending();
 
   // ── 2. camera up + scan for FAVC1: (mirror restore-flow entry exactly) ───
-  attestMsg("Point at the", "verify QR", C_EB_BRASS);
-  delay(400);
+  scanWaitBegin("VERIFY DEVICE", "Point it at the verify QR");
   pwrBoost();          // grab+decode+preview MUST run at 240MHz
   camHoldWake();       // 11bj: the scan's own hold (10q/11b); cameraStop() releases it
 #ifdef FAVILLA_BLE_KBD
@@ -165,7 +164,7 @@ bool runAttestFlow(){
   cameraStart(); qrFound=false;
   if(!cameraRunning){ g_airgapLivePreview=false; nextState = backTo; return false; }  // error screen already shown; it sends the KEY to the menu, and this may be a locked KEY
   // stale-frame flush (matches restore/scan)
-  for(int _f=0; _f<4; _f++){ camera_fb_t* _sf=esp_camera_fb_get(); if(_sf) esp_camera_fb_return(_sf); vTaskDelay(pdMS_TO_TICKS(25)); }
+  camFlushStale();
   qrResultBuf[0]=0; qrDiagReset(); qrDumpReset();
 
   AttestChallenge ch;

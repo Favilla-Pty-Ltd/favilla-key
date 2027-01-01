@@ -738,9 +738,7 @@ static bool ppScan(char* out, size_t cap){
                  "offline for good, then scan:",
                  PP_URL, "ENTER TO SCAN")) return false;
 
-    spr.fillSprite(C_BG);
-    uiAsk("Scan passphrase QR", "Hold the screen to the camera");
-    dispPush(); delay(600);
+    scanWaitBegin("PASSPHRASE", "Point it at the passphrase QR");
     pwrBoost();       // grab+decode+preview MUST run at 240MHz
     camHoldWake();    // 11bj: the scan's own hold, as every other scan since 10q/11b. pmHoldWake()
                       // here held off light sleep but not the power manager's clock locks, so on
@@ -748,11 +746,7 @@ static bool ppScan(char* out, size_t cap){
                       // and cameraStop() never released it, so light sleep stayed off all life.
     cameraStart(); qrFound=false;
     if(!cameraRunning) return false;   // start failed - error screen already shown
-    for(int _f=0; _f<4; _f++){          // stale-frame flush (fb_count=1 resident)
-      camera_fb_t* _sf=esp_camera_fb_get();
-      if(_sf) esp_camera_fb_return(_sf);
-      vTaskDelay(pdMS_TO_TICKS(25));
-    }
+    camFlushStale();
     qrResultBuf[0]=0;
     qrDiagReset(); qrDumpReset();
     g_airgapLivePreview=true; g_airgapUrGot=0; g_airgapUrTotal=0;
