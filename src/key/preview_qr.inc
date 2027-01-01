@@ -433,6 +433,7 @@ static void dispAirgapPreviewFrame(camera_fb_t* fb, int urGot, int urTotal){
 // overrun window that orphaned the GDMA channel) and still render the live view
 // from its own snapshot. Body is identical to the fb version; only the source
 // changes. rawBuf==NULL => neutral/torn handling (strips still paint).
+static bool camIs5640(sensor_t* s);   // cam5640.h, included further down
 static void dispAirgapPreviewFrameRaw(const uint8_t* rawBuf, int rawW, int rawH, int urGot, int urTotal){
   bool frameOk = (rawBuf != NULL) && (rawW>0) && (rawH>0);
   const int CAM_W = frameOk ? rawW : 1;
