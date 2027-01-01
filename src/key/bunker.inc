@@ -1035,16 +1035,9 @@ void processNip46Request(const char* payload){
   // those publishes, the client doesn't see them and pings again — a
   // feedback loop that exhausts heap and the relay's per-pubkey budget.
   //
-  // Cap healthcheck-style methods to one response per (sender, method)
-  // every 3s. State-changing methods (sign_event, encrypt/decrypt) are
-  // unaffected because each carries unique content.
-  static struct {
-    char sender[65];
-    char method[32];
-    unsigned long ts;
-  } _healthThrottle[8] = {};
-  static int _healthThrottleIdx = 0;
-  const unsigned long HEALTHCHECK_THROTTLE_MS = 10000;
+  // So they are capped (nip46_throttle.h: five in 10 s for each app and method). State-
+  // changing methods (sign_event, encrypt/decrypt) are unaffected: each carries its own content.
+  static n46::Throttle _healthThrottle;
   bool isHealthcheck = (strcmp(method,"get_public_key")==0 ||
                         strcmp(method,"switch_relays")==0 ||
                         strcmp(method,"ping")==0);
@@ -1055,23 +1048,9 @@ void processNip46Request(const char* payload){
   // reconnect). The connect handler itself rejects stale connects (>60s)
   // and dedup machinery prevents replay.
   if(isHealthcheck){
-    unsigned long nowMs = millis();
-    for(int i=0;i<8;i++){
-      if(strcmp(_healthThrottle[i].sender,pendingFrom)==0 &&
-         strcmp(_healthThrottle[i].method,method)==0 &&
-         nowMs - _healthThrottle[i].ts < HEALTHCHECK_THROTTLE_MS){
-        LOG_NIP46("[NIP46] throttled %s from %.12s...\n", method, pendingFrom);
-        btbNoteDrop(BTB_DROP_THROTTLED);
-        return;
-      }
-    }
-    // Not throttled — record for next time
-    strncpy(_healthThrottle[_healthThrottleIdx].sender, pendingFrom, 64);
-    _healthThrottle[_healthThrottleIdx].sender[64] = 0;
-    strncpy(_healthThrottle[_healthThrottleIdx].method, method, 31);
-    _healthThrottle[_healthThrottleIdx].method[31] = 0;
-    _healthThrottle[_healthThrottleIdx].ts = nowMs;
-    _healthThrottleIdx = (_healthThrottleIdx + 1) % 8;
+    const n46::Throttle::Say say = _healthThrottle.ask(pendingFrom, method, pendingId, millis());
+    LOG_BOOT("[NIP46] %s from %.12s%s\n", method, pendingFrom, say == n46::Throttle::ANSWER ? "" : say == n46::Throttle::AGAIN ? ": the same request again, answered already" : ": too many in 10 s, not answered");
+    if(say != n46::Throttle::ANSWER){ btbNoteDrop(BTB_DROP_THROTTLED); return; }
   }
 
   if(strcmp(method,"connect")==0){
@@ -1166,7 +1145,10 @@ void processNip46Request(const char* payload){
       int n = relayEnabledCount(); if(n > 4) n = 4;
       for(int i = 0; i < n; i++){ const char* rh = relayEnabledAt(i); if(rh && rh[0]) a.add(String("wss://") + rh); }
       if(a.size() == 0) a.add("wss://relay.favillakey.io");
-      String out; serializeJson(d, out);
+      // 11kj (#183): a result is a string, so the list goes as JSON inside one, as sign_event's does. Sent as a bare
+      // array it parsed to nothing in Coracle's library, and the app stayed on its own relays.
+      String list; serializeJson(d, list);
+      JsonDocument q; q.set(list); String out; serializeJson(q, out);
       sendNip46Response(pendingId, out.c_str(), pendingFrom);
       if(!nostrCarried() && ncSession.active) g_ncReturnAt = millis() + 4000;   // then the KEY goes back to its own
     } else
