@@ -2014,6 +2014,7 @@ void battRead(){
 #ifdef FAVILLA_FIDO_PROBE
   if(fido::g_up.state == 1) return;   // 9g: the G0 may be signing behind the prompt and holding the bus; the gauge waits
 #endif
+  wakeBusTick();   // 11ki
   if(millis()-lastBattRead < (dimActive ? 30000UL : 3000UL) && lastBattRead != 0) return;   // throttle even before the first good read (no gauge -> no spam). 11k: every 30 s in the dark, so the G0 can stay in Stop
   lastBattRead = millis();
   // 11h (bench 9 Nov, after a reflash): the INA232 stopped answering and every

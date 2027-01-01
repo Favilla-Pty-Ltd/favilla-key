@@ -14,6 +14,7 @@
 #include <Arduino.h>
 #include <string.h>
 #include "esp_task_wdt.h"
+static inline void wdtFeed() { if (esp_task_wdt_status(nullptr) == ESP_OK) esp_task_wdt_reset(); }   // 11ki: only a task the watchdog knows (g0_signer.cpp)
 #include "mbedtls/ecp.h"
 #include "mbedtls/ecdsa.h"
 #include "mbedtls/bignum.h"
@@ -130,10 +131,10 @@ int pkr_register(const uint8_t rp[32], uint8_t credId[PKR_ID_LEN], uint8_t pub65
   if (out[5] != 0) { s_scrubbed = false; return out[5]; }
   if (!pkr_der_to_raw(out + 45, out[44], s1) || !pkr_der_to_raw(out + 118, out[117], s2)) return PKR_E_DER;
   pwrBoostHold(3000);   // recovery: ~0.8 s at 240 MHz, 2.4 s at 80 (silicon); held so the main loop's screens cannot drop the clock under it
-  esp_task_wdt_reset();
+  wdtFeed();
   bool ok = pkrRecover(s1, s2, pub65);
   pwrHoldEnd();         // the loop's safety net brings it back to 80 MHz
-  esp_task_wdt_reset();
+  wdtFeed();
   if (t) t->recoverMs = millis() - b;
   if (!ok) return PKR_E_RECOVER;
   credId[0] = PKR_ID_VER; credId[1] = PKR_ID_KIND;

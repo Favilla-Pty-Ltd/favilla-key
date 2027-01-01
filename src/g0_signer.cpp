@@ -16,6 +16,9 @@
 #include <mbedtls/sha256.h>
 #include <string.h>
 #include <esp_task_wdt.h>   // 24 Sep 2026: WIPEALL + gated WIPEKEYS back to back exceed the 5 s loopTask watchdog
+// Fed only by a task the watchdog knows. 11ki: from the passkey task each call was refused and logged, one line every 2 ms for
+// the whole of a signature, and they pushed the sign-in's own lines out of the log.
+static inline void wdtFeed() { if (esp_task_wdt_status(nullptr) == ESP_OK) esp_task_wdt_reset(); }
 #include <esp_random.h>
 #include <esp_heap_caps.h>   // 28 Oct 2026: Emberwill bench buffers in PSRAM     // 27 Oct 2026: esp_fill_random, XOR'd with the SE051 TRNG for the anti-exfil t
 #include "nip_crypto.h"      // tagged_hash, and the ECDH hook
@@ -1105,7 +1108,7 @@ static bool g0_btc_cmd(uint8_t cmd, const uint8_t* seed_blob, const uint8_t* req
     const uint32_t tmo = (kind == 1) ? G0_ENT_POLL_TIMEOUT_MS : G0_BTC_POLL_TIMEOUT_MS;
     for (;;) {
       if (millis() - start > tmo) { Serial.printf("[G0] btc cmd %02X: timeout\n", cmd); break; }
-      esp_task_wdt_reset();
+      wdtFeed();
       uint8_t st;
       if (!g0_status(&st)) { delay(3); continue; }
       if (st == G0_ST_NEED_RELAY) { if (++steps > G0_BTC_MAX_RELAY_STEPS) break; if (!g0_pump_relay()) break; continue; }
@@ -1206,7 +1209,7 @@ static bool g0_pk_run_inner(uint8_t cmd, const uint8_t* in97, uint8_t reg, uint8
     uint32_t start = millis(); int steps = 0;
     for (;;) {
       if (millis() - start > G0_BTC_POLL_TIMEOUT_MS) { Serial.printf("[G0] pk cmd %02X: timeout\n", cmd); break; }
-      esp_task_wdt_reset();
+      wdtFeed();
       uint8_t st;
       if (!g0_status(&st)) { delay(3); continue; }
       if (st == G0_ST_NEED_RELAY) { if (++steps > G0_PK_MAX_RELAY_STEPS) break; if (!g0_pump_relay()) break; continue; }
@@ -1570,7 +1573,7 @@ bool g0_pqv(uint8_t op, uint8_t level, uint32_t index, const uint8_t* req, size_
                       (unsigned long)(millis() - start), (lastSt == 0xFF) ? "none" : g0_status_name(lastSt), stage, (unsigned long)noStatus);
         break;
       }
-      esp_task_wdt_reset();
+      wdtFeed();
       uint8_t st;
       if (!g0_status(&st)) { noStatus++; delay(3); continue; }
       lastSt = st;
@@ -1718,7 +1721,7 @@ bool g0_wipe_all(uint16_t* done, uint16_t* missing, uint8_t* rc_out) {
     uint32_t start = millis(); int steps = 0;
     for (;;) {
       if (millis() - start > G0_BTC_POLL_TIMEOUT_MS) break;   // up to 14 relay round trips
-      esp_task_wdt_reset();
+      wdtFeed();
       uint8_t st;
       if (!g0_status(&st)) { delay(3); continue; }
       if (st == G0_ST_NEED_RELAY) { if (++steps > 40) break; if (!g0_pump_relay()) break; continue; }
@@ -1966,7 +1969,7 @@ static bool g0_vault_inner(uint8_t op, const uint8_t* data, size_t n, uint8_t* o
     uint32_t start = millis(); int steps = 0;
     for (;;) {
       if (millis() - start > G0_BTC_POLL_TIMEOUT_MS) { Serial.println("[G0] vault: timeout"); break; }
-      esp_task_wdt_reset();
+      wdtFeed();
       if (!g0_status(&st)) { delay(3); continue; }
       if (st == G0_ST_NEED_RELAY) { if (++steps > G0_PK_MAX_RELAY_STEPS) break; if (!g0_pump_relay()) break; continue; }
       if (st == G0_ST_BUSY) { delay(2); continue; }
@@ -2305,7 +2308,7 @@ bool g0_wipe_keys() {
     uint32_t start = millis(); int steps = 0;
     for (;;) {
       if (millis() - start > G0_BTC_POLL_TIMEOUT_MS) break;
-      esp_task_wdt_reset();
+      wdtFeed();
       uint8_t st;
       if (!g0_status(&st)) { delay(3); continue; }
       if (st == G0_ST_NEED_RELAY) { if (++steps > 40) break; if (!g0_pump_relay()) break; continue; }
@@ -2349,7 +2352,7 @@ static bool em_run_locked(uint8_t cmd, int8_t* rc, uint8_t* payload, size_t cap,
   uint32_t start = millis(); int steps = 0;
   for (;;) {
     if (millis() - start > tmo_ms) { Serial.printf("[EMB] cmd %02X: timeout\n", cmd); return false; }
-    esp_task_wdt_reset();
+    wdtFeed();
     uint8_t st;
     if (!g0_status(&st)) { delay(3); continue; }
     if (st == G0_ST_NEED_RELAY) { if (++steps > G0_BTC_MAX_RELAY_STEPS) { Serial.println("[EMB] relay step guard"); return false; } if (!g0_pump_relay()) return false; continue; }

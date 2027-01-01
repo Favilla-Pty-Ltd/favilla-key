@@ -28,6 +28,7 @@
 #include "nv_domains.h"   // NVSPART_SEC - seed blob lives in the security partition
 #include <esp_system.h>
 #include <esp_task_wdt.h>   // bench probes (ec_gate_probe.inc) feed the watchdog in long SE loops
+static inline void wdtFeed() { if (esp_task_wdt_status(nullptr) == ESP_OK) esp_task_wdt_reset(); }   // 11ki: only a task the watchdog knows (g0_signer.cpp)
 #include "mbedtls/platform_util.h"
 #include "mbedtls/sha256.h"
 #include "mbedtls/md.h"   // 11fu: HMAC for the DM key
@@ -1279,7 +1280,7 @@ bool se_begin_new_generation() {
       if (room >= 0 && room < SE_SPACE_FOR_SETUP) { g_spaceFull = true; return false; }
       se_set_generation(g); Serial.printf("[SE051] onboarding on fresh object generation %u\n", (unsigned)g); return true;
     }
-    esp_task_wdt_reset();
+    wdtFeed();
   }
   Serial.printf("[SE051] no free object generation left: all %u setups on this SE are used\n", (unsigned)SE_GEN_MAX);
   g_genFull = true;

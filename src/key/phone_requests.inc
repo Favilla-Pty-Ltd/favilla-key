@@ -137,6 +137,16 @@ static void inaDarkMode(bool dark){
   (void)dark;
 #endif
 }
+// 11ki (1 Jan 2027, bench: a passkey prompt slow to come up): is another task in the middle of something on the bus? The
+// signer's work holds it for up to 2 s, and whoever waits for it on the main loop holds the screen back as long.
+static inline bool i2cBusyElsewhere(){ TaskHandle_t h = i2cMutex ? xSemaphoreGetMutexHolder(i2cMutex) : nullptr; return h && h != xTaskGetCurrentTaskHandle(); }
+static bool g_wakeBusLater = false;   // the screen woke for a prompt; the sensors' own wake is still to do (wakeBusTick)
+static void wakeBusTick(){
+#ifdef FAVILLA_BOARD_V4
+  if(!g_wakeBusLater || dimActive || i2cBusyElsewhere()) return;
+  g_wakeBusLater = false; accel.batchEnd(); inaDarkMode(false);
+#endif
+}
 // 11cf: the dark census (filled in by darkCensusBegin/End, near the power-management code)
 struct DkLock { char n[16]; int64_t us; };
 struct DarkCensus {

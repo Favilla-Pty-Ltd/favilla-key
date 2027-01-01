@@ -161,6 +161,7 @@ void idleDimFadeOut(){
   accel.batchBegin();   // 11cf: the accelerometer's FIFO holds the dark's samples; drained once a second
 #endif
   inaDarkMode(true);    // 11cf: the battery monitor converts only when read
+  g_wakeBusLater = false;
   darkCensusBegin();   // 11cf: the Battery page's second view reads it
 #ifdef FAVILLA_BLE_KBD
   blek::setDark(true);   // 11cr: the NOSTR Bluetooth life advertises slower in the dark
@@ -200,21 +201,28 @@ void idleDimWake(){
     g_panelAsleep = false;
   }
   dimActive=false; pmBacklightTick();   // take the lit lock BEFORE the fade so no nap chops the ramp
+  // 11ki: both of these wait for the bus. With a sign-in on it (the signer starts as the prompt is asked for) the prompt
+  // came up only once the signature was made, 2 s later. So then they wait their turn instead (battRead, wakeBusTick).
+  bool later = i2cBusyElsewhere();
+#ifdef FAVILLA_FIDO_PROBE
+  if(fido::g_up.state == 1) later = true;
+#endif
+  g_wakeBusLater = later;
 #ifdef FAVILLA_BOARD_V4
-  accel.batchEnd();     // 11cf: the last second of samples first (a lift in it still locks), then direct reads
+  if(!later) accel.batchEnd();     // 11cf: the last second of samples first (a lift in it still locks), then direct reads
 #endif
   darkCensusEnd();     // 11cf
 #ifdef FAVILLA_BLE_KBD
   blek::setDark(false);  // 11cr: back to 20-30 ms advertising
 #endif
-  inaDarkMode(false);   // 11cf
+  if(!later) inaDarkMode(false);   // 11cf
   g_wakeRepaint = true; // 11cf: the 2 s repaints stop in the dark; the next loop pass repaints the footer
   for(int d=0; d<=blTargetDuty(); d+=40){ ledcWrite(TFT_BL_PIN, d); delay(6); }
   ledcWrite(TFT_BL_PIN, blTargetDuty());
   dimActive=false;
   lastActivity=millis();
 #ifdef FAVILLA_FIDO_PROBE
-  if(fido::g_up.state != 1)
+  if(!later)
 #endif
   g0_wake();   // G0 out of Stop now, so the first sign after a wake is not the one paying the wake. 9g: not while a sign-in prompt is up: the FIDO task is using the G0 (it woke it) and holds the bus, and this would hold the prompt back until it finishes
   if(g_apParked) apUnpark();   // hotspot idle-off: the wake press restores the AP
