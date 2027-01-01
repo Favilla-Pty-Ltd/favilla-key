@@ -914,6 +914,9 @@ void bunkerSignFlash(int kind);   // Apps page in-place burst (defined with disp
 // requests wait behind it. When more signing work is already queued, the
 // KEY shows the finished frame at once (one push) with the usual beep, and
 // the caller's autoSignDoneAt timer takes it back to the home screen.
+// 11ju (#185 bench, 1 Jan 2027): looked at on every frame, not only at the
+// start. A website sends its next request the moment it has the last answer,
+// so it came just after the check and waited out the whole animation.
 static bool signWorkQueued(){
   return (int32_t)(g_btbTaken - g_btbDone) > 0 || g_btbJobs > 0 ||
          (g_nip46JobQ && uxQueueMessagesWaiting(g_nip46JobQ) > 0) || pendingAutoSign;
@@ -923,16 +926,21 @@ void dispSignSuccessFor(const char* title, const char* msg){
   const int kind = g_signKind;
   if(currentState == ST_BUNKER_STATUS && bunkerActive){ bunkerSignFlash(kind); return; }   // 5 Oct 2026: no page change while listening
   char done[24]; snprintf(done, sizeof(done), "%s SIGNED", ebSignKindWord(kind));
-  if(signWorkQueued()){
-    buzzerOK();
-    ebSignFrame(title, done, msg, 1.0f, 1.0f, 255, C_EB_INK);   // the burst's last frame, no animation
-    LOG_BOOT("[UI] signed with more work queued: no animation\n");
-    return;
-  }
+  bool beeped = false;
+  auto cut = [&]() -> bool {   // more signing work has come: the burst's last frame at once, and back to the loop
+    if(!signWorkQueued()) return false;
+    g_ebMarkWhite = false;
+    if(!beeped) buzzerOK();
+    ebSignFrame(title, done, msg, 1.0f, 1.0f, 255, C_EB_INK);
+    LOG_BOOT("[UI] signed with more work queued: animation left out or cut short\n");
+    return true;
+  };
+  if(cut()) return;
   const uint32_t ARC_MS = 320, BURST_MS = 600, HOLD_MS = 450, FADE_MS = 280;
   uint32_t t0 = millis(), el;
   // resolve from noise
   while((el = millis() - t0) < ARC_MS){
+    if(cut()) return;
     float pr = (float)el / (float)ARC_MS; pr = 1.0f - (1.0f - pr) * (1.0f - pr);
     ebSignFrame(title, "SIGNING", msg, pr, 0.0f, 255, C_EB_BRASS);
     esp_task_wdt_reset(); delay(8);
@@ -944,23 +952,25 @@ void dispSignSuccessFor(const char* title, const char* msg){
     for(unsigned i = 0; i < sizeof(STRIKE)/sizeof(STRIKE[0]); i++){
       g_ebMarkWhite = STRIKE[i].white;
       uint32_t st = millis();
-      while(millis() - st < STRIKE[i].ms){ ebSignFrame(title, done, msg, 1.0f, 0.0f, STRIKE[i].a ? 255 : 0, C_EB_INK); esp_task_wdt_reset(); delay(8); }
+      while(millis() - st < STRIKE[i].ms){ if(cut()) return; ebSignFrame(title, done, msg, 1.0f, 0.0f, STRIKE[i].a ? 255 : 0, C_EB_INK); esp_task_wdt_reset(); delay(8); }
     }
     g_ebMarkWhite = false;
   }
   // burst
-  buzzerOK();
+  buzzerOK(); beeped = true;
   uint32_t b0 = millis();
   while((el = millis() - b0) < BURST_MS){
+    if(cut()) return;
     float tp = (float)el / (float)BURST_MS; if(tp > 1.0f) tp = 1.0f;
     ebSignFrame(title, done, msg, 1.0f, tp, 255, C_EB_INK);
     esp_task_wdt_reset(); delay(8);
   }
   uint32_t h0 = millis();
-  while(millis() - h0 < HOLD_MS){ ebSignFrame(title, done, msg, 1.0f, 1.0f, 255, C_EB_INK); esp_task_wdt_reset(); delay(16); }
+  while(millis() - h0 < HOLD_MS){ if(cut()) return; ebSignFrame(title, done, msg, 1.0f, 1.0f, 255, C_EB_INK); esp_task_wdt_reset(); delay(16); }
   // dissolve
   uint32_t f0 = millis();
   while((el = millis() - f0) < FADE_MS){
+    if(cut()) return;
     float p = (float)el / (float)FADE_MS; if(p > 1.0f) p = 1.0f;
     uint8_t a = (uint8_t)((1.0f - p * p) * 255.0f);
     ebSignFrame(title, done, msg, 1.0f, 1.0f, a, C_EB_INK);

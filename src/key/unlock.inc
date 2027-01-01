@@ -456,7 +456,7 @@ void bunkerSignFlash(int kind){
   label(done, C_EB_INK);
   bunkerFooter(); dispPushRegion(0, 218, 240, 22);
   uint32_t t0 = millis(), el;
-  while((el = millis() - t0) < BURST_MS){
+  while((el = millis() - t0) < BURST_MS && !signWorkQueued()){   // 11ju: the next request does not wait for this
     float tp = (float)el / (float)BURST_MS; if(tp > 1.0f) tp = 1.0f;
     g_ebMarkOX = 96; g_ebMarkOY = BK_MARK_OY;
     PinMarkState m = { 1.0f, tp, 255, false, 0 };
@@ -466,6 +466,6 @@ void bunkerSignFlash(int kind){
     esp_task_wdt_reset(); delay(8);
   }
   uint32_t h0 = millis();
-  while(millis() - h0 < HOLD_MS){ bunkerMarkTick(); esp_task_wdt_reset(); delay(40); }
+  while(millis() - h0 < HOLD_MS && !signWorkQueued()){ bunkerMarkTick(); esp_task_wdt_reset(); delay(40); }
   label("LISTENING", C_EB_BRASS);
 }

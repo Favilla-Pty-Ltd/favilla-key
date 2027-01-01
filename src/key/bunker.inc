@@ -1599,7 +1599,7 @@ void btbPump(){
       // push-app leg can be read off the KEY's own log.
       long age = -1; { const char* c = strstr(f, "\"created_at\":"); time_t now; time(&now);
         if(c && now > 1700000000L){ long ca = atol(c + 13); if(ca > 1700000000L) age = (long)now - ca; } }
-      LOG_NIP46("[BTB] request from the phone (%u bytes, internal free %u, created %ld s ago)\n", (unsigned)strlen(f), (unsigned)ESP.getFreeHeap(), age);
+      LOG_NIP46("[BTB] request from the %s (%u bytes, internal free %u, created %ld s ago)\n", g_btbCurUsb ? "browser" : "phone", (unsigned)strlen(f), (unsigned)ESP.getFreeHeap(), age);
       g_btbCurId = evid.length() ? evid.c_str() : nullptr;
       // 11gj (#52): per-step timing. queued = phone write to main loop pickup;
       // run = processNip46Request on the main loop (decode, checks, decrypt or

@@ -1,6 +1,6 @@
 # Nostr for websites, over USB
 
-KEY 11jm, extension 0.9.3 (31 December 2026). **On a board since 31 December: a website signed in to its relays over USB in the Bluetooth life.**
+KEY 11jm, extension 0.9.4 (1 January 2027). **On a board since 31 December: a website signed in to its relays over USB in the Bluetooth life.**
 
 The browser extension gives a Nostr website `window.nostr` (NIP-07). Every request goes over the cable to a KEY in NOSTR
 mode with Bluetooth, beside the phone, and the KEY decides. The website and the browser never hold the owner's private key.
@@ -29,6 +29,10 @@ website: `nip04` and `nip44` calls are refused until the owner turns it on, on t
   extension puts what a person did first, keeps the ten newest of a site's relay sign-ins waiting (one a relay), and
   refuses one that has waited 30 seconds. Messages to read wait behind what a person did too. When the KEY says
   messages are off for a site, its owner is told once and the KEY is not asked again for 15 seconds.
+- Some sites keep a queue of their own and send the next request only when the last is answered (Coracle does), so the
+  extension cannot see that a like is waiting. When relay sign-ins come one at a time a site gets six in a minute and the
+  rest are refused at once. A relay that was refused treats the owner as not signed in: one that asks for a sign-in may
+  not show its posts or take new ones until the site tries it again.
 - `src/usb_nostr.inc` is the KEY's end. The commands are in `src/chan_proto.h` (`C_NOSTR_INFO` and what follows). Every
   message carries the browser's mac and counter (`src/chan_key.h`), and an event or a reply goes in parts.
 - `extension/favilla-login/nip07.js` runs in the page, `nip07cs.js` carries the calls, `nip07bg.js` does the work.

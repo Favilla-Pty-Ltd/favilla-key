@@ -8,8 +8,9 @@
   var HEX = /^[0-9a-f]{64}$/, enc = new TextEncoder(), dec = new TextDecoder();
   var PART = 440, EVENT_MAX = 32768, ASK_MS = 100000, OTHER_MS = 30000, PRESS_MS = 2600, POLL_MS = 250;
   var AUTH_MAX = 10, AUTH_WAIT_MS = 30000;   // relay sign-ins waiting for one site, and for how long
+  var LONE_MAX = 6, LONE_MS = 60000;          // and when a site sends them one at a time: how many in a minute
   var ACT_MAX = 20, MSG_MAX = 60, OFF_MS = 15000;   // what a person did, messages to read; how long a KEY's "messages are off" is taken as said
-  var T = { poll: POLL_MS, press: PRESS_MS, auth: AUTH_WAIT_MS, off: OFF_MS };   // the tests shorten these
+  var T = { poll: POLL_MS, press: PRESS_MS, auth: AUTH_WAIT_MS, lone: LONE_MS, off: OFF_MS };   // the tests shorten these
   var DROP_UNPAIRED = 1, DROP_UNAUTHORISED = 2;
   var FOLD = { ASKING: 0, DONE: 1, REFUSED: 2, TIMEOUT: 3 };
   function Say(text, quiet){ this.text = text; this.quiet = !!quiet; }   // what the owner and the page are told
@@ -182,6 +183,16 @@
   // 1.3 s each, close to a minute long). What a person did goes ahead of those; a site has at most ten of them
   // waiting, the newest for each relay, and one that waited 30 s is refused, not signed for nobody. Messages to read
   // (a site may ask for hundreds) stand in the same second line, with their own count: a note is never refused for them.
+  // Coracle keeps its own queue and sends the next request only when the last is answered (1 Jan 2027: 50 relay sign-ins
+  // took 75 s, and a like stood behind them in the page, where nothing here can see it). So when they come one at a time
+  // a site gets six in a minute and the rest are refused at once, which empties its queue. `lone` is when each was let in.
+  var lone = {};
+  function oneByOne(host){
+    if((busy && busy.host === host) || queue.some(function(j){ return j.host === host; })) return true;   // they wait here: the limits below are enough
+    var now = Date.now(), l = (lone[host] || []).filter(function(at){ return now - at < T.lone; }), yes = l.length < LONE_MAX;
+    if(yes) l.push(now);
+    lone[host] = l; return yes;
+  }
   function relayOf(m, p){
     if(m !== 'sign_event' || !p[0] || p[0].kind !== 22242) return null;
     var t = Array.isArray(p[0].tags) ? p[0].tags.find(function(x){ return Array.isArray(x) && x[0] === 'relay'; }) : null;
@@ -216,6 +227,7 @@
       if(!host || typeof msg.m !== 'string' || !Array.isArray(msg.p)){ reply({ ok: false, e: 'Favilla KEY: not on this page' }); return; }
       var relay = relayOf(msg.m, msg.p), cls = relay !== null ? 'auth' : /decrypt$/.test(msg.m) ? 'msg' : 'act', mine = queue.filter(function(j){ return j.host === host && j.cls === cls; });
       if(relay !== null){
+        if(!oneByOne(host)){ reply({ ok: false, e: 'Favilla KEY: too many relay sign-ins at once' }); return; }
         var old = relay && mine.find(function(j){ return j.relay === relay; });
         if(old){ queue.splice(queue.indexOf(old), 1); late(old); }
         else if(mine.length >= AUTH_MAX){ reply({ ok: false, e: 'Favilla KEY: too many relay sign-ins at once' }); return; }
