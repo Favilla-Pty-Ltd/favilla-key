@@ -3,10 +3,10 @@
 // (cam5640.h) against the OV2640 on the same page. Reads nothing into the KEY: a code's text is thrown away.
 #pragma once
 #ifdef FAVILLA_BENCH_PROBES
-struct CamTest { struct quirc* q = nullptr; struct quirc_code* code = nullptr; struct quirc_data* data = nullptr; uint8_t* pic = nullptr; bool flip = false; uint32_t okAt = 0, mirAt = 0, t0 = 0, n = 0, fps10 = 0; };
+struct CamTest { struct quirc* q = nullptr; struct quirc_code* code = nullptr; struct quirc_data* data = nullptr; uint8_t* pic = nullptr; bool flip = false; uint32_t okAt = 0, mirAt = 0, t0 = 0, n = 0, fps10 = 0, waitMs = 0, waits = 0; };
 static bool ctGrab(CamTest& c) {   // one whole fresh 320x240 picture into c.pic
   for (int i = 0; i < 6; i++) {
-    esp_task_wdt_reset(); camera_fb_t* f = esp_camera_fb_get(); if (!f) return false;   // it has already waited 4 s
+    esp_task_wdt_reset(); const uint32_t w0 = millis(); camera_fb_t* f = esp_camera_fb_get(); c.waitMs += millis() - w0; c.waits++; if (!f) return false;   // it has already waited 4 s
     const bool ok = f->format == PIXFORMAT_GRAYSCALE && f->width == 320 && f->height == 240 && f->len == 320u * 240u;
     if (ok) memcpy(c.pic, f->buf, 320 * 240);
     esp_camera_fb_return(f);
@@ -44,7 +44,7 @@ static bool ctSignal(CamTest& c, sensor_t* s) {
   for (uint8_t g = 0; g < CAM5640_SIGS && !stopped; g++) {
     const uint8_t sig = g ^ CAM5640_SIG_FIRST;   // the likeliest first
     char l[32]; snprintf(l, sizeof l, "Checking the signal, %u of %u", g + 1, CAM5640_SIGS); scMessage("CAMERA TEST", l, nullptr, nullptr);
-    cam5640Signal(s, sig); delay(300);
+    cam5640Signal(s, sig, 0); delay(300);
     uint32_t bits[8] = {}, bad = 1000; bool got = ctGrab(c) && ctGrab(c) && ctGrab(c);   // the first may be half old, half new
     if (got) bad = camBarsBad(c.pic, 320, 240, bits);
     LOG_BOOT("[CAMTEST] signal %u (%s clock, %s drive, %s MHz, edge %c): %s%lu of 1000 wrong | by data line D0..D7: %lu %lu %lu %lu %lu %lu %lu %lu | line 120: %02X %02X %02X %02X %02X %02X %02X %02X\n",
@@ -53,19 +53,29 @@ static bool ctSignal(CamTest& c, sensor_t* s) {
              c.pic[38400 + 20], c.pic[38400 + 60], c.pic[38400 + 100], c.pic[38400 + 140], c.pic[38400 + 180], c.pic[38400 + 220], c.pic[38400 + 260], c.pic[38400 + 300]);
     if (got && bad < best) { best = bad; at = sig; }
     stopped = btn4.isPressed();
+    if (best <= 2) break;   // as good as it gets
+  }
+  uint8_t speed = 0;
+  for (uint8_t v = CAM5640_SPEEDS - 1; v && best <= 20 && !stopped; v--) {   // the fastest that is as clean
+    scMessage("CAMERA TEST", "Trying it faster", nullptr, nullptr);
+    cam5640Signal(s, at, v); delay(300);
+    uint32_t bits[8] = {}, worst = 0; bool got = ctGrab(c);
+    for (int i = 0; i < 4 && got; i++) { got = ctGrab(c); const uint32_t b = got ? camBarsBad(c.pic, 320, 240, bits) : 1000; if (b > worst) worst = b; }
+    LOG_BOOT("[CAMTEST] speed %u: %s%lu of 1000 wrong at worst in 4\n", v, got ? "" : "no whole picture, ", (unsigned long)worst);
+    if (got && worst <= best + 3) { speed = v; break; }
   }
   s->set_reg(s, 0x503D, 0xFF, 0x00);
   const bool clean = best <= 20;
-  g_cam56.sig = clean ? at : was; if (clean) { g_cam56.sigSeen = true; cam5640Save(); }
-  cam5640Signal(s, g_cam56.sig); delay(300);
-  LOG_BOOT("[CAMTEST] signal: best is %u with %lu of 1000 wrong, %s\n", at, (unsigned long)best, clean ? "kept" : "not clean, nothing kept");
-  char l[40]; if (best > 1000) snprintf(l, sizeof l, "No whole picture arrived"); else snprintf(l, sizeof l, "Setting %u, %lu in 1000 wrong", at, (unsigned long)best);
+  g_cam56.sig = clean ? at : was; if (clean) { g_cam56.speed = speed; g_cam56.sigSeen = true; cam5640Save(); }
+  cam5640Signal(s, g_cam56.sig, g_cam56.speed); delay(300);
+  LOG_BOOT("[CAMTEST] signal: best is %u with %lu of 1000 wrong, speed %u, %s\n", at, (unsigned long)best, speed, clean ? "kept" : "not clean, nothing kept");
+  char l[40]; if (best > 1000) snprintf(l, sizeof l, "No whole picture arrived"); else snprintf(l, sizeof l, "Setting %u, speed %u", at, speed);
   scMessage("CAMERA TEST", clean ? "The signal is clean" : "No clean signal", l, "ENTER to go on");
   drainButtonsAfterTransition(); while (!scWaitKey()) {}
   return clean;
 }
 static void ctLive(CamTest& c, bool is56) {
-  drainButtonsAfterTransition(); c.t0 = millis(); c.n = 0; c.okAt = c.mirAt = 0; uint32_t good = millis();
+  drainButtonsAfterTransition(); c.t0 = millis(); c.n = 0; c.okAt = c.mirAt = 0; c.waitMs = c.waits = 0; uint32_t good = millis();
   for (;;) {
     esp_task_wdt_reset();
     if (btn4.isPressed()) break;
@@ -93,7 +103,7 @@ static void ctLive(CamTest& c, bool is56) {
     ctRead(c); ctDraw(c, is56, nullptr);
   }
   if (is56) cam5640Save();
-  LOG_BOOT("[CAMTEST] closed: focus %d, %lu.%lu pictures a second, QR %s\n", g_cam56.focus, (unsigned long)c.fps10 / 10, (unsigned long)c.fps10 % 10, c.okAt ? "read" : c.mirAt ? "read only mirrored" : "not read");
+  LOG_BOOT("[CAMTEST] closed: focus %d, %lu.%lu pictures a second, waited %lu ms for each, QR %s\n", g_cam56.focus, (unsigned long)c.fps10 / 10, (unsigned long)c.fps10 % 10, (unsigned long)(c.waits ? c.waitMs / c.waits : 0), c.okAt ? "read" : c.mirAt ? "read only mirrored" : "not read");
 }
 static void runCameraTest() {
   scMessage("CAMERA TEST", "Starting the camera", nullptr, nullptr);

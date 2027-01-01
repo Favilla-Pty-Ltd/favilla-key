@@ -826,8 +826,12 @@ static void cameraStartInner(){
     // cycle + sensor re-init + warmup). So a cold init now ends exactly like a
     // boot pre-init: suspend at once, then take the proven resume path. Costs a
     // rail cycle (a few hundred ms) on the first scan of a session only.
-    cameraSuspendHW();
-    if(!cameraResumeHW()){
+    // 1 Jan 2027: the OV5640 takes over a second to go round again, so it is looked at as it is first, and goes
+    // round only if no whole picture comes.
+    bool live = false;
+    if(camIs5640(esp_camera_sensor_get())){ cam_stop(); if(cam5640Ready(esp_camera_sensor_get())){ cam_start(); live = camWarmup(); } }
+    if(!live) cameraSuspendHW();
+    if(!live && !cameraResumeHW()){
       LOG_CAM("[CAM] cold init: resume after suspend FAILED\n");
       camShowUnavailable("Sensor did not wake —","try again");
       return;
