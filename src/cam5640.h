@@ -96,16 +96,29 @@ static int8_t g_cam56Seen = -1;
 static bool cam5640Seen() { if (g_cam56Seen < 0) { Preferences p; g_cam56Seen = p.begin("cam5640", true) ? p.getBool("seen", false) : 0; p.end(); } return g_cam56Seen > 0; }
 static void cam5640Saw(bool is) { if (cam5640Seen() == is) return; g_cam56Seen = is; Preferences p; if (p.begin("cam5640", false)) { p.putBool("seen", is); p.end(); } }
 static int g_cam56At = 0;   // where the lens is; 0 = at rest, as after every power cut
-static void cam5640Focus(sensor_t* s, int f) {
-  if (!camIs5640(s) || !s->set_reg) return;
+static void cam5640Glide(sensor_t* s, int f) {
   for (int n; (n = cam5640Next(g_cam56At, f)) != g_cam56At; delay(CAM5640_STEP_MS)) {
     const bool low = (n ^ g_cam56At) & 15;
     if (s->set_reg(s, low ? 0x3602 : 0x3603, 0xFF, low ? cam5640Reg3602(n) : cam5640Reg3603(n)) < 0) return;   // not answering: do not wait for it 20 times
     g_cam56At = n;
   }
 }
+// 11kg: at a start the lens glides in a task of its own while the picture is checked (the test bars do not care where it
+// is): half a second less to wait. One glide at a time: whoever moves the lens next, or cuts its power, waits for it.
+static volatile bool g_cam56Gliding = false; static int g_cam56Goal = 0; static uint32_t g_cam56GlideMs = 0;
+static void cam5640LensWait() { while (g_cam56Gliding) { esp_task_wdt_reset(); delay(2); } }   // ends by itself: 63 steps at most, and a sensor that does not answer ends it
+static void cam5640Focus(sensor_t* s, int f) { if (!camIs5640(s) || !s->set_reg) return; cam5640LensWait(); cam5640Glide(s, f); }
+static void cam5640GlideTask(void* a) {
+  const uint32_t t0 = millis(); cam5640Glide((sensor_t*)a, g_cam56Goal); g_cam56GlideMs = millis() - t0;
+  g_cam56Gliding = false; vTaskDelete(nullptr);
+}
+static void cam5640FocusMeanwhile(sensor_t* s, int f) {
+  if (!camIs5640(s) || !s->set_reg) return;
+  cam5640LensWait(); g_cam56Goal = f; g_cam56Gliding = true;
+  if (xTaskCreatePinnedToCore(cam5640GlideTask, "lens", 3072, s, 1, nullptr, 0) != pdPASS) { const uint32_t t0 = millis(); cam5640Glide(s, f); g_cam56GlideMs = millis() - t0; g_cam56Gliding = false; }
+}
 // Before the sensor is switched off: the lens is put down, not dropped.
-static void cam5640Rest(sensor_t* s) { if (g_cam56At) cam5640Focus(s, 0); g_cam56At = 0; }
+static void cam5640Rest(sensor_t* s) { cam5640LensWait(); if (g_cam56At) cam5640Focus(s, 0); g_cam56At = 0; }
 // Bench, 1 Jan 2027: nine seconds into a good scan the picture went to slanted stripes and the driver said FB-OVF for
 // every one. Measured on a photo of it, each line was about 343 samples long where it should be 320: clock edges counted
 // twice. So this chip's own pulse filter is on for all eleven wires (two ticks of 80 MHz, 25 ns, against a clock of 125),
@@ -156,7 +169,8 @@ static void cam5640Load() {
   g_cam56.turn = t & 3;
 }
 // In place of the OV2640's numbers, at every start and resume.
-static void cam5640Tune(sensor_t* s) {
+static void cam5640Tune(sensor_t* s, bool meanwhile = false) {   // meanwhile: the lens may still be moving on return
+  cam5640LensWait();
   cam5640Saw(true);
   cam5640Load();
   cam5640Signal(s, g_cam56.sig, g_cam56.speed);
@@ -173,11 +187,8 @@ static void cam5640Tune(sensor_t* s) {
   if (s->set_vflip)         s->set_vflip(s, g_cam56.turn >> 1 & 1);
   const int hi = s->get_reg ? s->get_reg(s, 0x3603, 0xFF) : -1, lo = s->get_reg ? s->get_reg(s, 0x3602, 0xFF) : -1;
   g_cam56At = hi < 0 || lo < 0 || (hi & 0x80) ? 0 : (hi & 0x3F) << 4 | (lo >> 4 & 15);   // where a reset left it
-  const int from = g_cam56At; const uint32_t t0 = millis();
-  cam5640Focus(s, g_cam56.focus);
-  LOG_CAM("[CAM] OV5640 lens: %d to %d in %lu ms\n", from, g_cam56At, (unsigned long)(millis() - t0));
-  LOG_CAM("[CAM] OV5640: own exposure, light %+d, turn %u, focus %d (coil regs %02X %02X)\n", g_cam56.light, g_cam56.turn, g_cam56.focus,
-          s->get_reg ? s->get_reg(s, 0x3603, 0xFF) & 0xFF : 0, s->get_reg ? s->get_reg(s, 0x3602, 0xFF) & 0xFF : 0);
+  LOG_CAM("[CAM] OV5640: own exposure, light %+d, turn %u, lens %d to %d%s\n", g_cam56.light, g_cam56.turn, g_cam56At, g_cam56.focus, meanwhile ? " meanwhile" : "");
+  if (meanwhile) cam5640FocusMeanwhile(s, g_cam56.focus); else cam5640Focus(s, g_cam56.focus);
 }
 
 // The driver's own start and stop of the picture capture. First bench (1 Jan 2027): the sensor was found and took its
@@ -198,16 +209,26 @@ static void cam5640Redrive(sensor_t* s, int n) {
 
 // Starts the capture and makes sure the picture is right before anybody sees it (bench, 1 Jan 2027: now and then a
 // scan opened on a distorted picture, and opening it again cured it). The sensor draws its test bars for two or three
-// pictures, which are compared with what they must be; if they are wrong the capture is started once more. False when
-// that did not help: the caller restarts the sensor. The capture is running on return either way.
+// pictures, which are compared with what they must be. False when nothing here helped: the caller cuts the sensor's
+// power and starts again. The capture is running on return either way.
+// 11kg: that power cut costs 2.5 s (bench: a first start with 35 in a thousand wrong, twice, and 0 after it). So the
+// quick cures are tried first, a quarter of a second each: the sensor's own standby and back, which makes its clock
+// start afresh as the power cut does, then another output drive. A drive that helped stays until the next restart.
 static uint32_t g_cam56FreshAt = 0;      // when a start last ended with new pictures (camFlushStale)
 static bool g_cam56OrderOff = false;   // clean lines in an order this sensor always gives: not a fault, stop asking
 static bool cam5640Start(sensor_t* s) {
-  if (g_camFrameSize != FRAMESIZE_QVGA) { cam_start(); return true; }
+  if (g_camFrameSize != FRAMESIZE_QVGA) { cam5640LensWait(); cam_start(); return true; }
+  const uint8_t driveWas = g_cam56Drive; const char* cure = "none needed"; uint32_t first = 0;
   const uint32_t t0 = millis(); bool ok = false, order = true; uint32_t bad = 1000; int tries = 0; bool dead = false;   // dead: no picture at all, and each look for one waits 4 s
   s->set_reg(s, 0x503D, 0xFF, 0x80);
-  for (; tries < 2 && !ok && !dead; tries++) {
-    if (tries) { cam_stop(); esp_camera_return_all(); delay(20); }
+  for (; tries < 4 && !ok && !dead; tries++) {
+    if (tries) {
+      if (tries == 1) first = bad;
+      cam_stop(); esp_camera_return_all(); cam5640LensWait();
+      if (tries == 1) { cure = "standby"; s->set_reg(s, 0x3008, 0xFF, 0x42); delay(10); s->set_reg(s, 0x3008, 0xFF, 0x02); delay(30); }
+      else { cure = tries == 2 ? "drive 43" : "drive C3"; g_cam56Drive = CAM5640_DRIVES[tries - 2]; s->set_reg(s, 0x302C, 0xFF, g_cam56Drive); delay(20); }
+      bad = 1000; order = true;
+    }
     cam_start();
     for (int i = 0, whole = 0; i < 6 && whole < 2; i++) {   // the first whole one may have begun before the bars
       esp_task_wdt_reset();
@@ -216,10 +237,12 @@ static bool cam5640Start(sensor_t* s) {
       esp_camera_fb_return(f);
     }
   }
+  if (!ok) { g_cam56Drive = driveWas; cure = "nothing helped"; }   // the power cut is next, with the usual drive
+  cam5640LensWait();
   s->set_reg(s, 0x503D, 0xFF, 0x00);
   for (int i = 0; i < 2 && !dead; i++) { camera_fb_t* f = esp_camera_fb_get(); if (!f) break; esp_camera_fb_return(f); }   // no bars on the screen
   g_cam56FreshAt = millis();
-  LOG_BOOT("[CAM] OV5640 start check: %s, %lu of 1000 wrong, order %s, %d start(s), %lu ms\n", ok ? "good" : "BAD PICTURE", (unsigned long)bad, order ? "right" : "WRONG", tries, (unsigned long)(millis() - t0));
+  LOG_BOOT("[CAM] OV5640 start check: %s, %lu of 1000 wrong, order %s, %d start(s), %lu ms | first look %lu, cure: %s | lens %lu ms\n", ok ? "good" : "BAD PICTURE", (unsigned long)bad, order ? "right" : "WRONG", tries, (unsigned long)(millis() - t0), (unsigned long)(tries > 1 ? first : bad), cure, (unsigned long)g_cam56GlideMs);
   if (!ok && bad <= 20) g_cam56Orders++; else if (ok) g_cam56Orders = 0;
   if (g_cam56Orders >= 3) { g_cam56OrderOff = true; LOG_BOOT("[CAM] OV5640: the bars come in this order every time, taken as right\n"); }
   return ok;

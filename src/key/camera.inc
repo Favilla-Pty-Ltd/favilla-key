@@ -154,7 +154,7 @@ static int g_qrMissStreak = 0, g_qrAecIdx = 0;
 static const int g_qrAecTab[4] = { 40, 28, 56, 80 };
 
 static void camApplySensorTuning(sensor_t* s){
-  if(camIs5640(s)){ cam5640Tune(s); return; }   // nothing below is meant for it
+  if(camIs5640(s)){ cam5640Tune(s, true); return; }   // nothing below is meant for it
   if(!(s && s->set_brightness && s->set_contrast && s->set_saturation)){
     LOG_CAM("[CAM] WARNING: sensor handle/vtable incomplete — skipping sensor config\n");
     return;
@@ -772,7 +772,10 @@ static void cameraStartInner(){
         dispPush(); errorPause(); return;
       }
     }
-    if(esp_camera_init(&cfg)!=ESP_OK){
+    const uint32_t initAt = millis();
+    const esp_err_t initErr = esp_camera_init(&cfg);
+    LOG_BOOT("[%lu] [CAM] driver start took %lu ms\n", (unsigned long)millis(), (unsigned long)(millis() - initAt));
+    if(initErr!=ESP_OK){
       LOG_CAM("[CAM] FAILED\n");
       cameraHwReady=false;
       cameraRunning=false;
