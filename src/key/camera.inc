@@ -668,7 +668,7 @@ static void cameraStartInner(){
       heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
       heap_caps_get_free_size(MALLOC_CAP_DMA));
     Serial.flush();
-    delay(200);
+    delay(cam5640Seen() ? 20 : 200);   // the driver resets the sensor and waits 300 ms itself; not tried shorter with the OV2640
     // V21.1 FIX: fb_count=1 (was 2), matching v20 — which produced clean frames
     // in network mode. The handover marked fb_count a dead end ("buffers are in
     // PSRAM"), but that conflates two different allocations: the FRAMEBUFFERS are

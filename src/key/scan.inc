@@ -64,6 +64,7 @@ bool qrScanOnce(){
   // 10y: on the first grab of each scan, measure what the sensor really sends.
   // (10w/10x were wrong: on the S3 the sensor clock is not an LEDC timer, it
   // is the LCD_CAM peripheral's own CAM_CLK, routed to the XCLK pin.)
+#ifdef FAVILLA_CAM_MEASURE   // 1 Jan 2027: it held back the first picture of every scan by half a second; for a bench that asks
   if(g_scanRec.on && g_scanRec.calls == 0 && cameraRunning){
     const uint32_t t0 = micros(); int v = gpio_get_level((gpio_num_t)CAM_PIN_VSYNC), edges = 0, pclkToggles = 0, pc = gpio_get_level((gpio_num_t)CAM_PIN_PCLK);
     while(micros() - t0 < 500000){
@@ -73,6 +74,7 @@ bool qrScanOnce(){
     g_scanRec.vsyncPerSec = edges * 2; g_scanRec.pclkSeen = pclkToggles;
     g_scanRec.camClkSel = LCD_CAM.cam_ctrl.cam_clk_sel; g_scanRec.camClkDiv = LCD_CAM.cam_ctrl.cam_clkm_div_num;
   }
+#endif
   struct ScanCall { uint32_t t0 = micros(); ~ScanCall(){
     if(!g_scanRec.on) return;
     const uint32_t now = millis(), us = micros() - t0;
@@ -107,7 +109,8 @@ bool qrScanOnce(){
     // the first decode attempt is on a cropped capture, not a mid-switch one.
     camApplyScanZoom(esp_camera_sensor_get());
     g_camScanZoomApplied=true; g_qrMissStreak=0; g_qrAecIdx=0;
-    for(int _z=0;_z<2;_z++){ camera_fb_t* zf=esp_camera_fb_get(); if(zf) esp_camera_fb_return(zf); vTaskDelay(pdMS_TO_TICKS(30)); }
+    if(!camIs5640(esp_camera_sensor_get())) for(int _z=0;_z<2;_z++){   // the OV5640 is not cropped: nothing to wait out
+       camera_fb_t* zf=esp_camera_fb_get(); if(zf) esp_camera_fb_return(zf); vTaskDelay(pdMS_TO_TICKS(30)); }
   }
   if(!qrScanLastFound){
     camera_fb_t* stale=esp_camera_fb_get();

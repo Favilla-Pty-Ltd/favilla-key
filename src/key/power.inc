@@ -85,7 +85,7 @@ static void scanRecEnd(const char* how){
     (unsigned long)(g_scanRec.minInt == 0xFFFFFFFF ? 0 : g_scanRec.minInt), (unsigned long)(g_httpCount - g_scanRec.http0));
   // 10t: where the scan's time went
   if(o > 0 && o < 1200){
-    o += snprintf(g_scanReport + o, 1280 - o, "[SCAN]   waiting for the camera %.0f%% of the scan | camera driver overflow warnings %lu | sensor frames (VSYNC) %lu a second | PCLK changes seen in 0.5 s %lu | LCD_CAM clock source %lu, divider %lu (want 3 and %lu) | light sleep switched off for the scan: %s | CPU by task:",
+    o += snprintf(g_scanReport + o, 1280 - o, "[SCAN]   waiting for the camera %.0f%% of the scan | camera driver overflow warnings %lu | sensor frames (VSYNC) %lu a second (0: not measured) | PCLK changes seen in 0.5 s %lu | LCD_CAM clock source %lu, divider %lu (want 3 and %lu) | light sleep switched off for the scan: %s | CPU by task:",
                   dur ? 100.0 * (g_scanRec.grabUs / 1000.0) / dur : 0.0, (unsigned long)g_scanRec.ovf,
                   (unsigned long)g_scanRec.vsyncPerSec, (unsigned long)g_scanRec.pclkSeen, (unsigned long)g_scanRec.camClkSel, (unsigned long)g_scanRec.camClkDiv, (unsigned long)(160000000UL / CAM_XCLK_HZ),
 #if CONFIG_PM_ENABLE
