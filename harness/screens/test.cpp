@@ -28,6 +28,7 @@ static ur_decoder_t* urAirgapDec = nullptr;
 static bool urAirgapEnsure(){ if (!urAirgapDec) urAirgapDec = (ur_decoder_t*)malloc(sizeof(ur_decoder_t)); ur_decoder_reset(urAirgapDec); return true; }
 static bool msEnsureMem(){ return g_ms != nullptr; } static bool ms_store_save(){ return true; }
 static uint32_t g_btc_recv_index = 0; static bool g_acctOk = true; static bool btc_load_account_xpub(){ return g_acctOk; } static bool btc_derive_pubkey_pub(uint32_t, uint32_t, uint8_t o[33]){ memset(o, 2, 33); return true; }
+void runPassphraseApp();
 static std::string g_opened;   // pages outside this test: only their name
 static void btc_show_receive(){ g_opened = "receive"; } static void btc_show_wallet_info(){ g_opened = "info"; } static void btc_show_addrbook(){ g_opened = "book"; }
 static void cmForgetAll(){ g_opened = "forgot"; }
@@ -64,6 +65,7 @@ static bool barClear(){ for (int y = 46; y < 186; y++) if (spr.px[y][233] != C_B
 
 #include "test_old.h"
 #include "test_pass.h"
+void runPassphraseApp(){ g_opened = "passphrase"; }
 int main(int argc, char** argv){
   if (argc > 1) g_out = argv[1];
   static ms_store_t st; ms_store_init(&st); g_ms = &st; g_ms_scratch = (uint8_t*)malloc(UR_MAX_MESSAGE);
@@ -121,12 +123,12 @@ int main(int argc, char** argv){
   run("DDE", btcWalletsMenu); CHECK(has("ADDRESSESONLY") && has("WATCH-ONLYKEY"), "row 3 connects the app"); save("connect-app");
   run("DDEE", btcWalletsMenu); CHECK(has("0to99") || has("0 to 99") || has("0TO99"), "the batches"); save("addresses-only");
   g_shownQrs = 0; run("DDEDE", btcWalletsMenu); CHECK(g_shownQrs >= 1, "the watch-only key is shown");
-  run("", btcSettingsMenu); CHECK(has("USBDATA") && has("FORGETHISTORY"), "BITCOIN settings"); save("btc-settings"); CHECK(barClear(), "clear of the scroll bar");
-  run("DD", btcSettingsMenu); CHECK(has("DEVICE") && has("Regulatory"), "Device last, as in NOSTR"); save("btc-settings-down");
-  run("DDE", btcSettingsMenu); CHECK(has("REGULATORY") && has("RCM mark and model"), "BITCOIN Settings > Device > Regulatory"); save("btc-device");
-  run("DDEE", btcSettingsMenu); CHECK(has("FAVILLAKEY") && has("Model FK V4 2026-09") && has("Favilla Pty Ltd") && !has("FCC"), "the page, in BITCOIN"); save("btc-regulatory");
-  run("DDEEB", btcSettingsMenu); CHECK(has("RCM mark and model"), "BACK to Device"); run("DDEEBB", btcSettingsMenu); CHECK(has("FORGETHISTORY"), "and to Settings");
-  run("E", btcSettingsMenu); CHECK(g_usb, "USB data turns on"); run("DEH", btcSettingsMenu); CHECK(g_opened == "forgot", "forget, on a hold"); run("DE", btcSettingsMenu); CHECK(g_opened.empty(), "not on a tap"); save("forget");
+  run("", btcSettingsMenu); CHECK(has("USBDATA") && has("PASSPHRASE") && has("FORGETHISTORY"), "BITCOIN settings"); save("btc-settings"); CHECK(barClear(), "clear of the scroll bar");
+  run("DDD", btcSettingsMenu); CHECK(has("DEVICE") && has("Regulatory"), "Device last, as in NOSTR"); save("btc-settings-down");
+  run("DDDE", btcSettingsMenu); CHECK(has("REGULATORY") && has("RCM mark and model"), "BITCOIN Settings > Device > Regulatory"); save("btc-device");
+  run("DDDEE", btcSettingsMenu); CHECK(has("FAVILLAKEY") && has("Model FK V4 2026-09") && has("Favilla Pty Ltd") && !has("FCC"), "the page, in BITCOIN"); save("btc-regulatory");
+  run("DDDEEB", btcSettingsMenu); CHECK(has("RCM mark and model"), "BACK to Device"); run("DDDEEBB", btcSettingsMenu); CHECK(has("FORGETHISTORY"), "and to Settings");
+  run("E", btcSettingsMenu); CHECK(g_usb, "USB data turns on"); run("DDEH", btcSettingsMenu); CHECK(g_opened == "forgot", "forget, on a hold"); run("DDE", btcSettingsMenu); CHECK(g_opened.empty(), "not on a tap"); save("forget");
 
   puts("Check an address: the everyday wallet (the BIP-84 test words; addresses made with embit)");
   { bip32_xpub keep = g_btc_account_xpub; static const char X[] = "xpub6CatWdiZiodmUeTDp8LT5or8nmbKNcuyvz7WyksVFkKB4RHwCD3XyuvPEbvqAQY3rAPshWcMLoP2fMFMKHPJ4ZeZXYVUhLv1VMrjPC7PW6V";

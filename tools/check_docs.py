@@ -7,7 +7,7 @@ Run from the top of the repo:  python3 tools/check_docs.py"""
 import glob, os, re, subprocess, sys
 DOCS = ["README.md", "SECURITY.md", "REPRODUCE.md", "g0/README.md", "g0/u3/README.md", "docs/AUDIT_GUIDE.md", "docs/KNOWN_ISSUES.md",
         "docs/DOOR_KEY_RULE.md", "docs/SIGNER_COMMANDS.md", "docs/PARKED_FEATURES.md", "docs/ADDRESS_ONLY_WALLET.md", "docs/BROWSER_LINK.md",
-        "docs/BLE_PASSKEY_PROTOCOL.md", "docs/KEY_SCREEN_RULES.md", "docs/PASSWORD_SCREENS.md"]
+        "docs/BLE_PASSKEY_PROTOCOL.md", "docs/KEY_SCREEN_RULES.md", "docs/PASSWORD_SCREENS.md", "docs/PASSPHRASE_CARD.md"]
 # Named on purpose though not ours or no longer here.
 ALLOW = {"ASCredentialIdentityStore", "ASOneTimeCodeCredential", "ASPasskeyRegistrationCredential", "se_vpub_write", "firmware.bin", "firmware.elf"}
 read = lambda f: open(f, encoding="utf-8", errors="replace").read()

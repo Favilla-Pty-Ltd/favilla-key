@@ -10,8 +10,8 @@
 //     picture, a letter or a word is wiped on every way out.
 //   PASSPHRASE (1 Jan 2027): the same card with seven rows (tools/make_passphrase_card.py),
 //     offered wherever the KEY asks for a passphrase. The seven words in full, one
-//     space between, are the passphrase (scJoin). It has no checksum: the owner
-//     checks the words, and the fingerprint after them. The same wipes, no log.
+//     space between, are the passphrase (scJoin). The seventh is a check word
+//     (scCheckWord); the owner can hold to use seven words of their own. The same wipes, no log.
 //   TEST (18 Dec 2026, bench builds, FAVILLA_BENCH_PROBES): Settings > Device >
 //     Seed card test. Test words only: its frame save writes the picture to the log.
 //     That save does not exist on the restore path.
@@ -302,6 +302,7 @@ static void scClose(uint8_t* frame) {
 // ── Restore from a seed card, or a passphrase from its card ──────────────────
 static bool g_scPass = false;      // the passphrase card: one side, seven rows
 #define SC_PASS_WORDS 7
+static const char* g_scUse = "USE IT";   // what ENTER does with the checked words
 static int scRows() { return g_scPass ? SC_PASS_WORDS : 6; }
 static void scSideName(char* t, size_t cap, int part) {
   if (g_scPass) snprintf(t, cap, "PASSPHRASE");
@@ -341,7 +342,8 @@ static bool scRealScan(uint8_t* frame, int part, int n, int16_t* idx, uint16_t* 
     }
     for (int i = 0; i < want; i++) { esp_task_wdt_reset(); scCell(i); }
     for (int w = 0; w < rows; w++) { esp_task_wdt_reset(); scPickWord(w, w * 4); idx[part * 6 + w] = g_sc->words[w]; margin[part * 6 + w] = g_sc->margin[w]; }
-    if (g_scPass) {   // one side only. No checksum would catch a word made up for an empty row, so it stays unread: the owner fixes it
+    if (g_scPass) {   // one side only. A word made up for an empty row must not pass for one that was read: the owner fixes it
+      if (scFixByCheck()) for (int w = 0; w < rows; w++) { idx[w] = g_sc->words[w]; margin[w] = g_sc->margin[w]; }
       for (int w = 0; w < rows; w++) if (scRowEmpty(w * 4)) { idx[w] = -1; margin[w] = 0; }
       return true;
     }
@@ -378,7 +380,7 @@ static int scRealReview(int part, int n, int16_t* idx, uint16_t* margin) {
       if (sel == i) spr.fillRect(12, y, 2, 20, C_EB_BRASS);
     }
     fEndHard();
-    uiCornerAnswers("RESCAN", sel >= 0 ? "FIX" : g_scPass ? "USE IT" : "NEXT");
+    uiCornerAnswers("RESCAN", sel >= 0 ? "FIX" : g_scPass ? g_scUse : "NEXT");
     dispPush();
     const int key = scWaitKey();
     if (key == 4) return 0;
@@ -430,13 +432,13 @@ static bool scRestoreFromCard(int n, char out[24][12]) {
 }
 
 // A passphrase from its card. true: out holds it, every word seen by the owner.
-// No checksum to fail: any seven words are a passphrase, and a wrong one is a
-// different wallet. So a word that could not be read must be fixed, and the
-// fingerprint is the check.
-static bool scPassFromCard(char* out, size_t cap) {
+// A wrong word would be a different wallet with no warning, so a word that could
+// not be read must be fixed, and a check word that does not fit is said. Seven
+// words of the owner's own are still a passphrase: a hold uses them.
+static bool scPassFromCard(char* out, size_t cap, const char* use) {
   if (cap) out[0] = 0;
-  g_scPass = true;
-  struct Off { ~Off() { g_scPass = false; g_scReal = false; } } _off;
+  g_scPass = true; g_scUse = use;
+  struct Off { ~Off() { g_scPass = false; g_scReal = false; g_scUse = "USE IT"; } } _off;
   scRealPage("Scan your card", "Lay the card flat, in good light.", "All 28 boxes in view.", "ENTER reads it.", "BACK", "START");
   if (scWaitKey() != 2) return false;
   scRealPage("Starting the camera", "This can take 20 seconds.", nullptr, nullptr, nullptr, nullptr);
@@ -447,7 +449,13 @@ static bool scPassFromCard(char* out, size_t cap) {
   g_scReal = true;
   while (!ok && scRealScan(frame, 0, SC_PASS_WORDS, idx, margin)) {
     while (scRealReview(0, SC_PASS_WORDS, idx, margin)) {
-      if ((ok = scJoin(idx, SC_PASS_WORDS, out, cap))) break;
+      if ((ok = scJoin(idx, SC_PASS_WORDS, out, cap))) {
+        if (scCheckWord(idx) == idx[6]) break;
+        ok = ppNotice("Check word", "The check word does not fit.", "One word is probably wrong.", "Hold only if you chose", "all 7 words yourself.", nullptr, "HOLD TO USE ANYWAY", true);
+        if (ok) break;
+        mbedtls_platform_zeroize(out, cap);
+        continue;   // BACK: the words again
+      }
       scRealPage("A word is missing", "Fix the word marked ?", nullptr, nullptr, "BACK", "CHECK");
       scWaitKey();
     }

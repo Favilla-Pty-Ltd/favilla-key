@@ -12,7 +12,7 @@ if not os.path.exists(blank + '.pgm'):
     mc.main(blank + '.pdf'); subprocess.run(['pdftoppm', '-r', str(DPI), '-gray', '-singlefile', blank + '.pdf', blank], check=True)
 page = cv2.imread(blank + '.pgm', 0); P = render.PX; X, TOP, M = 40, 297 - 236, 3   # the first card, with 3 mm around it
 img = page[(TOP - M) * P:int((TOP + mc.CH + M) * P), (X - M) * P:int((X + mc.CW + M) * P)].copy()
-rng = random.Random(seed); words = [rng.choice(render.WL) for _ in range(mc.ROWS)]
+rng = random.Random(seed); words = [rng.choice(render.WL) for _ in range(6)]; words.append(mc.check_word(words))
 for i, (bx, by) in enumerate(mc.boxes()):
     w = words[i // 4][:4].upper()
     if i % 4 < len(w): render.letter(img, w[i % 4], int((M + bx + mc.BOX / 2) * P), int((M + by + mc.BOX / 2) * P), int(5.2 * P), rng)

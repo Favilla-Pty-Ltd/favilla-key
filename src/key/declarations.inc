@@ -57,7 +57,7 @@ void saveSeed(uint8_t encSeed[64]);
 bool loadSeed(uint8_t encSeed_out[64]);
 bool runRestoreFlow(int, uint8_t*, uint8_t*);
 static bool scRestoreFromCard(int n, char out[24][12]);   // seed_card_test.h: Restore > SEED CARD (22 Dec 2026)
-static bool scPassFromCard(char* out, size_t cap);       // seed_card_test.h: a passphrase from its card (1 Jan 2027)
+static bool scPassFromCard(char* out, size_t cap, const char* use = "USE IT");      // seed_card_test.h: a passphrase from its card (1 Jan 2027)
 bool wifiConnectBest(int timeoutPerNetwork);
 bool wifiConnectBestSkipping(const char*, int timeoutPerNetwork);
 bool isReqDup(const char*, const char*);

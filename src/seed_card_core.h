@@ -38,6 +38,7 @@ struct ScState {
   int16_t   words[24];         // chosen word index per row read, -1 none
   char      reads[24][5];      // best letter per box, for the bench screen
   uint16_t  margin[24];        // second best - best
+  int16_t   alt[24][4]; uint16_t altD[24][4];   // the next best words of each row, and how far behind
 };
 static ScState* g_sc = nullptr;
 static bool g_scReal = false;   // reading real words (Restore > SEED CARD): nothing about them in the log
@@ -321,7 +322,7 @@ static void scPickWord(int row, int base) {
     if (g_sc->blank[base + c]) for (int L = 0; L < 26; L++) d[c][L] = SC_MISS;
     else scLetterCosts(base + c, d[c]);
   }
-  uint32_t best = 0xFFFFFFFF, second = 0xFFFFFFFF; int bi = -1;
+  uint32_t top[5]; int16_t ti[5]; for (int i = 0; i < 5; i++) { top[i] = 0xFFFFFFFF; ti[i] = -1; }   // best first
   for (int w = 0; w < 2048; w++) {
     const char* s = BIP39_WORDS[w]; int len = strlen(s); uint32_t sc = 0;
     for (int c = 0; c < 4; c++) {
@@ -329,9 +330,11 @@ static void scPickWord(int row, int base) {
       else sc += g_sc->blank[base + c] ? 0 : SC_MISS;   // a 3-letter word: box 4 must be empty
     }
 
-    if (sc < best) { second = best; best = sc; bi = w; } else if (sc < second) second = sc;
+    for (int i = 0; i < 5; i++) if (sc < top[i]) { for (int j = 4; j > i; j--) { top[j] = top[j - 1]; ti[j] = ti[j - 1]; } top[i] = sc; ti[i] = (int16_t)w; break; }
   }
-  g_sc->words[row] = (int16_t)bi;
+  const uint32_t best = top[0], second = top[1];
+  g_sc->words[row] = ti[0];
+  for (int i = 0; i < 4; i++) { g_sc->alt[row][i] = ti[i + 1]; g_sc->altD[row][i] = (uint16_t)(top[i + 1] - best > 65535 ? 65535 : top[i + 1] - best); }
   for (int c = 0; c < 4; c++) {
     int bl = 0; for (int L = 1; L < 26; L++) if (d[c][L] < d[c][bl]) bl = L;
     g_sc->reads[row][c] = g_sc->blank[base + c] ? '_' : (char)('A' + bl);
@@ -349,9 +352,47 @@ static bool scLayoutOk(int rows, const int* per) {
   return true;
 }
 
+// The check word: the first 11 bits of SHA-256 over this tag and the six words'
+// 11-bit places in the word list, packed from the top bit into 9 bytes (the last
+// 6 bits zero). It catches a misread or miswritten word 2047 times in 2048. It is
+// worked out from the other six, so it adds nothing to guess.
+static int scCheckWord(const int16_t* idx) {
+  static const char TAG[] = "FAVILLA-PASSPHRASE-V1";
+  uint8_t m[sizeof TAG - 1 + 9], h[32]; memcpy(m, TAG, sizeof TAG - 1); uint8_t* p = m + sizeof TAG - 1; memset(p, 0, 9);
+  for (int i = 0; i < 6; i++) for (int b = 0; b < 11; b++) if (idx[i] >> (10 - b) & 1) { const int at = i * 11 + b; p[at / 8] |= 0x80 >> (at % 8); }
+  mbedtls_sha256(m, sizeof m, h, 0);
+  const int w = h[0] << 3 | h[1] >> 5;
+  volatile uint8_t* v = m; for (size_t i = 0; i < sizeof m; i++) v[i] = 0;
+  v = h; for (size_t i = 0; i < sizeof h; i++) v[i] = 0;
+  return w;
+}
+
 // Nothing to read a word from: a word has at least 3 letters, so a row with two
 // or more empty boxes was left blank, or its pen did not show.
 static bool scRowEmpty(int base) { int n = 0; for (int c = 0; c < 4; c++) n += g_sc->blank[base + c]; return n >= 2; }
+
+// A passphrase card whose check word does not fit: one word may be a near thing
+// between two (an O that could be a D). Take the closest other reading of one word
+// that makes it fit, and mark that word as not sure. Only readings nearly as good as
+// the best are looked at: a letter plainly written wrong is not explained away.
+#ifndef SC_NEAR
+#define SC_NEAR 3000   // as the "not sure" mark: 400 drawn cards, 382 right at first and 400 after this, none wrongly changed
+#endif
+static bool scFixByCheck() {
+  int16_t w[7]; for (int i = 0; i < 7; i++) { w[i] = g_sc->words[i]; if (w[i] < 0 || scRowEmpty(i * 4)) return false; }
+  if (scCheckWord(w) == w[6]) return true;
+  int row = -1, pick = -1; uint16_t d = SC_NEAR;
+  for (int r = 0; r < 7; r++) for (int k = 0; k < 4; k++) {
+    if (g_sc->alt[r][k] < 0 || g_sc->altD[r][k] >= d) continue;
+    const int16_t keep = w[r]; w[r] = g_sc->alt[r][k];
+    if (scCheckWord(w) == w[6]) { row = r; pick = k; d = g_sc->altD[r][k]; }
+    w[r] = keep;
+  }
+  memset(w, 0, sizeof w);
+  if (row < 0) return false;
+  g_sc->words[row] = g_sc->alt[row][pick]; g_sc->margin[row] = 0;
+  return true;
+}
 
 // The passphrase a card's words make: the full words in small letters, one
 // space between, nothing before or after. That exact text is the passphrase,

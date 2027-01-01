@@ -73,7 +73,12 @@ int main(int argc, char** argv) {
     scThreshold(fr); scFindBoxes(); int right = 0;
     if (!scLayoutOk(7, lay)) { printf("%s: %d boxes in %d rows, 0 of 7\n", argv[2], g_sc->nbox, g_sc->nrows); return 1; }
     for (int i = 0; i < 28; i++) scCell(i);
-    for (int i = 0; i < 7; i++) { scPickWord(i, i * 4); right += !strcmp(BIP39_WORDS[g_sc->words[i]], w[i]) && !scRowEmpty(i * 4); }
+    int first = 0; for (int i = 0; i < 7; i++) { scPickWord(i, i * 4); first += !strcmp(BIP39_WORDS[g_sc->words[i]], w[i]); }
+    const bool fits = scFixByCheck(); printf("read %d fits %d\n", first, (int)fits);
+    for (int i = 0; i < 7; i++) {  right += !strcmp(BIP39_WORDS[g_sc->words[i]], w[i]) && !scRowEmpty(i * 4); }
+    if (right == 7 && scCheckWord(g_sc->words) != g_sc->words[6]) { printf("the check word is not the card tool's\n"); return 1; }
+    { int16_t o[7]; memcpy(o, g_sc->words, sizeof o); int miss = 0; for (int i = 0; i < 6; i++) for (int k = 1; k < 2048; k++) { o[i] = (int16_t)((g_sc->words[i] + k) % 2048); miss += scCheckWord(o) == o[6]; o[i] = g_sc->words[i]; }
+      if (miss > 25) { printf("%d of 12282 wrong words pass the check word\n", miss); return 1; } }
     char got[101], full[128] = ""; for (int i = 0; i < 7; i++) { if (i) strcat(full, " "); strcat(full, w[i]); }
     bool same = scJoin(g_sc->words, 7, got, sizeof got) && !strcmp(got, full);
     for (int c = 0; c < 2; c++) g_sc->blank[c] = true;

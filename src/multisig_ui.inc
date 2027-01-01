@@ -1340,16 +1340,18 @@ static void btcDeviceMenu() {
   }
 }
 // BITCOIN's own settings (27 Dec 2026): these two sat among the wallets.
+void runPassphraseApp();   // passphrase_app.h
 void btcSettingsMenu() {
   while (true) {
-    const char* items[3]; const char* descs[3]; uint8_t icons[3]; int n = 0;
-    const bool usb = btcUsbSwitchable();
-    if (usb) { items[n] = "USB data"; descs[n] = btcUsbOn() ? "On. Select to turn off" : "Off: charging only"; icons[n] = MI_USB; n++; }   // 14 Dec 2026
-    items[n] = "Forget history"; descs[n] = "Clear remembered amounts"; icons[n] = MI_FORGET; n++;   // 23 Nov 2026 (#57)
-    items[n] = "Device"; descs[n] = "Regulatory"; icons[n] = MI_DEVICE; n++;   // last, as in NOSTR mode
+    const char* items[4]; const char* descs[4]; uint8_t icons[4]; void (*go[4])(); int n = 0;
+    auto row = [&](const char* name, const char* desc, uint8_t icon, void (*f)()) { items[n] = name; descs[n] = desc; icons[n] = icon; go[n] = f; n++; };
+    if (btcUsbSwitchable()) row("USB data", btcUsbOn() ? "On. Select to turn off" : "Off: charging only", MI_USB, []{ btcUsbToggle(); });   // 14 Dec 2026
+    row("Passphrase", "Make one, test its card", MI_KEYSHIELD, []{ runPassphraseApp(); });   // 1 Jan 2027
+    row("Forget history", "Clear remembered amounts", MI_FORGET, []{ btcForgetCoinHistory(); });   // 23 Nov 2026 (#57)
+    row("Device", "Regulatory", MI_DEVICE, []{ btcDeviceMenu(); });   // last, as in NOSTR mode
     const int pick = msPickFrom("Settings", items, n, descs, icons, MI_GEAR);
     if (pick < 0) return;
-    if (pick == n - 1) btcDeviceMenu(); else if (usb && pick == 0) btcUsbToggle(); else btcForgetCoinHistory();
+    go[pick]();
   }
 }
 void btcWalletsMenu() {

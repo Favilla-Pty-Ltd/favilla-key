@@ -25,9 +25,10 @@ SETUP = [("passphrase.h", ["=static const uint8_t PP_ICON_NEWWALLET_A4[", "=stat
 OLD = [("key/passkeys.inc", ["pkFitText"]), ("passkey_life.inc", ["pwRowsPick", "pwIsOld", "pwOldBase", "pwOldNote", "pwLiveOf", "pwOldRestore", "pwOldResolve", "pwMore"])]
 # Where a passphrase is asked for, and the card with its seven words (test_pass.h has a pretend camera around them).
 PASS = [("key/radio_power.inc", ["uiAsk"]),
-        ("passphrase.h", ["=static const uint8_t PP_ICON_DOOR_A4[", "ppIconWords", "ppIconKeys", "ppIconQr", "ppIconCard", "ppIconDoor", "ppCard", "ppEntryMethod", "ppCheckNow", "ppCollectDoor"]),
-        ("seed_card_core.h", ["scJoin"]),
-        ("seed_card_test.h", ["scWaitKey", "scRows", "scSideName", "scRealPage", "scRealReview", "scPassFromCard"])]
+        ("passphrase.h", ["=static const uint8_t PP_ICON_DOOR_A4[", "ppIconWords", "ppIconKeys", "ppIconQr", "ppIconCard", "ppIconDoor", "ppCard", "ppNotice", "ppEntryMethod", "ppCheckNow", "ppCollectDoor"]),
+        ("seed_card_core.h", ["scCheckWord", "scJoin"]),
+        ("seed_card_test.h", ["scWaitKey", "scRows", "scSideName", "scRealPage", "scRealReview", "scPassFromCard"]),
+        ("passphrase_app.h", ["ppaPage", "ppaMake", "ppaDrawWords", "ppaShowPrint", "ppaPrintBySigner", "ppaPrintByWords", "ppaPrint", "ppaNew", "ppaTest", "runPassphraseApp"])]
 # The NOSTR page and Settings (test_nostr.h has what is around them). "=" is a table or a struct, copied to its closing };
 NOSTR = [("key/menus.inc", ["menuPick", "browsersLine", "nostrSites", "nostrApps", "runNostrMenu", "networkChangeMode", "runNetworkMenu", "runScreenMenu", "runSoundMenu", "runSleepMenu",
                             "=struct AdvRow", "=static const AdvRow kAdvRows[]", "drawRcmMark", "regTracked", "regDraw", "runAdvancedMenu", "runDeviceMenu", "runSecurityMenu", "runSettingsMenu"])]
