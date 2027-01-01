@@ -439,10 +439,11 @@ static void dispAirgapPreviewFrameRaw(const uint8_t* rawBuf, int rawW, int rawH,
   const int CAM_W = frameOk ? rawW : 1;
   const int CAM_H = frameOk ? rawH : 1;
   const int X_OFF=0;
-  // 1 Jan 2027: the OV5640's picture is good to its edges, so it fills the screen: no black frame and no dimming
-  // around the brackets. The progress strip is there only while a code in parts is being read. The screen shows
+  // 1 Jan 2027: the OV5640's picture is good to its edges, so it fills the screen: no black frame, no dimming
+  // and no corner brackets: they marked a middle that no longer matters. The progress strip is there only while a code in parts is being read. The screen shows
   // sensor columns 40..279 and all 240 rows, so nothing outside the picture is ever read.
-  const bool full = frameOk && rawW==320 && rawH==240 && camIs5640(esp_camera_sensor_get());
+  const bool full = camIs5640(esp_camera_sensor_get()) && (!frameOk || (rawW==320 && rawH==240));
+  if(full && !frameOk) return;   // a torn frame: the last picture stays up, where a black one would blink
   const int HDR_H = full ? 0 : 22, FTR_Y = full && urTotal<=0 ? 240 : 218;
   const int vx=VF_X, vy=VF_Y, vw=VF_W, vh=VF_H; (void)vx; (void)vy; (void)vw; (void)vh;   // geometry now in vfClass()
   static TFT_eSprite hdrSpr(&tft), ftrSpr(&tft);
@@ -507,7 +508,7 @@ static void dispAirgapPreviewFrameRaw(const uint8_t* rawBuf, int rawW, int rawH,
       } else {
         px=blackSw;
       }
-      if(vf==2) px=acSw;
+      if(vf==2 && !full) px=acSw;
       lineBuf[x]=px;
     }
     tft.pushPixels(lineBuf,240);

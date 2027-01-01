@@ -83,6 +83,12 @@ bool qrScanOnce(){
     const int mhz = (int)getCpuFrequencyMhz(); if(mhz < g_scanRec.minMhz) g_scanRec.minMhz = mhz; if(mhz > g_scanRec.maxMhz) g_scanRec.maxMhz = mhz;
     const uint32_t fi = heap_caps_get_free_size(MALLOC_CAP_INTERNAL); if(fi < g_scanRec.minInt) g_scanRec.minInt = fi;
   } } _scanCall;
+  // 1 Jan 2027, the OV5640: pictures whose lines slip (cam5640.h). They are not shown, and three in a row change the
+  // sensor's output drive. After six changes it is shown as it is: a frozen picture would say nothing.
+  static uint32_t ovfAt = 0; static uint8_t ovfRun = 0, ovfCures = 0;
+  const bool is56 = camIs5640(esp_camera_sensor_get());
+  if(g_scanRec.calls == 0 || !is56){ ovfAt = g_cam_fb_ovf; ovfRun = ovfCures = 0; }
+  if(ovfRun >= 3 && ovfCures < 6){ cam5640Redrive(esp_camera_sensor_get(), ovfCures++); ovfAt = g_cam_fb_ovf; ovfRun = 0; }
   qrFound=false;
   esp_task_wdt_reset();   // V21_2: scan loop can be long; keep loopTask WDT fed
   // V22.x: CONDITIONAL stale-frame drain. With fb_count=1 + GRAB_LATEST, fb_get
@@ -140,6 +146,10 @@ bool qrScanOnce(){
     esp_camera_fb_return(fb); fb=NULL;            // torn/partial — discard, retry
     esp_task_wdt_reset(); delay(10);
   }
+  const uint32_t ovfNow = g_cam_fb_ovf - ovfAt; ovfAt += ovfNow;
+  ovfRun = ovfNow ? ovfRun + 1 : 0;
+  const bool slipped = is56 && ovfNow && ovfCures < 6;
+  if(g_scanRec.on) g_scanRec.ovf += ovfNow;
   if(g_scanRec.on) g_scanRec.grabUs += micros() - _t0;   // 10t: time spent waiting for the camera
   if(g_scanRec.on){ if(fb){ if(!g_scanRec.frames) g_scanRec.firstFrameMs = millis() - g_scanRec.t0; g_scanRec.frames++; } else g_scanRec.noFrame++; }   // 10q; 10s: time to the first frame
   if(!fb){
@@ -153,7 +163,7 @@ bool qrScanOnce(){
     // (frame-independent) so the bar is steady regardless of capture success.
     // Pass a NULL fb: dispAirgapPreviewFrame now renders a neutral camera band
     // when the frame isn't drawable, but still paints the strips.
-    if(g_airgapLivePreview) dispAirgapPreviewFrame(NULL, g_airgapUrGot, g_airgapUrTotal);
+    if(g_airgapLivePreview) dispAirgapPreviewFrameRaw(NULL, 0, 0, g_airgapUrGot, g_airgapUrTotal);
     return false;
   }
   qrDiagTorn=false;
@@ -343,7 +353,8 @@ bool qrScanOnce(){
   // V22.4: preview is drawn from the pre-morphology snapshot taken right after
   // the memcpy (g_previewBuf), NOT from fb — fb was already returned above to
   // keep the DVP fed. dispAirgapPreviewFrameRaw draws from a plain buffer+dims.
-  if(g_airgapLivePreview && previewReady)
+  if(slipped) { /* the last good picture stays up */ }
+  else if(g_airgapLivePreview && previewReady)
     dispAirgapPreviewFrameRaw(g_previewBuf, fbW, fbH, g_airgapUrGot, g_airgapUrTotal);
   else if(g_airgapLivePreview && !g_previewBuf)   // never had a frame: draw the empty viewfinder once
     dispAirgapPreviewFrameRaw(NULL, 0, 0, g_airgapUrGot, g_airgapUrTotal);

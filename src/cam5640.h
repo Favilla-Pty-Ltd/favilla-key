@@ -106,8 +106,28 @@ static void cam5640Focus(sensor_t* s, int f) {
 }
 // Before the sensor is switched off: the lens is put down, not dropped.
 static void cam5640Rest(sensor_t* s) { if (g_cam56At) cam5640Focus(s, 0); g_cam56At = 0; }
+// Bench, 1 Jan 2027: nine seconds into a good scan the picture went to slanted stripes and the driver said FB-OVF for
+// every one. Measured on a photo of it, each line was about 343 samples long where it should be 320: clock edges counted
+// twice. So this chip's own pulse filter is on for all eleven wires (two ticks of 80 MHz, 25 ns, against a clock of 125),
+// on all of them so that data and clock are late by the same. And the scan watches the overflow count (scan.inc): when
+// it slips all the same, the sensor's output drive is changed, kept here until the next restart.
+// The camera driver is a prebuilt library and keeps no count, so its own start and stop are watched (platformio.ini,
+// --wrap): each picture is started once and stopped once, and one that did not fit is stopped again.
+static volatile uint32_t g_cam_fb_ovf = 0;
+static volatile bool g_camInPicture = false;
+struct cam_obj_t;
+extern "C" {
+bool __real_ll_cam_start(cam_obj_t* c, int pos);
+bool __real_ll_cam_stop(cam_obj_t* c);
+bool IRAM_ATTR __wrap_ll_cam_start(cam_obj_t* c, int pos) { g_camInPicture = true; return __real_ll_cam_start(c, pos); }
+bool IRAM_ATTR __wrap_ll_cam_stop(cam_obj_t* c) { if (!g_camInPicture) g_cam_fb_ovf = g_cam_fb_ovf + 1; g_camInPicture = false; return __real_ll_cam_stop(c); }
+}
+static const uint8_t CAM5640_DRIVES[] = { 0x43, 0xC3, 0x83, 0x03 };   // 0x302C bits 7:6: twice the gentlest, the strongest, three times, the gentlest
+static uint8_t g_cam56Drive = 0;   // 0 = as the signal setting has it
+static void cam5640Filter() { for (gpio_num_t p : CAM_DVP_INPUTS) PIN_FILTER_EN(GPIO_PIN_MUX_REG[p]); }
 static void cam5640Signal(sensor_t* s, uint8_t sig, uint8_t speed) {   // the same 64 MHz inside and 8 MHz out (4 with bit 2) whichever way it is made
   if (!camIs5640(s) || !s->set_reg) return;
+  cam5640Filter();
   s->set_reg(s, 0x3035, 0xFF, sig & 1 ? 0x41 : 0x11);   // VCO 20 / 2 x 64 = 640 MHz, / 4    or   20 x 8 = 160 MHz, / 1
   s->set_reg(s, 0x3036, 0xFF, sig & 1 ? 64 : 8);
   s->set_reg(s, 0x3037, 0xFF, sig & 1 ? 0x02 : 0x01);
@@ -140,6 +160,7 @@ static void cam5640Tune(sensor_t* s) {
   cam5640Saw(true);
   cam5640Load();
   cam5640Signal(s, g_cam56.sig, g_cam56.speed);
+  if (g_cam56Drive) s->set_reg(s, 0x302C, 0xFF, g_cam56Drive);
   delay(20);
   if (s->set_brightness)    s->set_brightness(s, 0);
   if (s->set_contrast)      s->set_contrast(s, 2);
@@ -165,6 +186,15 @@ static void cam5640Tune(sensor_t* s) {
 // and the driver's task took every turn. So capture is stopped before the sensor loses power or is restarted, and
 // started again only once cam5640Ready has seen real signals.
 extern "C" { void cam_stop(void); void cam_start(void); }
+
+// In the middle of a scan, with no picture held: another output drive, and the capture from the beginning.
+static void cam5640Redrive(sensor_t* s, int n) {
+  const uint8_t d = CAM5640_DRIVES[n & 3];
+  cam_stop(); esp_camera_return_all();
+  s->set_reg(s, 0x302C, 0xFF, d); g_cam56Drive = d;
+  delay(20); cam_start();
+  LOG_BOOT("[CAM] OV5640: the picture slipped in the middle of a scan; capture started again with output drive %02X\n", d);
+}
 
 // Starts the capture and makes sure the picture is right before anybody sees it (bench, 1 Jan 2027: now and then a
 // scan opened on a distorted picture, and opening it again cured it). The sensor draws its test bars for two or three
@@ -212,7 +242,7 @@ static bool cam5640Ready(sensor_t* s) {
   const bool ok = vs >= 1 && vs * 1000 / (took ? took : 1) <= 400 && hr > 0;   // loose on purpose: it only keeps out a dead or a wild VSYNC
   LOG_BOOT("[CAM] OV5640 pins in %lu ms: VSYNC %lu, HREF %lu, PCLK changes seen %lu of %lu looks, data lines moving %02X: %s\n",
            (unsigned long)took, (unsigned long)vs, (unsigned long)hr, (unsigned long)pc, (unsigned long)n, (unsigned)(d & 0xFF), ok ? "looks like a picture" : "NOT a picture, capture not started");
-  static const uint16_t regs[] = { 0x300A, 0x300B, 0x3008, 0x3017, 0x3018, 0x3034, 0x3035, 0x3036, 0x3037, 0x3108, 0x3824, 0x460C, 0x4300, 0x501F, 0x4740, 0x3808, 0x3809, 0x380A, 0x380B, 0x380C, 0x380D, 0x380E, 0x380F, 0x3820, 0x3821, 0x503D };
+  static const uint16_t regs[] = { 0x300A, 0x300B, 0x302C, 0x3008, 0x3017, 0x3018, 0x3034, 0x3035, 0x3036, 0x3037, 0x3108, 0x3824, 0x460C, 0x4300, 0x501F, 0x4740, 0x3808, 0x3809, 0x380A, 0x380B, 0x380C, 0x380D, 0x380E, 0x380F, 0x3820, 0x3821, 0x503D };
   char line[sizeof regs / 2 * 8 + 1]; size_t at = 0;
   for (uint16_t r : regs) at += snprintf(line + at, sizeof line - at, " %04X=%02X", r, s->get_reg(s, r, 0xFF) & 0xFF);
   LOG_BOOT("[CAM] OV5640 registers:%s\n", line);
