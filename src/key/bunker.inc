@@ -122,7 +122,7 @@ static bool g_nip46ReqNip44Oversize = false;   // set per request in processNip4
 // relay message here instead of on a WebSocket.
 //  - up to 8 messages in PSRAM, each kept until an answer carried it or 60 s;
 //    on overflow the oldest goes (logged).
-//  - requests are run by the main loop (btbPump), in order, one per pass.
+//  - requests are run by the main loop (btbPump), one per pass, in order but for relay sign-ins (nip46_order.h).
 #define BTB_OUT_MAX 8
 #define BTB_MSG_MAX 32768          // one relay message; a bigger reply becomes an error
 #define BTB_KEEP_MS 60000UL
@@ -714,6 +714,43 @@ static void bkBindAtConnect(const char* secret, const char* client){
   LOG_NIP46("[BK] the app dialled %.12s..., which another paired app holds: replies use the Nostr key\n", ph);
 }
 
+// 11kl (#183): relay sign-ins put aside while others have not been looked at (nip46_order.h). The request was
+// opened, checked and let in already; what is kept is what the signature and the reply need. Main loop only.
+struct BtbAside { char* inner; char id[sizeof pendingId]; char from[65]; char ev[65]; int bk; bool oversize, usb; uint32_t at; };
+static BtbAside* g_btbAside = nullptr; static int g_btbAsideN = 0;   // oldest first, n46::ASIDE places in PSRAM
+static uint32_t g_btbAsideAt = 0;      // when one was last run, or the first put there
+static bool g_btbPumping = false, g_btbPutAside = false;
+static bool btbAsideAdd(const char* inner){
+  if(!g_btbPumping || !inner || !g_btbReqQ || !n46::putAside((int)uxQueueMessagesWaiting(g_btbReqQ), g_btbAsideN)) return false;
+  if(!g_btbAside) g_btbAside = (BtbAside*)heap_caps_calloc(n46::ASIDE, sizeof(BtbAside), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if(!g_btbAside) return false;
+  const size_t n = strlen(inner) + 1;
+  char* c = (char*)heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); if(!c) return false;
+  memcpy(c, inner, n);
+  if(!g_btbAsideN) g_btbAsideAt = millis();
+  BtbAside& a = g_btbAside[g_btbAsideN++]; a = {};
+  a.inner = c; strlcpy(a.id, pendingId, sizeof a.id); strlcpy(a.from, pendingFrom, sizeof a.from); strlcpy(a.ev, g_btbCurId ? g_btbCurId : "", sizeof a.ev);
+  a.bk = g_nip46InBk; a.oversize = g_nip46ReqNip44Oversize; a.usb = g_btbCurUsb; a.at = millis();
+  return g_btbPutAside = true;
+}
+// A relay's sign-in (kind 22242): signed without a screen, the signed event back as a JSON string (NIP-46).
+static void nip46SignRelayAuth(const char* innerJson, long evCreated, const char* id, const char* from){
+  // 11bm: refused after 10 minutes, as NIP-42 suggests relays allow, and with an error: skipped in silence, the
+  // client waited out its own timeout before it published. (It was 30 s, which refused sign-ins the relay would take.)
+  time_t now; time(&now);
+  if(now > 1700000000L && evCreated > 0 && (long)now - evCreated > 600){
+    LOG_NIP46("[NIP46] kind 22242 stale (age %lds) — refused with an error\n", (long)now - evCreated);
+    sendNip46Response(id,"null",from,"auth event too old");
+    return;
+  }
+  char* sb22 = nip46SignBuf;
+  // The raw inner JSON as it came: serializing it again wraps it in quotes twice and signs an empty event.
+  if(innerJson && sb22 && signNostrEvent(innerJson,sb22,NIP46_BIG_SZ)){
+    String q22 = jsonQuoteBig(sb22);
+    sendNip46Response(id,q22.c_str(),from);
+  } else sendNip46Response(id,"null",from);
+}
+
 void processNip46Request(const char* payload){
   g_nip46ReqStartMs = millis();
   // Boost to 240MHz for the request: NIP-44 decrypt + SE051 sign + NIP-44
@@ -756,6 +793,7 @@ void processNip46Request(const char* payload){
   // finding 4: it used to run on any relay event before decrypt, so anyone
   // on the relay could set the KEY's clock with a forged created_at).
   // ── Pre-decrypt rate limiter ─────────────────────────────────────────
+  unsigned long* _limMark = nullptr;   // 11kl: this request's own mark, taken back if it is a sign-in put aside
   bool _preDecryptOverBudget = false;  // set by the limiter; enforced post-decrypt for decrypt-class methods only
   // Decrypting an inbound event takes 200-500ms (ATECC unmask + NIP-44).
   // When Coracle bursts 5-10 healthchecks in quick succession, the
@@ -820,7 +858,7 @@ void processNip46Request(const char* payload){
     // (the request gets no response). So we record the timestamp now but only
     // enforce the cap for decrypt-class methods once the method is known.
     _preDecryptOverBudget = (countInWindow >= PRE_DECRYPT_MAX_PER_WINDOW);
-    _preDecrypt[slot].ts[_preDecrypt[slot].idx] = nowMs;
+    _preDecrypt[slot].ts[_preDecrypt[slot].idx] = nowMs; _limMark = &_preDecrypt[slot].ts[_preDecrypt[slot].idx];
     _preDecrypt[slot].idx = (_preDecrypt[slot].idx + 1) % 16;
   }
 
@@ -1339,46 +1377,13 @@ void processNip46Request(const char* payload){
     LOG_NIP46("[NIP46] sign_event: kind=%d innerLen=%d state=%d\n",
               ekind, innerJson?(int)strlen(innerJson):-1, (int)currentState);
     if(ekind==22242){
-      // Skip stale auth challenges. Relays expire challenges quickly
-      // (typically 60s, sometimes shorter). When relays redeliver an
-      // old undelivered challenge, signing it is pointless — the relay
-      // won't accept the response and we waste decrypt+sign cycles
-      // that delay genuinely fresh requests.
-      // 11bm: the limit is 10 minutes, as NIP-42 suggests relays allow
-      // (it was 30 s, which refused sign-ins the relay would still take:
-      // a client that opens with ~20 requests queues its sign-ins behind
-      // them, and at 2-3 s a request they pass 30 s in the queue). And a
-      // refused one is answered with an error: skipped in silence, the
-      // client waited out its own timeout before it published, which made
-      // a post take over a minute.
-      time_t nowT22; time(&nowT22);
-      long evCreated = ev22["created_at"]|0L;
-      if(nowT22 > 1700000000L && evCreated > 0 && (long)nowT22 - evCreated > 600){
-        LOG_NIP46("[NIP46] kind 22242 stale (age %lds) — refused with an error\n", (long)nowT22 - evCreated);
-        sendNip46Response(pendingId,"null",pendingFrom,"auth event too old");
-        return;
-      }
+      // 11kl (#183): a person's post or like goes before it, if anything else waits (nip46_order.h). Its mark in the
+      // limiter above is taken back: twenty of these opened in two seconds would have had a message refused as a flood.
+      if(btbAsideAdd(innerJson)){ if(_limMark) *_limMark = 0; return; }
       static unsigned long lastAuth=0;
       if(millis()-lastAuth<300) return;
       lastAuth=millis();
-      char* sb22 = nip46SignBuf;
-      if(!sb22){ sendNip46Response(pendingId,"null",pendingFrom); return; }
-      // Sign the raw inner JSON directly. Previously we did:
-      //   String es22; serializeJson(pd22[0], es22);
-      // which wraps the already-stringified event in quotes AGAIN,
-      // producing double-encoded JSON that signNostrEvent canonicalises
-      // to [0,"",0,0,null,""] — empty event, useless signature, infinite
-      // retry loop from the relay-auth-aware client.
-      // NIP-46: the result of sign_event is the signed event carried AS A JSON
-      // STRING. This fast path used to embed the raw object, which strict
-      // clients (nostr-tools BunkerSigner -> JSON.parse(result), as used by
-      // nostr.build's login) choke on and report as "signer declined the
-      // request" even though the KEY signed fine. Quote it exactly like the
-      // other sign_event paths do.
-      if(innerJson && signNostrEvent(innerJson,sb22,NIP46_BIG_SZ)){
-        String q22 = jsonQuoteBig(sb22);
-        sendNip46Response(pendingId,q22.c_str(),pendingFrom);
-      } else sendNip46Response(pendingId,"null",pendingFrom);
+      nip46SignRelayAuth(innerJson, ev22["created_at"]|0L, pendingId, pendingFrom);
       return;
     }
     if(currentState==ST_APPROVAL) return;
@@ -1571,11 +1576,40 @@ uint32_t btbSubmit(const uint8_t* ev, size_t n){
   return t;
 }
 bool btbDoneFor(uint32_t t){ return (int32_t)(g_btbDone - t) >= 0; }
+static int btbHeld(){   // replies waiting for the phone or the browser
+  if(!g_btbMx) return 0;
+  int n = 0; xSemaphoreTake(g_btbMx, portMAX_DELAY); btbExpireLocked();
+  for(int i = 0; i < BTB_OUT_MAX; i++) n += g_btbOut[i].msg != nullptr;
+  xSemaphoreGive(g_btbMx); return n;
+}
+// 11kl: the oldest relay sign-in put aside. The app may have been removed since, or the KEY locked: looked at again.
+static void btbRunAside(){
+  BtbAside a = g_btbAside[0]; g_btbAsideN--; memmove(g_btbAside, g_btbAside + 1, sizeof(BtbAside) * g_btbAsideN);
+  const uint32_t t0 = millis(); g_btbAsideAt = t0;
+  if(btbOn() && bpClientAuthorised(a.from)){
+    pwrBoost();
+    g_nip46ReqStartMs = t0; g_nip46InBk = a.bk; g_nip46ReqNip44Oversize = a.oversize; g_btbCurUsb = a.usb; g_btbCurId = a.ev[0] ? a.ev : nullptr;
+    long made = 0; { JsonDocument ev(&g_psramJson); if(!deserializeJson(ev, (const char*)a.inner)) made = ev["created_at"] | 0L; }
+    nip46SignRelayAuth(a.inner, made, a.id, a.from);
+    g_btbCurId = nullptr;
+    LOG_NIP46("[BTB] relay sign-in %.12s: waited %u ms, run %u ms, %d more\n", a.ev, (unsigned)(t0 - a.at), (unsigned)(millis() - t0), g_btbAsideN);
+  }
+  free(a.inner);
+}
 // Main loop (runStateMachine): run the next queued request, as the relay path does.
 void btbPump(){
   if(!g_btbReqQ) return;
+  // 11kl: nothing is opened while a question is on the screen: the answer goes to the request kept in pendingId, and
+  // the next request would have written over it. They wait, as new ones from the phone do.
+  if(pendingApproval || currentState == ST_APPROVAL) return;
+  switch(n46::next((int)uxQueueMessagesWaiting(g_btbReqQ), g_btbAsideN, g_btbAsideN ? btbHeld() : 0, millis() - g_btbAsideAt)){
+    case n46::NOTHING: return;
+    case n46::RUN_ASIDE: btbRunAside(); g_btbDone = g_btbDone + 1; return;
+    case n46::LOOK: break;
+  }
   char* f = nullptr;
   if(xQueueReceive(g_btbReqQ, &f, 0) != pdTRUE || !f) return;
+  static uint32_t got = 0; got++;   // its ticket: they come out of the queue in order, but no longer all end in order
   if(btbOn()){
     String evid; const char* p = strstr(f, "\"id\":\"");
     g_btbCurUsb = btbIsUsb(btbPubOf(f));
@@ -1594,10 +1628,12 @@ void btbPump(){
       // run = processNip46Request on the main loop (decode, checks, decrypt or
       // the hand-off to the worker). The worker's part is the "[NIP46] served
       // in N ms" line that follows.
-      const uint32_t tPick = millis(), tQ = tPick - g_btbSubAt[(g_btbDone + 1) & 15];
+      const uint32_t tPick = millis(), tQ = tPick - g_btbSubAt[got & 15];
+      g_btbPutAside = false; g_btbPumping = true;
       processNip46Request(f);
-      g_btbCurId = nullptr;
+      g_btbPumping = false; g_btbCurId = nullptr;
       (void)tQ; LOG_NIP46("[BTB] timing %.12s: queued %u ms, run %u ms\n", evid.c_str(), (unsigned)tQ, (unsigned)(millis() - tPick));
+      if(g_btbPutAside){ g_btbPutAside = false; LOG_NIP46("[BTB] a relay sign-in: put aside, %d waiting\n", g_btbAsideN); free(f); return; }   // not done yet: its ticket ends when it is signed
     }
   }
   free(f);

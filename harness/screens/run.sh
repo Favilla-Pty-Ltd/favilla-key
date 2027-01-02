@@ -11,6 +11,7 @@ python3 "$R/harness/screens/extract.py" "$R/src" press > "$W/press.h"
 python3 "$R/harness/screens/extract.py" "$R/src" setup > "$W/setup.h"
 python3 "$R/harness/screens/extract.py" "$R/src" old > "$W/old.h"
 python3 "$R/harness/screens/extract.py" "$R/src" pass > "$W/pass.h"
+python3 "$R/harness/screens/extract.py" "$R/src" work > "$W/work.h"
 ${CC:-gcc} -O1 -c "$R/src/qrcode.c" -o "$W/qrcode.o"
 ${CXX:-g++} -std=c++17 -O1 -g -fsanitize=address,undefined -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Wno-unused-variable \
   -Wno-deprecated-declarations -Wno-misleading-indentation -Wno-format-truncation -Wno-dangling-pointer ${MBED_INC:+-I$MBED_INC} \

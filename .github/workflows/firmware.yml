@@ -131,6 +131,8 @@ jobs:
         run: g++ -std=c++17 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Wno-missing-field-initializers -fsanitize=address,undefined -Isrc harness/usb_nostr/key.cpp -lcrypto -o /tmp/un && echo 'S 110' | /tmp/un && sh harness/usb_nostr/route.sh
       - name: How often an app may ask its small questions (nip46_throttle.h, 11kj, issue 183)
         run: g++ -std=c++17 -Wall -Wextra -fsanitize=address,undefined -Isrc harness/nip46_throttle/test.cpp -o /tmp/thr && /tmp/thr
+      - name: Which waiting request the KEY runs next (nip46_order.h, 11kl, issue 183)
+        run: g++ -std=c++17 -Wall -Wextra -fsanitize=address,undefined -Isrc harness/nip46_order/test.cpp -o /tmp/ord && /tmp/ord
       - name: KEY saved-login site matching (login_qr.h)
         run: g++ -std=c++17 -Wall -Wextra -fsanitize=address,undefined -I src tests/login_qr_test.cpp -o /tmp/lq && /tmp/lq
       - name: KEY one login, several websites (site_also.h, 11hs)

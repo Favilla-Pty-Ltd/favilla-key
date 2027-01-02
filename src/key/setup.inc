@@ -386,7 +386,9 @@ void setup(){
   // Wake from sleep: beep beep NOW (needs NVS for the feedback setting, nothing
   // else), before the serial settle below and the rest of the bring-up.
   if (g_wakeFromSleep) wakeBeepEarly();
-  delay(500);   // USB-CDC settle so early boot logs are not lost
+#ifndef FAVILLA_RELEASE
+  delay(500);   // USB-CDC settle so early boot logs are not lost (11kl: not in a customer's build, which prints none)
+#endif
   // ── Ceremony flag (one-shot): consume BEFORE any radio decision ──────────
   // Set by ceremonyRequest() in the previous boot. Cleared unconditionally
   // here, so a crash/battery-death mid-ceremony falls back to a NORMAL boot
@@ -684,14 +686,16 @@ void setup(){
   // old firmware did, and WiFi gets the same clean early environment it used
   // to have. The offline-boundary reboot rule means offline always boots fresh
   // into this path when the camera is actually needed.
+  // 11kl (2 Jan 2027, the owner: "at power on does the camera even need to get ready?"): no. It took 1.7 s behind a
+  // black screen and a life with Bluetooth threw it away again. The sensor is only held off here; the driver is made
+  // ready once the door is known, in the lives with no radio (the Offline branch below; BITCOIN in
+  // ceremonyEnterInPlace), while the PIN pad is already up.
   if(deviceMode==MODE_OFFLINE){
-    LOG_BOOT("[DBG] 17a I2C up for camera (offline)\n"); Serial.flush();
+    LOG_BOOT("[DBG] 17a I2C up, camera held off until the door is known\n"); Serial.flush();
     Wire.begin(6,5);
     delay(20);
-    LOG_BOOT("[DBG] 17b cameraPreInit (offline)\n"); Serial.flush();
-    HEAPCK("pre-cameraPreInit");
-    cameraPreInit();
-    HEAPCK("post-cameraPreInit");
+    cameraHoldOff();
+    camParkPins(); camPinsParked = false;   // its pins at rest, as cameraRelease leaves them
   } else {
     LOG_BOOT("[DBG] 17ab camera I2C+preinit SKIPPED (WiFi mode)\n"); Serial.flush();
     // We skip the full cameraPreInit() in WiFi mode (it regressed AUTO/HOTSPOT
@@ -1056,6 +1060,19 @@ void setup(){
 
   // ── Offline ────────────────────────────────────────────────────────────
   if(effectiveMode==MODE_OFFLINE){
+    // 11kl: the camera's driver, in a life with no radio: the heap is still whole and nothing else will want the room.
+    // A life with Bluetooth starts it at the scan, as it did.
+#ifdef FAVILLA_BLE_KBD
+    const bool camNow = !g_btLife;
+#else
+    const bool camNow = true;
+#endif
+    if(camNow && !cameraHwReady){
+      camReserveRelease("the camera is made ready now");
+      const bool camOk = cameraPreInit();
+      LOG_BOOT("[BOOT] camera: %s\n", camOk ? "driver resident, suspended" : "not ready, the first scan starts it");
+      bootMark("camera driver");
+    }
     // In a Bitcoin session the driver was never started, so there is nothing
     // to turn off - and we do not want the Arduino layer touching esp_wifi at
     // all (7 Oct 2026: the tripwire below now verifies NOT_INIT directly).

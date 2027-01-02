@@ -771,13 +771,14 @@ static void btcSendAddresses() {
   }
   const int k = msPickFrom("Addresses only", items, 10, descs, nullptr, MI_KEYSHIELD);
   if (k < 0) return;
-  spr.fillSprite(C_BG); uiHeaderIcon("ADDRESSES", C_BTC_ACCENT, MI_KEYSHIELD);
-  fSet(F_BODY); spr.setTextColor(C_EB_GREY); fDrawCentre("Working out 120 addresses", 120, 108); fEnd();
-  dispPush();
+  // 11kl: a moving page with the gliding bar; each address worked out is a step of it.
+  { wp::Page& p = wp::small("ADDRESSES ONLY", "Working"); snprintf(p.line1, sizeof p.line1, "Working out 120 addresses"); p.total = 120; wp::show(); }
   static PS_ARRAY(uint8_t, msg, 3328);
   const size_t hdr = ur_cbor_w_bstr_hdr(msg, fvab_size(100, 20));          // UR "bytes" is a CBOR byte string
-  const size_t n = fvab_build(msg + hdr, sizeof(msg) - hdr, g_btc_master_fp, btc_derive_pubkey_pub,
+  const size_t n = fvab_build(msg + hdr, sizeof(msg) - hdr, g_btc_master_fp,
+                              [](uint32_t c, uint32_t i, uint8_t* pub) -> bool { const bool ok = btc_derive_pubkey_pub(c, i, pub); wp::P.got = wp::P.got + 1; esp_task_wdt_reset(); return ok; },
                               (uint32_t)k * 100u, 100, (uint32_t)k * 20u, 20);
+  wp::stop();
   esp_task_wdt_reset();
   if (!n) { dispError("Address batch failed"); errorPause(); return; }
   LOG_BOOT("[btc] address-only batch %d: receive %d-%d, change %d-%d, %u bytes\n", k, k * 100, k * 100 + 99, k * 20, k * 20 + 19, (unsigned)n);

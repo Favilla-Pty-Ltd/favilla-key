@@ -34,7 +34,9 @@ PASS = [("key/radio_power.inc", ["uiAsk"]),
 # The NOSTR page and Settings (test_nostr.h has what is around them). "=" is a table or a struct, copied to its closing };
 NOSTR = [("key/menus.inc", ["menuPick", "browsersLine", "nostrSites", "nostrApps", "runNostrMenu", "networkChangeMode", "runNetworkMenu", "runScreenMenu", "runSoundMenu", "runSleepMenu",
                             "=struct AdvRow", "=static const AdvRow kAdvRows[]", "drawRcmMark", "regTracked", "regDraw", "runAdvancedMenu", "runDeviceMenu", "runSecurityMenu", "runSettingsMenu"])]
-for path, names in (PASS if "pass" in sys.argv[2:] else OLD if "old" in sys.argv[2:] else SETUP if "setup" in sys.argv[2:] else PRESS if "press" in sys.argv[2:] else VAULT if "vault" in sys.argv[2:] else NOSTR if "nostr" in sys.argv[2:] else WANT):
+# The page before a restart, and a wait page with a count (test_work.h).
+WORK = [("key/sleep.inc", ["restartPage"]), ("passkey_life.inc", ["pkProgress"])]
+for path, names in (WORK if "work" in sys.argv[2:] else PASS if "pass" in sys.argv[2:] else OLD if "old" in sys.argv[2:] else SETUP if "setup" in sys.argv[2:] else PRESS if "press" in sys.argv[2:] else VAULT if "vault" in sys.argv[2:] else NOSTR if "nostr" in sys.argv[2:] else WANT):
     text = open(os.path.join(src, path), encoding="utf-8").read()
     for n in names:
         if n[0] == "=":

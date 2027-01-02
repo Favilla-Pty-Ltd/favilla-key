@@ -36,6 +36,7 @@ void handleApiLock();
 void handleApiUnpair();
 void goSleep(bool alreadyDimmed=false);
 void btcSleepWipe();   // bitcoin_menu.inc: zeroise the sealed-state key/plaintext before sleeping in a BTC life (23 Sep 2026)
+void restartPage(const char* label, const char* head, const char* line, uint32_t ms);   // 11kl: the page before a restart, its ember going out
 void secureRestart(const char* line1, const char* line2);  // deliberate reboot for clean mode transitions
 void tickMenuIdleDim();  // idle-dim + wake for blocking menu sub-loops (def after tickIdleDim)
 void apPark();           // hotspot idle-off: radio down, session kept (def after apBringUp)

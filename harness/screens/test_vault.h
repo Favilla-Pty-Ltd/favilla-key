@@ -22,7 +22,6 @@ struct Preferences { bool begin(const char*, bool){ return true; } void end(){} 
   void putUChar(const char* k, uint8_t v){ v_sys[k] = v; } void remove(const char* k){ v_sys.erase(k); } };
 static bool dimActive = false; static void idleDimWake(){}
 static void pumpInputs(){ idle(); } static void pkSerialTick(){} static void pkTripwire(){} static bool pkMenuLeave(uint32_t&){ return false; } static bool pkLeaveNow(){ return false; }
-namespace wp { static void stop(){} }
 static const char* g_pkNote = nullptr; static uint16_t g_pkNoteCol = 0; static int32_t g_pkHomeBt = -2; static void pkHomeStatus(){} static const char* g_pkAskNo = nullptr; static const char* g_pkAskYes = nullptr;
 static bool vbLastLoad(uint32_t* t, uint16_t* n){ *t = 1798300000; *n = 108; return v_pw > 0; }
 static int chanPairedCount(){ return 1; } static bool g0_rdp_present(){ return true; } static bool g0_rdp_state(uint8_t* a, uint8_t* b){ *a = *b = 0; return true; } static int g0_rdp_rank(uint8_t){ return 0; }

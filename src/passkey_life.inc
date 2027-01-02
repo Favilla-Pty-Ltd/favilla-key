@@ -309,6 +309,14 @@ static void pkWorking(const char* label, const char* head, const char* l1, const
   snprintf(p.foot, sizeof p.foot, "%s", foot ? foot : ""); p.footCol = footCol;
   wp::show();
 }
+// 11kl: the same page with the gliding bar and a count, for work with a known number of steps. Called at every step:
+// it paints once, then only the count changes (and the page again, if a PIN or a press was asked for over it).
+static void pkProgress(const char* label, const char* head, const char* l1, int got, int total){
+  char c[28]; snprintf(c, sizeof c, "%d OF %d", got, total);
+  if(!wp::s_run || strcmp(wp::P.head, head) || wp::P.total != total){ wp::Page& p = wp::small(label, head); snprintf(p.line1, sizeof p.line1, "%s", l1 ? l1 : ""); p.total = total; }
+  wp::P.got = got; snprintf(wp::P.foot, sizeof wp::P.foot, "%s", c);
+  wp::show();
+}
 static int g_namesGot = 0, g_namesOf = 0;   // names still being read after a restore (pwBgLabel); g_namesOf 0 = no line
 static void pkHome(){
   // 16 Dec 2026 (Josh: "too much info"): Ready and one line. The passkey count
@@ -421,7 +429,7 @@ static void pk2bFirstLogin(){
   if(!pk2bPendingLoad(pkm)) return;
   bool keys; { I2C_LOCK(); keys = favilla::se_pk2b_keys_present(); I2C_UNLOCK(); }
   if(!keys){ mbedtls_platform_zeroize(pkm, sizeof pkm); LOG_BOOT("[PK2B] first login: K_PK missing - set the KEY up again\n"); return; }
-  pkPage("VAULT", "Setting up", "Storing your passkey key", "for this mode.", nullptr);
+  pkWorking("VAULT", "Setting up", "Storing your passkey key", "for this mode.");
   uint32_t t0 = millis();
   I2C_LOCK();
   bool ok = favilla::se_pk_window_open(g_pkPin, true);
@@ -447,7 +455,7 @@ static void vpubEnsure(){
   bool master; { I2C_LOCK(); master = favilla::se_pkr_ready_passkey(); I2C_UNLOCK(); }
   if(!master) return;
   uint32_t t0 = millis(); uint8_t out[80]; size_t on = 0; uint8_t res = 0xFF; bool ok;
-  pkPage("VAULT", "Setting up", "Preparing relay backups", "for your passkeys.", nullptr);
+  pkWorking("VAULT", "Setting up", "Preparing relay backups", "for your passkeys.");
   g0_window_batch_begin();   // one window for PUBSEAL
   ok = g0_vault(G0_VAULT_PUBSEAL, nullptr, 0, out, &on, &res, nullptr) && res == 0 && on == 72;
   g0_window_batch_end();     // the close hook burns V_3
@@ -728,7 +736,7 @@ static bool rcAdd(const favilla::RkLabel& L, uint32_t& lp){
     pkAsk("RECOVERY CODES", "Save them?", l1, l2, "CANCEL", "SAVE");
   }
   if(!totpYesNo(lp)) return false;
-  pkPage("RECOVERY CODES", "Working", "Sealing the codes", "in the signer chip.", nullptr);
+  pkWorking("RECOVERY CODES", "Working", "Sealing the codes", "in the signer chip.");
   int slot = -1, r; r = RK_PIN(favilla::rk_rc_save(L.site, L.user, o->code, o->n, &slot));
   LOG_BOOT("[RC] recovery codes saved for slot %d: %s\n", L.slot, r == 0 ? "ok" : favilla::rk_err_name(r));
   pkPageMsg("RECOVERY CODES", r == 0 ? "Saved." : "Not saved.", r == 0 ? "Delete the codes from the site's page or the file you saved them in." : favilla::rk_err_name(r));
@@ -759,7 +767,7 @@ static void pwRecovery(int i, const favilla::RkLabel& L, uint32_t& lp){
     favilla::RkRecovery* rc = (favilla::RkRecovery*)heap_caps_malloc(sizeof(favilla::RkRecovery), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if(!rc){ pkPageMsg("RECOVERY CODES", "Out of memory.", nullptr); pwWaitBack(lp); return; }
     struct Free { favilla::RkRecovery* r; ~Free(){ favilla::rk_rc_wipe(r); free(r); } } fr{rc};
-    pkPage("RECOVERY CODES", "Opening", "Reading the codes from", "the record.", nullptr);
+    pkWorking("RECOVERY CODES", "Opening", "Reading the codes from", "the record.");
     int r; r = RK_PIN(favilla::rk_rc_open(slot, rc));
     if(r){ pkPageMsg("RECOVERY CODES", "Could not open them.", pwOpenErr(r)); pwWaitBack(lp); return; }
     int cur = -1; for(int k = 0; k < rc->n; k++) if(!(rc->used & (1u << k))){ cur = k; break; }
@@ -786,7 +794,7 @@ static void pwRecovery(int i, const favilla::RkLabel& L, uint32_t& lp){
         if(btn2.isPressed()){ a = 1; break; } if(btn1.isPressed()){ a = 2; break; } delay(10); }
       lp = millis();
       if(a == 2){ int nx = -1; for(int k = 1; k <= rc->n; k++){ const int j = (cur + k) % rc->n; if(!(rc->used & (1u << j))){ nx = j; break; } } cur = nx; continue; }
-      pkPage("RECOVERY CODES", "Working", "Crossing it off", "in the signer chip.", nullptr);
+      pkWorking("RECOVERY CODES", "Working", "Crossing it off", "in the signer chip.");
       int mr; { g0_window_batch_begin(); mr = favilla::rk_rc_mark_used(rc, cur); g0_window_batch_end(); }
       LOG_BOOT("[RC] code %d marked used: %s\n", cur, mr == 0 ? "ok" : favilla::rk_err_name(mr));
       if(mr){ pkPageMsg("RECOVERY CODES", "Not crossed off.", favilla::rk_err_name(mr)); pwWaitBack(lp); return; }
@@ -833,7 +841,7 @@ static void pwReveal(int i, const favilla::RkLabel& L, uint32_t& lp){
   favilla::RkPass* e = (favilla::RkPass*)heap_caps_malloc(sizeof(favilla::RkPass), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   if(!e){ pkPageMsg("PASSWORD", "Out of memory.", nullptr); pwWaitBack(lp); return; }
   struct WipeE { favilla::RkPass* e; ~WipeE(){ favilla::rk_pw_wipe(e); free(e); } } we{e};
-  pkPage("PASSWORD", "Opening", "Reading it from", "the record.", nullptr);
+  pkWorking("PASSWORD", "Opening", "Reading it from", "the record.");
   int r; r = RK_PIN(favilla::rk_pw_open(i, e));
   if(r == 0 && (e->slot != L.slot || strcmp(e->site, L.site) || strcmp(e->user, L.user))) r = favilla::RK_E_FORMAT;
   LOG_BOOT("[PW] slot %d shown on the KEY: %s\n", L.slot, r ? favilla::rk_err_name(r) : "shown");
@@ -911,7 +919,7 @@ static void pwShowNote(int i, const favilla::RkLabel& L, uint32_t& lp){
   favilla::RkPass* e = (favilla::RkPass*)heap_caps_malloc(sizeof(favilla::RkPass), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   if(!e) return;
   struct WipeE { favilla::RkPass* e; ~WipeE(){ favilla::rk_pw_wipe(e); free(e); } } we{e};
-  pkPage("NOTE", "Opening", "Reading the note from", "the record.", nullptr);
+  pkWorking("NOTE", "Opening", "Reading the note from", "the record.");
   int r; r = RK_PIN(favilla::rk_pw_open(i, e));
   if(r == 0 && e->slot != L.slot) r = favilla::RK_E_FORMAT;
   fEnd(); spr.fillSprite(C_BG);
@@ -970,7 +978,7 @@ static bool pwEditField(int i, const favilla::RkLabel& L, bool name, uint32_t& l
   favilla::RkPass* e = (favilla::RkPass*)heap_caps_malloc(sizeof(favilla::RkPass), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   if(!e){ mbedtls_platform_zeroize(nv, sizeof nv); return false; }
   struct WipeE { favilla::RkPass* e; ~WipeE(){ favilla::rk_pw_wipe(e); free(e); } } we{e};
-  pkPage(name ? "NAME" : "USERNAME", "Saving", "Sealing it on the signer", name ? "with the new name." : "with the new username.", nullptr);
+  pkWorking(name ? "NAME" : "USERNAME", "Saving", "Sealing it on the signer", name ? "with the new name." : "with the new username.");
   int r; r = RK_PIN(favilla::rk_pw_open(i, e));
   if(r == 0 && (e->slot != L.slot || strcmp(e->site, L.site) || strcmp(e->user, L.user))) r = favilla::RK_E_FORMAT;
   if(r == 0){
@@ -1056,7 +1064,7 @@ static bool pwOldResolve(int i, const favilla::RkLabel& L, bool works, uint32_t&
   if(live < 0) pkAsk(T, "Put it back?", "The new login is gone.", "This one becomes the login.", "CANCEL", "PUT BACK");
   else pkAsk(T, "Put it back?", "The site kept the old password:", "the login gets it back.", "CANCEL", "PUT BACK");
   if(!totpYesNo(lp)) return false;
-  pkPage(T, "Saving", "Sealing the old password", "on the login.", nullptr);
+  pkWorking(T, "Saving", "Sealing the old password", "on the login.");
   const int r = pwOldRestore(i, L, live, nullptr);
   pkPageMsg(T, r == 0 ? "Put back." : "Not put back.", r == 0 ? "The login has the old password again." : pwOpenErr(r));
   pwWaitBack(lp); return r == 0;
@@ -1430,7 +1438,7 @@ static int pwUserList(char (*users)[favilla::RK_PW_FIELD_MAX + 1], int max){
   int nu = favilla::rk_ub_list(users, max < favilla::RK_UB_MAX ? max : favilla::RK_UB_MAX); if(nu < 0) nu = 0;
   char (*more)[favilla::RK_PW_FIELD_MAX + 1] = (char (*)[favilla::RK_PW_FIELD_MAX + 1])heap_caps_calloc(12, favilla::RK_PW_FIELD_MAX + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   if(more){
-    pkPage("USERNAME", "Reading", "The usernames on", "this KEY.", nullptr);
+    pkWorking("USERNAME", "Reading", "The usernames on", "this KEY.");
     const int nm = pwKnownUsers(more, 12);
     for(int i = 0; i < nm && nu < max; i++){ bool dup = false; for(int j = 0; j < nu; j++) if(!strcmp(users[j], more[i])) dup = true; if(!dup) strcpy(users[nu++], more[i]); }
     mbedtls_platform_zeroize(more, 12 * (favilla::RK_PW_FIELD_MAX + 1)); free(more);
@@ -1594,7 +1602,7 @@ static void pwNew(uint32_t& lp, const char* presetSite = nullptr, const char* pr
     }
     e->policy = (e->policy & ~pwgen::POLICY_PENDING) | (siteTyped[0] ? 0 : pwgen::POLICY_PENDING);
     e->slot = slot;
-    pkPage("NEW ACCOUNT", "Saving", "Sealing it on the signer", saveOnly ? "Nothing will be typed." : "before it is typed.", nullptr);
+    pkWorking("NEW ACCOUNT", "Saving", "Sealing it on the signer", saveOnly ? "Nothing will be typed." : "before it is typed.");
     int r; r = RK_PIN(favilla::rk_pw_save(e, &slot));
     LOG_BOOT("[PW] new account: %s (%s, %d characters), %s slot %d: %s\n", sel >= PW_TYPE_IT ? "own password" : "made", PW_PRESETS[sel].name, (int)strlen(e->pass), e->slot < 0 ? "saved in" : "replaced in", slot, favilla::rk_err_name(r));
     if(r){ if(e->slot < 0) slot = -1; pkPageMsg("NEW ACCOUNT", saveOnly ? "Not saved." : "Not saved, so not typed.", pwOpenErr(r)); pwWaitBack(lp); return 0; }
@@ -1739,7 +1747,7 @@ static bool pwChange(int i, const favilla::RkLabel& L, uint32_t& lp){
   char* buf = (char*)heap_caps_malloc(BUFN, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   struct W3 { favilla::RkPass* a; favilla::RkPass* b; char* f; size_t n; ~W3(){ if(a){ favilla::rk_pw_wipe(a); free(a); } if(b){ favilla::rk_pw_wipe(b); free(b); } if(f){ mbedtls_platform_zeroize(f, n); free(f); } } } w3{e, c, buf, BUFN};
   if(!e || !c || !buf){ pkPageMsg("CHANGE PASSWORD", "Out of memory.", nullptr); pwWaitBack(lp); return false; }
-  pkPage("CHANGE PASSWORD", "Keeping the old one", "Sealing a copy of it", "on the signer.", nullptr);
+  pkWorking("CHANGE PASSWORD", "Keeping the old one", "Sealing a copy of it", "on the signer.");
   int r; r = RK_PIN(favilla::rk_pw_open(i, e));
   if(r == 0 && (e->slot != L.slot || strcmp(e->site, L.site) || strcmp(e->user, L.user))) r = favilla::RK_E_FORMAT;
   if(r){ pkPageMsg("CHANGE PASSWORD", "Not changed.", pwOpenErr(r)); pwWaitBack(lp); return false; }
@@ -1758,7 +1766,7 @@ static bool pwChange(int i, const favilla::RkLabel& L, uint32_t& lp){
     pkPageMsg("CHANGE PASSWORD", "Could not make a password.", "The secure element's random number generator did not answer. Nothing was changed."); pwWaitBack(lp); return true;
   }
   e->policy &= ~pwgen::POLICY_PENDING; e->slot = L.slot;
-  pkPage("CHANGE PASSWORD", "Saving", "Sealing the new one", "before it is typed.", nullptr);
+  pkWorking("CHANGE PASSWORD", "Saving", "Sealing the new one", "before it is typed.");
   { int s2 = -1; r = RK_PIN(favilla::rk_pw_save(e, &s2)); }
   LOG_BOOT("[PW] change: new password (%s, %d characters) into slot %d: %s\n", PW_PRESETS[sel].name, (int)strlen(e->pass), L.slot, favilla::rk_err_name(r));
   if(r){ { g0_window_batch_begin(); favilla::rk_delete(oslot); g0_window_batch_end(); }
@@ -1884,7 +1892,7 @@ static bool pwFillNew(const char* site, const char* user0, uint32_t& lp){
   if(!ok){ LOG_BOOT("[PW] fill new login: SE TRNG failed - refused\n"); pkPageMsg(T, "Could not make a password.", "The secure element's random number generator did not answer. Nothing was saved."); pwWaitBack(lp); return false; }
   e->slot = -1; e->policy = pwgen::policy(20, PW_ALL); e->origin = favilla::RK_ORIGIN_KEY;
   snprintf(e->site, sizeof e->site, "%s", site); snprintf(e->user, sizeof e->user, "%s", user);
-  pkPage(T, "Saving", "Sealing it on the signer", "before it is sent.", nullptr);
+  pkWorking(T, "Saving", "Sealing it on the signer", "before it is sent.");
   int slot = -1, r; r = RK_PIN(favilla::rk_pw_save(e, &slot));
   LOG_BOOT("[PW] fill new login (20 characters, made): slot %d: %s\n", slot, favilla::rk_err_name(r));
   if(r){ pkPageMsg(T, "Not saved, so not sent.", pwOpenErr(r)); pwWaitBack(lp); return false; }
@@ -1943,7 +1951,7 @@ static bool pwFillNewPass(int i, const favilla::RkLabel& L, uint32_t& lp){
   favilla::RkPass* c = (favilla::RkPass*)heap_caps_malloc(sizeof(favilla::RkPass), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   struct W2 { favilla::RkPass* a; favilla::RkPass* b; ~W2(){ if(a){ favilla::rk_pw_wipe(a); free(a); } if(b){ favilla::rk_pw_wipe(b); free(b); } } } w2{e, c};
   if(!e || !c){ pkPageMsg(T, "Out of memory.", nullptr); pwWaitBack(lp); return false; }
-  pkPage(T, "Keeping the old one", "Sealing a copy of it", "on the signer.", nullptr);
+  pkWorking(T, "Keeping the old one", "Sealing a copy of it", "on the signer.");
   int r; r = RK_PIN(favilla::rk_pw_open(i, e));
   if(r == 0 && (e->slot != L.slot || strcmp(e->site, L.site) || strcmp(e->user, L.user))) r = favilla::RK_E_FORMAT;
   if(r){ pkPageMsg(T, "Not changed.", pwOpenErr(r)); pwWaitBack(lp); return false; }
@@ -1958,7 +1966,7 @@ static bool pwFillNewPass(int i, const favilla::RkLabel& L, uint32_t& lp){
     pkPageMsg(T, "Could not make a password.", "The secure element's random number generator did not answer. Nothing was changed."); pwWaitBack(lp); return false;
   }
   e->policy &= ~pwgen::POLICY_PENDING; e->slot = L.slot;
-  pkPage(T, "Saving", "Sealing the new one", "before it is sent.", nullptr);
+  pkWorking(T, "Saving", "Sealing the new one", "before it is sent.");
   { int s2 = -1; r = RK_PIN(favilla::rk_pw_save(e, &s2)); }
   LOG_BOOT("[PW] fill new password (%s, %d characters) into slot %d: %s\n", PW_PRESETS[sel].name, (int)strlen(e->pass), L.slot, favilla::rk_err_name(r));
   if(r){ { g0_window_batch_begin(); favilla::rk_delete(oslot); g0_window_batch_end(); }
@@ -1988,7 +1996,7 @@ static int pwChangeFor(const char* site, const char* user, uint32_t& lp, bool qu
   struct F3 { void* a; void* b; void* c; size_t cn; ~F3(){ free(a); free(b); if(c){ mbedtls_platform_zeroize(c, cn); free(c); } } } f3{hit, names, users, (size_t)(n > 0 ? n : 1) * 48};
   if(!hit || !names || !users){ pkPageMsg("CHANGE PASSWORD", "Out of memory.", nullptr); pwWaitBack(lp); return 2; }
   int nh = 0;
-  pkPage("CHANGE PASSWORD", "Finding it", "The saved login", "for this site.", nullptr);
+  pkWorking("CHANGE PASSWORD", "Finding it", "The saved login", "for this site.");
   g0_window_batch_begin();
   for(int k = 0; k < n; k++){
     char s[favilla::RK_SITE_MAX + 1]; bool pend = false;
@@ -2362,7 +2370,7 @@ static void pwDeleteAll(uint32_t& lp){
       int* sl = (int*)heap_caps_malloc(sizeof(int) * favilla::RK_MAX, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
       int m = 0, done = 0, skipped = 0, r = favilla::RK_E_NVS;
       if(sl){ const int c = favilla::rk_pw_count(); for(int i = 0; i < c && m < favilla::RK_MAX; i++){ int s = favilla::rk_pw_slot_at(i); if(s >= 0) sl[m++] = s; }
-        pkPage("DELETE ALL", "Deleting", "Removing them from", "this KEY.", nullptr);
+        pkWorking("DELETE ALL", "Deleting", "Removing them from", "this KEY.");
         r = favilla::rk_delete_many(sl, nullptr, m, &done, &skipped); free(sl); }
       LOG_BOOT("[PW] delete all: %d of %d deleted: %s\n", done, m, favilla::rk_err_name(r));
       char l1[40]; snprintf(l1, sizeof l1, done == 1 ? "1 password deleted." : "%d passwords deleted.", done);
@@ -2424,7 +2432,7 @@ static void pwOfferSaveSite(int idx, const char* site, uint32_t& lp){
   favilla::RkPass* e = (favilla::RkPass*)heap_caps_malloc(sizeof(favilla::RkPass), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   if(!e){ pkPageMsg("SAVE ADDRESS", "Out of memory.", nullptr); pwWaitBack(lp); return; }
   struct WipeE { favilla::RkPass* e; ~WipeE(){ favilla::rk_pw_wipe(e); free(e); } } we{e};
-  pkPage("SAVE ADDRESS", "Saving", "Sealing it on the signer", "with the address.", nullptr);
+  pkWorking("SAVE ADDRESS", "Saving", "Sealing it on the signer", "with the address.");
   int r; r = RK_PIN(favilla::rk_pw_open(idx, e));
   int added = 1;
   if(r == 0){
@@ -2479,7 +2487,7 @@ static int pwSignInFor(PwRow* R, int n, char* site, char* user, uint32_t& lp, bo
   // usernames for the list (and to let the QR's username pick one); LABELs, cached after the first
   const int LBL = nh < 12 ? nh : 12;
   if(nh > 1 || user[0]){
-    pkPage("SIGN IN", "Finding it", "Reading the usernames", "for this site.", nullptr);
+    pkWorking("SIGN IN", "Finding it", "Reading the usernames", "for this site.");
     g0_window_batch_begin();
     for(int k = 0; k < LBL; k++){ favilla::RkLabel L; if(!favilla::rk_pw_label(hits[k].idx, &L)) snprintf(hits[k].user, sizeof hits[k].user, "%s", L.user); mbedtls_platform_zeroize(&L, sizeof L); }
     g0_window_batch_end();
@@ -2529,7 +2537,7 @@ static int pwSignInFor(PwRow* R, int n, char* site, char* user, uint32_t& lp, bo
     for(int k = 0; k < n; k++){ if(!R[k].lab) continue; hits[nh].idx = R[k].idx; hits[nh].score = 0; snprintf(hits[nh].site, sizeof hits[nh].site, "%s", R[k].site); nh++; }
     if(nh == 0){ pkPageMsg("SIGN IN", "The names are still being read.", "Try again in a moment."); pwWaitBack(lp); return 3; }
     const int L2 = nh < 12 ? nh : 12;   // usernames for the first rows (the rest show the site)
-    pkPage("SIGN IN", "Finding them", "Reading the usernames.", nullptr, nullptr);
+    pkWorking("SIGN IN", "Finding them", "Reading the usernames.", nullptr);
     g0_window_batch_begin();
     for(int k = 0; k < L2; k++){ favilla::RkLabel L; if(!favilla::rk_pw_label(hits[k].idx, &L)) snprintf(hits[k].user, sizeof hits[k].user, "%s", L.user); mbedtls_platform_zeroize(&L, sizeof L); }
     g0_window_batch_end();
@@ -2918,7 +2926,7 @@ static void totpShow(const favilla::RkTotp& t, uint32_t& lp, bool fresh){
   if(!totpTimeKnown()){ if(fresh) pkPageMsg("ADD A CODE", "Saved.", "Not shown yet: open the Favilla app on your iPhone so the KEY gets the time."); else { totpNoCode(t, "The KEY does not know the time.", "Open the Favilla app on your paired phone: the KEY takes the time when it connects.", lp); return; } pwWaitBack(lp); return; }
   int autoLeft = g0_press_present() ? 0 : TOTP_AUTO;   // U375: every code is a press, so none comes by itself
   for(;;){
-    pkPage("CODES", "Working", "Computing the code", "in the signer chip.", nullptr);
+    pkWorking("CODES", "Working", "Computing the code", "in the signer chip.");
     const uint64_t now = (uint64_t)time(nullptr);
     uint32_t code = 0; uint8_t dg = 0, per = 30;
     const int r = rkWithPin([&]()->int{ return favilla::rk_totp_code(t.slot, now, &code, &dg, &per); }, nullptr);   // 25 Nov 2026: the PIN if the limit stopped it
@@ -3033,7 +3041,7 @@ static void totpAdd(uint32_t& lp, const favilla::RkLabel* forL){
       fEndHard(); spr.loadFont(FONT_Archivo_Regular_13); pkFitText(l1, sizeof l1, 216, false); pkFitText(l2, sizeof l2, 216, false); fEndHard();   // the font pkPage draws its lines in
       pkAsk("ADD A CODE", "Save it?", l1, l2, "CANCEL", "SAVE");
       if(totpYesNo(lp)){
-        pkPage("ADD A CODE", "Working", "Sealing the secret", "in the signer chip.", nullptr);
+        pkWorking("ADD A CODE", "Working", "Sealing the secret", "in the signer chip.");
         int ts = -1;
         const int r = favilla::rk_totp_save(site, acct, e->secret, e->secretN, e->digits, e->period, &ts);
         LOG_BOOT("[OTP] code saved: %s (%d digits, %d s)\n", r == 0 ? "ok" : favilla::rk_err_name(r), (int)e->digits, (int)e->period);
@@ -3242,7 +3250,7 @@ static void rdpCorner(const char* t, bool right, uint16_t col){
 }
 // The G0's image hash: four lines of two groups. corners: BACK and NEXT, or none (a message page).
 static bool rdpImagePage(const char* tag, bool corners, uint32_t& lp){
-  pkPage("READOUT LOCK", "Reading", "the signer's image", nullptr, nullptr);
+  pkWorking("READOUT LOCK", "Reading", "the signer's image", nullptr);
   uint8_t h[32]; uint32_t n = 0;
   if(!g0_rdp_image(h, &n)){ pkPageMsg("READOUT LOCK", "Could not read the signer's image.", "Nothing was changed."); pwWaitBack(lp); return false; }
   LOG_BOOT("[RDP] G0 image: %u bytes, sha256 %02x%02x%02x%02x...%02x%02x%02x%02x\n", (unsigned)n, h[0], h[1], h[2], h[3], h[28], h[29], h[30], h[31]);
@@ -4522,6 +4530,7 @@ static void btPairFromMenu(uint32_t& lp){
   btPairFlagSet("pairnext", 2);
   LOG_BOOT("[BT] turned on from Pair a phone: restarting in VAULT mode, pairing opens after the PIN\n");
   passkeyLock("restart to pair a phone");   // the PIN is out of RAM before the restart
+  restartPage("PAIR A PHONE", "Restarting", "Pairing opens after your PIN.", 500);
   cleanRestart();
 }
 // VAULT, after the PIN: once, if the row above asked for the restart. Bluetooth comes up beside the unlock; give it a moment.

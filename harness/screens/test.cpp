@@ -34,6 +34,7 @@ static void btc_show_receive(){ g_opened = "receive"; } static void btc_show_wal
 static void cmForgetAll(){ g_opened = "forgot"; }
 static bool g_usb = false; static bool btcUsbSwitchable(){ return true; } static bool btcUsbOn(){ return g_usb; } static void btcUsbSave(bool on){ g_usb = on; } static void btcUsbApply(bool){}
 #include "drawing.h"
+#include "test_work.h"
 #include "multisig_ui.inc"
 #include "test_vault.h"
 #include "test_nostr.h"
@@ -63,6 +64,19 @@ template <class F> static void run(const char* keys, F f, const char* code = nul
 // The gap between the words and the scroll bar (x 235 to 237), rows only.
 static bool barClear(){ for (int y = 46; y < 186; y++) if (spr.px[y][233] != C_BG) return false; return true; }
 
+// 11kl: pages that move, and a restart.
+static void testWorkPages(){
+  auto look = [](const char* n){ shot(n); save(n); CHECK(spr.right <= 232, "the words keep clear of the edges"); };
+  for (auto& h : { "Saving", "Keeping the old one", "Finding them" }) { wp::Page& p = wp::small("CHANGE PASSWORD", h); snprintf(p.line1, sizeof p.line1, "Sealing it on the signer"); snprintf(p.line2, sizeof p.line2, "with the new username."); wp::show(); look("work"); }
+  pkProgress("TIDY DUPLICATES", "Tidying", "Reading each copy", 0, 124); wp::s_barPos = 40 / 124.0f; pkProgress("TIDY DUPLICATES", "Tidying", "Reading each copy", 40, 124); look("work-tidy"); CHECK(has("Tidying") && wp::P.got == 40, "the count moves, the page stays");
+  CHECK(wp::s_barPos > 0.3f, "a step does not send the bar back to the start");
+  wp::stop(); pkProgress("TIDY DUPLICATES", "Tidying", "Reading each copy", 41, 124); CHECK(wp::s_barPos == 0 && wp::P.total == 124, "after another page it goes up again");
+  float pos = 0; for (int g = 0; g <= 124; g++) for (int k = 0; k < 20; k++) { const float was = pos; pos = scanBarStep(pos, g, 124, false, 40); if (pos < was || pos > 1) { CHECK(false, "the bar never goes back"); return; } }
+  CHECK(pos > 0.97f, "and ends at the end");
+  wp::stop(); restartPage("CONNECTION", "Restarting", "into Bluetooth mode.", 500); look("restart"); CHECK(has("Restarting") && !has("RESTARTING"), "said once");
+  CHECK(spr.px[57][120] == C_BG && spr.px[40][120] == C_BG, "the ember has gone out");
+  restartPage("RESTART", "Disconnecting", "Bunker closed. Unlock again after the restart.", 800); look("restart-bunker");
+}
 static void testCodePage(){
   totpDraw("github.com", "me@example.com", "482 913", 21, 12, false, false, false); CHECK(has("LINK") && has("DELETE") && has("482 913"), "a code: LINK and DELETE over their buttons"); save("code");
   totpDraw("github.com", "me@example.com", "482 913", 4, 2, true, false, true); CHECK(has("UNLINK") && has("DELETE"), "a linked one: UNLINK"); save("code-linked");
@@ -268,6 +282,7 @@ int main(int argc, char** argv){
     r_arm = false; yes = true; run("", ask); CHECK(!yes, "a signer that will not take the list: no"); r_arm = true;
     r_otherTask = true; yes = true; run("", ask); CHECK(!yes, "only the screen's own task may ask"); r_otherTask = false;
     n = 0; yes = true; run("", ask); CHECK(!yes, "nothing to approve is a no"); }
+  puts("Pages that move while the KEY works, and the one before a restart"); testWorkPages();
   puts("A one-time code: its page and deleting it"); testCodePage();
   puts("An old password kept by CHANGE PASSWORD"); oldc::test();
   puts("NEW APP: the phone asks to let one more of its apps sign (#182)");

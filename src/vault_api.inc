@@ -334,6 +334,7 @@ static void vaDoTidy(){
       asked = q - 1;
       if(ni && !g0_press_ask(it, ni)){ stopRes = favilla::RK_E_PRESS; break; }
     }
+    if(P.nGroups > 2) pkProgress("TIDY DUPLICATES", "Tidying", "Reading each copy", g, P.nGroups);   // 11kl
     int r = RK_PIN(favilla::rk_pw_open(idx, &K));
     if(r){ stopRes = r; break; }
     bool change = false;
@@ -1059,10 +1060,10 @@ static bool vaAppRun(uint32_t& lp){
     return true;
   }
   g_vj.phase = VJP_WORK; vaOverlaySync();
-  if(g_vj.kind == VJ_TIDY){ pkPage("TIDY DUPLICATES", "Tidying", "Reading each copy", nullptr, nullptr); vaDoTidy(); }
-  else if(g_vj.kind == VJ_ALSO){ pkPage(g_vj.op == chan::ALSO_ADD ? "ADD WEBSITE" : "REMOVE WEBSITE", "Saving", "Sealing the login", "on the signer.", nullptr); vaDoAlso(); }   // 11hs
-  else if(g_vj.kind == VJ_PUTBACK){ pkPage("OLD PASSWORD", "Saving", "Sealing the old password", "on the login.", nullptr); vaDoPutBack(); }   // 11jk
-  else if(g_vj.kind == VJ_MERGE){ pkPage("SAME ACCOUNT?", "Joining", "Reading both entries", "on the signer.", nullptr); vaDoMerge(); }   // 11hs
+  if(g_vj.kind == VJ_TIDY){ pkWorking("TIDY DUPLICATES", "Tidying", "Reading each copy", nullptr); vaDoTidy(); }
+  else if(g_vj.kind == VJ_ALSO){ pkWorking(g_vj.op == chan::ALSO_ADD ? "ADD WEBSITE" : "REMOVE WEBSITE", "Saving", "Sealing the login", "on the signer."); vaDoAlso(); }   // 11hs
+  else if(g_vj.kind == VJ_PUTBACK){ pkWorking("OLD PASSWORD", "Saving", "Sealing the old password", "on the login."); vaDoPutBack(); }   // 11jk
+  else if(g_vj.kind == VJ_MERGE){ pkWorking("SAME ACCOUNT?", "Joining", "Reading both entries", "on the signer."); vaDoMerge(); }   // 11hs
   else if(g_vj.kind == VJ_SAVE) vaDoSave(); else if(g_vj.kind == VJ_DELMANY) vaDoDeleteMany(); else vaDoDelete();
   const int res = g_vj.res;
   const uint16_t delN = (g_vj.kind == VJ_DELMANY || g_vj.kind == VJ_TIDY || g_vj.kind == VJ_MERGE) ? (uint16_t)g_vj.manyDone : (g_vj.kind == VJ_DELETE && res == 0) ? 1 : 0;   // 11hl: PW_RESULT's count

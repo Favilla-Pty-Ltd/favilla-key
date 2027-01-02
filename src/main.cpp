@@ -108,7 +108,7 @@ static void runPasskeysNostr();  // 2 Nov 2026 (2b): the same entry in the NOSTR
 #include "icon_data.h"
 #include "esp_app_desc.h"
 #ifndef FAVILLA_BENCH_DROP
-#define FAVILLA_BENCH_DROP "11kk"   // the bench drop name, printed at boot ([BUILD] line)
+#define FAVILLA_BENCH_DROP "11kl"   // the bench drop name, printed at boot ([BUILD] line)
 const char g_fwDrop[] = FAVILLA_BENCH_DROP;   // 8y: for ble_kbd.h (included earlier)
 #endif
 #include "usb_cable.h"   // 11is (issue #154)
@@ -252,6 +252,7 @@ void wifiAdaptiveLinkTick();    // periodic RSSI-driven TX/PS adjustment
 #include "key/phone_requests.inc"
 #include "key/bunker_pairing.inc"
 #include "nip46_throttle.h"
+#include "nip46_order.h"
 #include "key/bunker.inc"
 #include "key/battery_dim.inc"
 #include "key/pairing_screens.inc"

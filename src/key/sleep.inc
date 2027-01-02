@@ -9,27 +9,43 @@
 // Crucially this must NOT read as a crash: show a worded screen + a haptic tick
 // FIRST so the user sees intent, hold long enough to read, then restart. They
 // land exactly where they asked to be after a ~2s boot.
-void secureRestart(const char* line1, const char* line2){
-  // Wipe session credentials before the reset (same hygiene as goSleep).
-  clearKeyCache();
-  // 2 Nov 2026: Entropy Ember page language (as the PASSKEY pages): tracked
-  // brass label, small ember mark, Archivo Bold 28 headline in ink, Archivo 13
-  // body in grey (wrapped), tracked footer. Headline falls back to the 13 pt
-  // body face if a caller's text is wider than the page (216 px).
-  const char* head = line1 ? line1 : "Restarting";
+// 11kl (the owner, 2 Jan 2027: nothing waits on a still page): the page before every restart. Its ember goes out from
+// the edge to the middle, then the light goes down; the start-up animation brings it back. ms is the whole of it, no
+// longer than the still page was.
+void restartPage(const char* label, const char* head, const char* line, uint32_t ms){
+  if(bgSpinnerRunning) bgSpinnerStop();
+  // Entropy Ember page language (as the VAULT pages): tracked brass label, small ember, Archivo Bold 28 headline, grey
+  // lines under it. The headline falls back to the 13 pt face if it is wider than the page.
   fEnd(); spr.fillSprite(C_BG);
-  uiTrackLabel("RESTART", 120, 14, C_EB_BRASS);
+  uiTrackLabel(label, 120, 14, C_EB_BRASS);
   ebMarkSmall(101, 38, 6, 2);
   fEndHard(); spr.loadFont(FONT_Archivo_Bold_28_full); spr.setTextColor(C_EB_INK);
   if(spr.textWidth(head) > 216){ fEndHard(); spr.loadFont(FONT_Archivo_Regular_13); }
   spr.drawString(head, 120 - spr.textWidth(head)/2, 92);
   fEndHard(); spr.loadFont(FONT_Archivo_Regular_13); spr.setTextColor(C_EB_GREY);
-  if(line2) uiWrapCentre(line2, 134, 210, 18, 3);
+  if(line) uiWrapCentre(line, 134, 210, 18, 3);
   fEndHard();
-  uiTrackLabel("RESTARTING", 120, 202, C_EB_GREY);
+  if(strcmp(head, "Restarting")) uiTrackLabel("RESTARTING", 120, 202, C_EB_GREY);
   dispPush();
-  if(haptic.ok) haptic.play(HAPTIC_FX_CLICK);   // physical confirmation it's deliberate
-  delay(800);                                   // long enough to read; reads as intent
+  if(haptic.ok) haptic.play(HAPTIC_FX_CLICK);   // it is deliberate, not a crash
+  const uint32_t OUT = 360, DARK = 140;
+  delay(ms > OUT + DARK ? ms - OUT - DARK : 0);
+  for(uint32_t t0 = millis(), el; (el = millis() - t0) < OUT; delay(16)){ esp_task_wdt_reset();
+    for(int r = 0; r < 5; r++) for(int c = 0; c < 5; c++){
+      const uint16_t col = ebTarget(r, c); if(col == C_EB_CHAR) continue;
+      const float p = ((float)el - (2 - min(2, abs(r - 2) + abs(c - 2))) * 110.0f) / 140.0f;   // outer cells first, the middle last
+      if(p > 0) spr.fillRect(101 + c * 8, 38 + r * 8, 6, 6, ebMix(col, C_BG, (uint8_t)(min(p, 1.0f) * 255.0f)));
+    }
+    dispPushRegion(101, 38, 38, 38);
+  }
+  spr.fillRect(101, 38, 38, 38, C_BG); dispPushRegion(101, 38, 38, 38);
+  const int from = blTargetDuty();
+  for(int i = 1; i <= 10; i++){ ledcWrite(TFT_BL_PIN, from * (10 - i) / 10); delay(DARK / 10); }
+}
+void secureRestart(const char* line1, const char* line2){
+  // Wipe session credentials before the reset (same hygiene as goSleep).
+  clearKeyCache();
+  restartPage("RESTART", line1 ? line1 : "Restarting", line2, 800);
   esp_restart();
 }
 

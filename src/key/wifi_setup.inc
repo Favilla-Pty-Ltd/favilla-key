@@ -305,15 +305,7 @@ void offerWifiSetup(){
     saveDeviceMode(MODE_OFFLINE);      // Wi-Fi stays off; the saved Wi-Fi mode for the way back
     { Preferences p; if(p.begin("sys", false)){ p.putUChar("pairnext", 1); p.end(); } }
     LOG_BOOT("[ONBOARD] Bluetooth chosen: NOSTR Bluetooth life, pairing opens after the PIN\n");
-    spr.fillSprite(C_BG);
-    uiTrackLabel("CONNECT", 120, 14, C_EB_GREY);
-    ebMarkSmall(101, 40, 6, 2);
-    fEndHard(); spr.loadFont(FONT_Archivo_Bold_28_full); spr.setTextColor(C_EB_INK);
-    spr.drawString("Restarting", 120 - spr.textWidth("Restarting")/2, 94);
-    fEndHard(); spr.loadFont(FONT_Archivo_Regular_13); spr.setTextColor(C_EB_GREY);
-    spr.drawString("into Bluetooth pairing.", 120 - spr.textWidth("into Bluetooth pairing.")/2, 136);
-    fEndHard(); dispPush();
-    delay(700);
+    restartPage("CONNECT", "Restarting", "into Bluetooth pairing.", 700);
     ESP.restart();
 #endif
   }
@@ -325,15 +317,7 @@ void offerWifiSetup(){
     p.putBool("provision",true);
     p.end();
     nbtSave(false);   // 11fr (bench 26 Nov): a NOSTR Bluetooth life left from before the wipe made the next boot air-gap, and the guard refused WiFi setup
-    spr.fillSprite(C_BG);
-    uiTrackLabel("CONNECT", 120, 14, C_EB_GREY);
-    ebMarkSmall(101, 40, 6, 2);
-    fEndHard(); spr.loadFont(FONT_Archivo_Bold_28_full); spr.setTextColor(C_EB_INK);
-    spr.drawString("Restarting", 120 - spr.textWidth("Restarting")/2, 94);
-    fEndHard(); spr.loadFont(FONT_Archivo_Regular_13); spr.setTextColor(C_EB_GREY);
-    spr.drawString("into WiFi setup.", 120 - spr.textWidth("into WiFi setup.")/2, 136);
-    fEndHard(); dispPush();
-    delay(700);
+    restartPage("CONNECT", "Restarting", "into WiFi setup.", 700);
     ESP.restart();
   }
   // Skip → run offline for now. Commit OFFLINE so boot is deterministic and the

@@ -43,6 +43,9 @@ struct Spr {
   void drawFastHLine(int x, int y, int w, uint16_t c){ fillRect(x, y, w, 1, c); }
   void drawFastVLine(int x, int y, int h, uint16_t c){ fillRect(x, y, 1, h, c); }
   void drawWideLine(float x0, float y0, float x1, float y1, float w, uint16_t c);
+  void drawWideLine(float x0, float y0, float x1, float y1, float w, uint16_t c, uint16_t){ drawWideLine(x0, y0, x1, y1, w, c); }
+  void drawCircle(int, int, int, uint16_t){}   // the steps page is not looked at here
+  bool getUnicodeIndex(uint16_t, uint16_t*){ return false; } int gdX[1] = {}, gWidth[1] = {}, gdY[1] = {}, gHeight[1] = {}; struct { int maxAscent = 0; } gFont;
   void loadFont(const uint8_t* a){ delete f; f = new Font(a); } void unloadFont(){ delete f; f = nullptr; }
   void setTextColor(uint16_t c){ col = c; }
   int textWidth(const char* s){ int w = 0; for (; *s; s++) { uint8_t u = *s; if (u == ' ') { w += f->space; continue; }

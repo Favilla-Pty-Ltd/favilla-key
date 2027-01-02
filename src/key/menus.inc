@@ -1266,11 +1266,7 @@ bool runWifiNetworksMenu(){
         // + Add new → captive portal (reboots into WiFi setup)
         WiFi.setAutoReconnect(true);
         { Preferences p; p.begin("device", false, NVSPART_SEC); p.putBool("provision",true); p.end(); }
-        spr.fillSprite(C_BG);
-        uiHeader("WIFI SETUP",C_EB_BRASS);
-        fSet(F_BODY); spr.setTextColor(C_MUTED); fDrawCentre("Opening WiFi setup...",120,116); fEnd();
-        dispPush();
-        delay(800);
+        restartPage("WIFI SETUP", "Restarting", "into WiFi setup.", 800);
         cleanRestart();
         return false;
       } else if(selIdx == FORGET_IDX){
@@ -1315,11 +1311,7 @@ void btPairAtNostrUnlock();                 // 27 Dec 2026: the question after t
 static bool networkWifi(){
   if(wifiNetworkCount == 0){   // nothing saved yet: straight to the setup page
     { Preferences p; p.begin("device", false, NVSPART_SEC); p.putBool("provision",true); p.end(); }
-    spr.fillSprite(C_BG);
-    uiHeader("WIFI SETUP",C_EB_BRASS);
-    fSet(F_BODY); spr.setTextColor(C_MUTED); fDrawCentre("Opening WiFi setup...",120,116); fEnd();
-    dispPush();
-    delay(800);
+    restartPage("WIFI SETUP", "Restarting", "into WiFi setup.", 800);
     cleanRestart(); return true;
   }
   while(runWifiNetworksMenu()){   // again after a delete, so the owner can keep tidying the list
@@ -1345,7 +1337,7 @@ static bool networkChangeMode(){
     if(g_nostrUsbLife || !nostrRadioRestartAsk(MODE_USB)) return false;
     nusSave();   // the Wi-Fi mode stays saved for the way back
     LOG_BOOT("[MODE] -> NOSTR USB: restarting (no radio)\n");
-    delay(120); cleanRestart(); return true;
+    restartPage("CONNECTION", "Restarting", "into cable mode.", 500); cleanRestart(); return true;
   }
 #endif
 #if defined(FAVILLA_PASSKEY_DOOR) && defined(FAVILLA_BLE_KBD)
@@ -1353,13 +1345,13 @@ static bool networkChangeMode(){
     if(g_nostrBtLife || !nostrRadioRestartAsk(MODE_BLUETOOTH)) return false;
     nbtSave(true);   // the Wi-Fi mode stays saved for the way back
     LOG_BOOT("[MODE] %s -> NOSTR Bluetooth: restarting (Wi-Fi stays off)\n", g_nostrUsbLife ? "NOSTR USB" : modeName(deviceMode));
-    delay(120); cleanRestart(); return true;
+    restartPage("CONNECTION", "Restarting", "into Bluetooth mode.", 500); cleanRestart(); return true;
   }
   if(chosen >= 0 && nostrCarried()){   // back to a Wi-Fi mode (or Offline) is a restart
     if(!nostrRadioRestartAsk(chosen)) return false;
     saveDeviceMode(chosen); nbtSave(false);
     LOG_BOOT("[MODE] NOSTR %s -> %s: restarting\n", g_nostrUsbLife ? "USB" : "Bluetooth", modeName(chosen));
-    delay(120); cleanRestart(); return true;
+    restartPage("CONNECTION", "Restarting", chosen == MODE_OFFLINE ? "with no radio." : "into Wi-Fi mode.", 500); cleanRestart(); return true;
   }
 #endif
   if(chosen >= 0 && chosen != deviceMode) applyModeChange(chosen);   // live; the list stays open to carry on
