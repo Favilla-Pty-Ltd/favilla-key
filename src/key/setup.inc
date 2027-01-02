@@ -883,7 +883,7 @@ void setup(){
         // after it (the PIN pad) fades in from loop(). The PASSKEY life draws
         // its own screens outside loop(), so it keeps the straight cut.
         bootMarkStart();      // 11gs
-        blHandoffFadeOut();   // 10l: every door; the next screen pushed fades in (dispPush)
+        verifyFade();   // 11km: waits for the fade in above, if ENTER came within it. 10l: every door; the next screen pushed fades in (dispPush)
         // 10l: the NOSTR door's next screen is the PIN pad. Put it up now, so it
         // fades in at once and the SE051, G0 door and network start happen
         // underneath it; loop()'s state change redraws it and keeps any press

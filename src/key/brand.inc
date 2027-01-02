@@ -712,6 +712,8 @@ int runDoorSelection(bool offerPasskey = true){
     }
     dispPush();
   };
+  // 11km (the owner, 2 Jan 2027): at power on the logo fades out and the doors fade in, as a door does to its PIN pad.
+  if(bootSplashActive) blHandoffFadeOut();
   draw();
   while(true){
     btn1.poll(); btn2.poll(); btn3.poll(); btn4.poll();
